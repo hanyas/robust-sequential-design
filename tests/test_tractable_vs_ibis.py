@@ -7,13 +7,14 @@ import jax.numpy as jnp
 from jax import Array, random
 
 from rsed.config import LinearConfig
-from rsed.gaussian.belief import initialize_gaussian_belief, update_gaussian_belief
 from rsed.mcmc.rwmh import create_random_walk_kernel, make_cov_proposal
 from rsed.models.linear import create_linear_model, create_tractable_linear_model
 from rsed.policies.recurrent import create_uniform_recurrent_policy
 from rsed.smc.belief import (
+    initialize_gaussian_belief,
     initialize_smc_belief,
     resample_smc_belief,
+    update_gaussian_belief,
     update_smc_belief,
 )
 from rsed.types import GaussianBelief

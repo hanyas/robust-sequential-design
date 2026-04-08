@@ -94,9 +94,9 @@ def _run_ibis(
             )
 
         def false_fn(current_belief):
-            return current_belief
+            return current_belief, jnp.nan
 
-        belief = jax.lax.cond(
+        belief, _ = jax.lax.cond(
             pred=should_move,
             true_fun=true_fn,
             false_fun=false_fn,
@@ -184,9 +184,10 @@ def test_ibis_nominal_belief_deterministic_reweighting():
         ess_threshold=0.75,
     )
 
-    assert len(alpha_beliefs) == config.horizon + 1
+    assert alpha_beliefs.particles.shape[0] == config.horizon + 1
 
-    for time_index, alpha_belief in enumerate(alpha_beliefs):
+    for time_index in range(config.horizon + 1):
+        alpha_belief = jax.tree.map(lambda x: x[time_index], alpha_beliefs)
         _, recovered_nominal_weights = nominal_log_weights_from_alpha(
             alpha_belief, alpha
         )

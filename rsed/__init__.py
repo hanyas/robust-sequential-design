@@ -5,13 +5,14 @@ from rsed.smc import (
     initialize_smc_belief,
     resample_smc_belief,
     update_smc_belief,
+    initialize_gaussian_belief,
+    update_gaussian_belief,
     nominal_log_weights_from_alpha,
     alpha_expectation,
     nominal_expectation,
     prepend_tree,
     select_by_mask,
 )
-from rsed.gaussian import initialize_gaussian_belief, update_gaussian_belief
 from rsed.mcmc import log_alpha_target, log_path_likelihood
 from rsed.policies import (
     BeliefEncoder,
