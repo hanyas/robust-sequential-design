@@ -5,7 +5,7 @@ Linear pendulum model — generic and tractable formulations.
 from __future__ import annotations
 
 import jax.numpy as jnp
-from distrax import MultivariateNormalDiag
+from distrax import Block, MultivariateNormalDiag, ScalarAffine
 from jax import Array
 
 from rsed.config import LinearConfig
@@ -23,13 +23,15 @@ from rsed.types import (
 def _make_pendulum_fns(config: LinearConfig):
     """Shared closures for both formulations."""
     step_size = config.step_size
-    design_scale = config.design_scale
-    design_shift = config.design_shift
+    bijector = Block(
+        ScalarAffine(shift=config.design_shift, scale=config.design_scale), ndims=1
+    )
 
     def feature(observation: Array, design: Array) -> Array:
         q, dq = observation
-        u = design[0] * design_scale + design_shift
-        return jnp.array([-jnp.sin(q), -dq, u])
+        u = bijector.forward(design)
+        x = jnp.array([-jnp.sin(q), -dq])
+        return jnp.hstack([x, u])
 
     def drift(observation: Array, design: Array, theta: Array) -> Array:
         _, dq = observation
@@ -50,7 +52,9 @@ def _make_pendulum_fns(config: LinearConfig):
     ) -> Array:
         loc = observation + step_size * drift(observation, design, theta)
         scale = jnp.sqrt(step_size) * noise_std()
-        return MultivariateNormalDiag(loc=loc, scale_diag=scale).log_prob(next_observation)
+        return MultivariateNormalDiag(loc=loc, scale_diag=scale).log_prob(
+            next_observation
+        )
 
     def statistics(observation: Array, design: Array) -> tuple[Array, Array, Array]:
         _, dq = observation

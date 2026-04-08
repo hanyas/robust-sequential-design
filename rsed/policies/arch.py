@@ -1,15 +1,14 @@
 from __future__ import annotations
 
-from typing import Callable, Sequence, List
-
-from jax import Array, numpy as jnp
+from copy import deepcopy
+from typing import Callable, List, Sequence
 
 import flax.linen as nn
+from jax import Array
+from jax import numpy as jnp
 
-from copy import deepcopy
-
+from rsed.inference.utils import weighted_mean, weighted_quantiles, weighted_variance
 from rsed.types import Carry
-from rsed.utils import weighted_mean, weighted_variance, weighted_quantiles
 
 
 class HistoryEncoder(nn.Module):
@@ -19,10 +18,7 @@ class HistoryEncoder(nn.Module):
 
     @nn.compact
     def __call__(
-        self,
-        carry: tuple[Array, ...],
-        observation: Array,
-        design: Array
+        self, carry: tuple[Array, ...], observation: Array, design: Array
     ) -> tuple[List[Carry], Array]:
 
         y = self.feature_fn(observation)
@@ -121,8 +117,14 @@ class PoolingByMultiheadAttention(nn.Module):
     def __call__(self, x: Array) -> Array:
         batch_size = x.shape[0]
         init_vecs = nn.initializers.normal(stddev=0.02)
-        seeds = self.param("seed_vectors", init_vecs, (self.num_seeds, self.hidden_dim),)
-        seeds = jnp.broadcast_to(seeds[None, ...], (batch_size, self.num_seeds, self.hidden_dim))
+        seeds = self.param(
+            "seed_vectors",
+            init_vecs,
+            (self.num_seeds, self.hidden_dim),
+        )
+        seeds = jnp.broadcast_to(
+            seeds[None, ...], (batch_size, self.num_seeds, self.hidden_dim)
+        )
 
         return MultiheadAttentionBlock(
             hidden_dim=self.hidden_dim,
@@ -141,7 +143,8 @@ class BeliefEncoder(nn.Module):
     output_dim: int
 
     @nn.compact
-    def __call__(self,
+    def __call__(
+        self,
         particles: Array,
         alpha_weights: Array,
         nominal_weights: Array,

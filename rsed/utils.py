@@ -4,7 +4,7 @@ from typing import Any, TypeVar
 
 import jax
 import jax.numpy as jnp
-from jax import Array, random
+from jax import Array
 
 from rsed.types import SMCBelief
 
@@ -12,75 +12,10 @@ T = TypeVar("T")
 
 
 def custom_split(rng_key: Array, num: int) -> tuple[Array, Array]:
+    from jax import random
+
     keys = random.split(rng_key, num + 1)
     return keys[0], keys[1:]
-
-
-def normalize_log_weights(log_weights: Array) -> tuple[Array, Array]:
-    log_norm = jax.nn.logsumexp(log_weights, axis=-1, keepdims=True)
-    normalized = log_weights - log_norm
-    return normalized, jnp.exp(normalized)
-
-
-def effective_sample_size(log_weights: Array) -> Array:
-    weights = jnp.exp(
-        log_weights - jax.nn.logsumexp(log_weights, axis=-1, keepdims=True)
-    )
-    return 1.0 / jnp.sum(jnp.square(weights), axis=-1)
-
-
-def systematic_resampling(rng_key: Array, weights: Array) -> Array:
-    num_particles = weights.shape[0]
-    u0 = random.uniform(rng_key, ())
-    cumsum = jnp.cumsum(weights)
-    grid = (jnp.arange(num_particles, dtype=weights.dtype) + u0) / num_particles
-    indices = jnp.searchsorted(cumsum, grid, side="right")
-    return jnp.clip(indices, 0, num_particles - 1).astype(jnp.int32)
-
-
-def multinomial_resampling(rng_key: Array, weights: Array) -> Array:
-    num_particles = weights.shape[0]
-    return random.choice(
-        rng_key,
-        a=jnp.arange(num_particles, dtype=jnp.int32),
-        shape=(num_particles,),
-        p=weights,
-    )
-
-
-def weighted_mean(values: Array, weights: Array) -> Array:
-    return jnp.einsum("...m,...md->...d", weights, values)
-
-
-def weighted_variance(values: Array, weights: Array) -> Array:
-    mean = weighted_mean(values, weights)
-    centered = values - mean[..., None, :]
-    return jnp.einsum("...m,...md->...d", weights, jnp.square(centered))
-
-
-def _weighted_quantiles_1d(values: Array, weights: Array, probs: Array) -> Array:
-    order = jnp.argsort(values)
-    sorted_values = values[order]
-    sorted_weights = weights[order]
-    cdf = jnp.cumsum(sorted_weights)
-    cdf = cdf / jnp.maximum(cdf[-1], 1e-12)
-    return jnp.interp(probs, cdf, sorted_values)
-
-
-def weighted_quantiles(values: Array, weights: Array, probs: Array) -> Array:
-    batch_shape = values.shape[:-2]
-    num_dims = values.shape[-1]
-
-    flat_values = values.reshape((-1, values.shape[-2], num_dims))
-    flat_weights = weights.reshape((-1, weights.shape[-1]))
-
-    def per_batch(v: Array, w: Array) -> Array:
-        return jax.vmap(_weighted_quantiles_1d, in_axes=(1, None, None), out_axes=1)(
-            v, w, probs
-        )
-
-    flat_quantiles = jax.vmap(per_batch)(flat_values, flat_weights)
-    return flat_quantiles.reshape(batch_shape + (num_dims, probs.shape[0]))
 
 
 def tree_take(tree: Any, indices: Array) -> Any:
@@ -89,39 +24,6 @@ def tree_take(tree: Any, indices: Array) -> Any:
         tree,
         is_leaf=lambda x: x is None,
     )
-
-
-def select_by_mask(mask: Array, a: Array, b: Array) -> Array:
-    while mask.ndim < a.ndim:
-        mask = mask[..., None]
-    return jnp.where(mask, a, b)
-
-
-def nominal_log_weights_from_alpha(
-    belief: SMCBelief,
-    alpha: float,
-) -> tuple[Array, Array]:
-    raw_log_weights = belief.log_weights + (1.0 - alpha) * belief.cumulative_loglik
-    return normalize_log_weights(raw_log_weights)
-
-
-def _particle_expectation(weights: Array, values: Array) -> Array:
-    extra_event_dims = values.ndim - weights.ndim
-    expanded_weights = weights.reshape(weights.shape + (1,) * extra_event_dims)
-    return jnp.sum(expanded_weights * values, axis=weights.ndim - 1)
-
-
-def alpha_expectation(belief: SMCBelief, values: Array) -> Array:
-    return _particle_expectation(belief.weights, values)
-
-
-def nominal_expectation(
-    belief: SMCBelief,
-    values: Array,
-    alpha: float,
-) -> Array:
-    _, nominal_weights = nominal_log_weights_from_alpha(belief, alpha)
-    return _particle_expectation(nominal_weights, values)
 
 
 def prepend_tree(initial: T, history: T) -> T:
@@ -138,3 +40,43 @@ def append_tree(history: T, final: T) -> T:
         history,
         final,
     )
+
+
+def stagewise_log_potential(
+    belief: SMCBelief,
+    alpha: float,
+    log_likelihoods: Array,
+) -> tuple[Array, Array]:
+    """One-step robust information increment and log-potential.
+
+    Both are computed from the current alpha-tilted belief (b_t^alpha) and
+    per-particle log f(x_{t+1} | x_t, xi_t, theta^(i)), using a single shared
+    particle cloud (Section 4 of the paper):
+
+        g_t^alpha = 1/(alpha-1) * [log E_{b^alpha}[f^alpha] - alpha * log E_b[f]]
+        log Psi_t = (1/alpha) * log E_{b^alpha}[f^alpha] - log E_b[f]
+                  = eta_alpha * g_t^alpha,   eta_alpha = (alpha-1)/alpha.
+
+    The nominal expectation E_b[f] is recovered by deterministic reweighting
+    of the alpha-tilted particles (no second particle system needed).
+
+    Args:
+        belief:          current alpha-tilted SMC belief, *before* incorporating
+                         the new log-likelihoods.
+        alpha:           tempering parameter in (0, 1).
+        log_likelihoods: (N,) per-particle log f(x_{t+1} | x_t, xi_t, theta^(i)).
+
+    Returns:
+        log_increment: g_t^alpha (additive decomposition of the terminal gain).
+        log_potential: log Psi_t (Feynman-Kac multiplicative potential).
+    """
+    from rsed.inference.utils import nominal_log_weights_from_alpha
+
+    log_E_alpha_f_alpha = jax.nn.logsumexp(belief.log_weights + alpha * log_likelihoods)
+    log_nom_weights, _ = nominal_log_weights_from_alpha(belief, alpha)
+    log_E_nom_f = jax.nn.logsumexp(log_nom_weights + log_likelihoods)
+
+    log_increment = (log_E_alpha_f_alpha - alpha * log_E_nom_f) / (alpha - 1.0)
+    log_potential = log_E_alpha_f_alpha / alpha - log_E_nom_f
+
+    return log_increment, log_potential

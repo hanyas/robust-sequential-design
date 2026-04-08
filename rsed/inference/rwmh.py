@@ -7,7 +7,7 @@ import jax.numpy as jnp
 from jax import Array, random
 
 from rsed.types import Kernel, Likelihood, Prior, SMCBelief
-from rsed.mcmc import log_alpha_target
+from rsed.inference import log_alpha_target
 
 
 def make_iso_proposal(scale: float = 0.1) -> Callable:

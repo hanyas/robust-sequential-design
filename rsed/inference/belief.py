@@ -6,11 +6,15 @@ import jax
 import jax.numpy as jnp
 from jax import Array
 
-from rsed.types import ConjugateLikelihood, GaussianBelief, GaussianPrior, Likelihood, Prior, SMCBelief
-from rsed.utils import (
-    effective_sample_size,
-    normalize_log_weights,
+from rsed.types import (
+    ConjugateLikelihood,
+    GaussianBelief,
+    GaussianPrior,
+    Likelihood,
+    Prior,
+    SMCBelief,
 )
+from .utils import effective_sample_size, normalize_log_weights
 
 
 def initialize_smc_belief(
@@ -37,7 +41,9 @@ def resample_smc_belief(
     ess_threshold: float = 0.75,
 ) -> SMCBelief:
     num_particles = belief.particles.shape[0]
-    should_resample = effective_sample_size(belief.log_weights) < ess_threshold * num_particles
+    should_resample = (
+        effective_sample_size(belief.log_weights) < ess_threshold * num_particles
+    )
 
     def true_fn(current: SMCBelief) -> SMCBelief:
         indices = resample_fn(rng_key, current.weights)

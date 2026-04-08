@@ -1,7 +1,7 @@
 from rsed.config import LinearConfig
 from rsed.models import create_linear_model
 from rsed.models.linear import create_tractable_linear_model
-from rsed.smc import (
+from rsed.inference import (
     initialize_smc_belief,
     resample_smc_belief,
     update_smc_belief,
@@ -10,10 +10,10 @@ from rsed.smc import (
     nominal_log_weights_from_alpha,
     alpha_expectation,
     nominal_expectation,
+    stagewise_log_potential,
     prepend_tree,
-    select_by_mask,
 )
-from rsed.mcmc import log_alpha_target, log_path_likelihood
+from rsed.inference import log_alpha_target, log_path_likelihood
 from rsed.policies import (
     BeliefEncoder,
     HistoryEncoder,
@@ -58,7 +58,6 @@ __all__ = [
     "alpha_expectation",
     "nominal_expectation",
     "prepend_tree",
-    "select_by_mask",
     # gaussian
     "initialize_gaussian_belief",
     "update_gaussian_belief",
