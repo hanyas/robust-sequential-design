@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rsed"
+version = "0.1.0"
+description = "Robust sequential experimental design in JAX"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "jax>=0.4.30",
+  "jaxlib>=0.4.30",
+  "flax>=0.8.5",
+  "optax>=0.2.3",
+  "distrax>=0.1.5",
+  "chex>=0.1.86",
+  "matplotlib>=3.8",
+  "numpy>=1.26",
+]
+
+[project.optional-dependencies]
+test = [
+  "pytest>=8.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["rsed*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

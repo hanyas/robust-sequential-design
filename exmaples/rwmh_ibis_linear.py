@@ -1,0 +1,180 @@
+"""
+IBIS on the linear pendulum model.
+"""
+
+from __future__ import annotations
+
+import jax
+import jax.numpy as jnp
+from jax import Array, random
+
+from rsed.config import LinearConfig
+from rsed.mcmc.rwmh import create_random_walk_kernel, make_cov_proposal
+from rsed.models.linear import create_linear_model
+from rsed.policies.recurrent import create_uniform_recurrent_policy
+from rsed.smc.belief import (
+    initialize_smc_belief,
+    resample_smc_belief,
+    update_smc_belief,
+)
+from rsed.types import BeliefInfo, Kernel, Likelihood, Policy, Prior, SMCBelief
+from rsed.utils import effective_sample_size, prepend_tree, systematic_resampling
+
+
+def generate_trajectory(
+    rng_key: Array,
+    prior: Prior,
+    likelihood: Likelihood,
+    policy: Policy,
+    horizon: int,
+) -> tuple[Array, Array, Array]:
+    rng_key, theta_key, scan_key = random.split(rng_key, 3)
+    theta_true = prior.sample(theta_key, sample_shape=())
+
+    def step(carry, step_key):
+        prev_obs, prev_design = carry
+        policy_key, obs_key = random.split(step_key)
+        _, design, _ = policy.sample(policy_key, {}, None, prev_design, prev_obs)
+        next_obs = likelihood.sample(obs_key, theta_true, prev_obs, design)
+        return (next_obs, design), (design, next_obs)
+
+    init_obs = likelihood.init_obs
+    init_design = jnp.zeros((policy.dim,))
+
+    step_keys = random.split(scan_key, horizon)
+    _, (designs, observations) = jax.lax.scan(
+        f=step,
+        init=(init_obs, init_design),
+        xs=step_keys,
+    )
+
+    return theta_true, observations, designs
+
+
+def run_ibis(
+    rng_key: Array,
+    alpha: float,
+    prior: Prior,
+    likelihood: Likelihood,
+    kernel: Kernel,
+    observations: Array,
+    designs: Array,
+    horizon: int,
+    num_particles: int = 256,
+    ess_threshold: float = 0.75,
+) -> tuple[SMCBelief, BeliefInfo]:
+    """Run IBIS. Returns stacked (beliefs, infos) over all horizon steps."""
+
+    def step(belief, args) -> tuple[SMCBelief, tuple[SMCBelief, BeliefInfo]]:
+        step_key, observation, prev_observation, design, time_index = args
+        resample_key, move_key = random.split(step_key)
+
+        belief = update_smc_belief(
+            alpha=alpha,
+            likelihood=likelihood,
+            next_observation=observation,
+            belief=belief,
+            observation=prev_observation,
+            design=design,
+        )
+
+        ess = effective_sample_size(belief.log_weights)
+        should_move = ess < ess_threshold * num_particles
+
+        def true_fn(current_belief: SMCBelief) -> tuple[SMCBelief, Array]:
+            current_belief = resample_smc_belief(
+                rng_key=resample_key,
+                belief=current_belief,
+                resample_fn=systematic_resampling,
+            )
+            return kernel.apply(
+                rng_key=move_key,
+                alpha=alpha,
+                prior=prior,
+                likelihood=likelihood,
+                belief=current_belief,
+                observations=observations,
+                designs=designs,
+                time_index=time_index,
+            )
+
+        def false_fn(current_belief: SMCBelief) -> tuple[SMCBelief, Array]:
+            return current_belief, jnp.nan
+
+        belief, move_acceptance = jax.lax.cond(
+            pred=should_move, true_fun=true_fn, false_fun=false_fn, operand=belief
+        )
+        info = BeliefInfo(
+            ess=ess,
+            resampled=should_move,
+            move_acceptance=move_acceptance,
+        )
+        return belief, (belief, info)
+
+    init_obs = likelihood.init_obs
+    prev_observations = jnp.vstack([init_obs, observations[:-1]])
+
+    rng_key, init_key, scan_key = random.split(rng_key, 3)
+    init_belief = initialize_smc_belief(init_key, prior, num_particles)
+
+    step_keys = random.split(scan_key, horizon)
+    time_indices = jnp.arange(horizon, dtype=jnp.int32) + 1
+
+    _, (belief_history, info_history) = jax.lax.scan(
+        f=step,
+        init=init_belief,
+        xs=(step_keys, observations, prev_observations, designs, time_indices),
+    )
+
+    return prepend_tree(init_belief, belief_history), info_history
+
+
+if __name__ == "__main__":
+    config = LinearConfig()
+    experiment = create_linear_model(config)
+
+    prior = experiment.prior
+    likelihood = experiment.likelihood
+
+    policy = create_uniform_recurrent_policy(
+        low=jnp.array([-1.0]),
+        high=jnp.array([1.0]),
+    )
+
+    proposal = make_cov_proposal(scale=0.5)
+    kernel = create_random_walk_kernel(
+        proposal_fn=proposal,
+        num_moves=5,
+    )
+
+    rng_key = random.PRNGKey(0)
+    rng_key, traj_key, ibis_key = random.split(rng_key, 3)
+
+    horizon = config.horizon
+    theta_true, observations, designs = generate_trajectory(
+        rng_key=traj_key,
+        prior=experiment.prior,
+        likelihood=experiment.likelihood,
+        policy=policy,
+        horizon=horizon,
+    )
+    print(f"theta_true      : {theta_true}")
+    print(f"observations    : {observations.shape}")
+    print(f"designs         : {designs.shape}")
+
+    beliefs, infos = run_ibis(
+        rng_key=ibis_key,
+        alpha=0.75,
+        prior=prior,
+        likelihood=likelihood,
+        kernel=kernel,
+        observations=observations,
+        designs=designs,
+        horizon=horizon,
+        num_particles=256,
+    )
+
+    final = jax.tree.map(lambda x: x[-1], beliefs)
+    posterior_mean = jnp.sum(final.weights[:, None] * final.particles, axis=0)
+    print(f"\nposterior mean  : {posterior_mean}")
+    print(f"mean acceptance : {jnp.nanmean(infos.move_acceptance):.3f}")

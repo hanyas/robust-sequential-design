@@ -1,0 +1,220 @@
+from __future__ import annotations
+
+import jax
+import jax.numpy as jnp
+from jax import random
+
+from rsed.config import LinearConfig
+from rsed.mcmc.rwmh import create_random_walk_kernel, make_cov_proposal
+from rsed.models.linear import create_linear_model
+from rsed.policies.recurrent import create_uniform_recurrent_policy
+from rsed.smc.belief import (
+    initialize_smc_belief,
+    resample_smc_belief,
+    update_smc_belief,
+)
+from rsed.utils import (
+    effective_sample_size,
+    nominal_log_weights_from_alpha,
+    prepend_tree,
+    systematic_resampling,
+    weighted_mean,
+    weighted_quantiles,
+    weighted_variance,
+)
+
+
+def _generate_trajectory(rng_key, prior, likelihood, policy, horizon):
+    rng_key, theta_key, scan_key = random.split(rng_key, 3)
+    theta_true = prior.sample(theta_key, sample_shape=())
+
+    def step(carry, step_key):
+        prev_obs, prev_design = carry
+        policy_key, obs_key = random.split(step_key)
+        _, design, _ = policy.sample(policy_key, {}, None, prev_design, prev_obs)
+        next_obs = likelihood.sample(obs_key, theta_true, prev_obs, design)
+        return (next_obs, design), (design, next_obs)
+
+    init_obs = likelihood.init_obs
+    init_design = jnp.zeros((policy.dim,))
+
+    step_keys = random.split(scan_key, horizon)
+    _, (designs, observations) = jax.lax.scan(
+        f=step,
+        init=(init_obs, init_design),
+        xs=step_keys,
+    )
+
+    return theta_true, observations, designs
+
+
+def _run_ibis(
+    rng_key,
+    alpha,
+    prior,
+    likelihood,
+    kernel,
+    observations,
+    designs,
+    horizon,
+    num_particles=256,
+    ess_threshold=0.75,
+):
+    def step(belief, args):
+        step_key, observation, prev_observation, design, time_index = args
+        resample_key, move_key = random.split(step_key)
+
+        belief = update_smc_belief(
+            alpha=alpha,
+            likelihood=likelihood,
+            next_observation=observation,
+            belief=belief,
+            observation=prev_observation,
+            design=design,
+        )
+
+        ess = effective_sample_size(belief.log_weights)
+        should_move = ess < ess_threshold * num_particles
+
+        def true_fn(current_belief):
+            current_belief = resample_smc_belief(
+                rng_key=resample_key,
+                belief=current_belief,
+                resample_fn=systematic_resampling,
+            )
+            return kernel.apply(
+                rng_key=move_key,
+                alpha=alpha,
+                prior=prior,
+                likelihood=likelihood,
+                belief=current_belief,
+                observations=observations,
+                designs=designs,
+                time_index=time_index,
+            )
+
+        def false_fn(current_belief):
+            return current_belief
+
+        belief = jax.lax.cond(
+            pred=should_move,
+            true_fun=true_fn,
+            false_fun=false_fn,
+            operand=belief,
+        )
+        return belief, belief
+
+    init_obs = likelihood.init_obs
+    prev_observations = jnp.vstack([init_obs, observations[:-1]])
+
+    rng_key, init_key, scan_key = random.split(rng_key, 3)
+    init_belief = initialize_smc_belief(init_key, prior, num_particles)
+
+    step_keys = random.split(scan_key, horizon)
+    time_indices = jnp.arange(horizon, dtype=jnp.int32) + 1
+
+    _, belief_history = jax.lax.scan(
+        f=step,
+        init=init_belief,
+        xs=(
+            step_keys,
+            observations,
+            prev_observations,
+            designs,
+            time_indices,
+        ),
+    )
+
+    return prepend_tree(init_belief, belief_history)
+
+
+def _belief_summaries(particles, weights):
+    probs = jnp.array([0.1, 0.5, 0.9])
+    particles = particles[None, ...]
+    weights = weights[None, ...]
+    return {
+        "mean": weighted_mean(particles, weights)[0],
+        "variance": weighted_variance(particles, weights)[0],
+        "quantiles": weighted_quantiles(particles, weights, probs)[0],
+    }
+
+
+def _direct_nominal_weights(belief, alpha):
+    raw_weights = belief.weights * jnp.exp((1.0 - alpha) * belief.cumulative_loglik)
+    return raw_weights / jnp.sum(raw_weights)
+
+
+def test_ibis_nominal_belief_deterministic_reweighting():
+    alpha = 0.35
+    num_particles = 1024
+
+    config = LinearConfig(horizon=5)
+    experiment = create_linear_model(config)
+
+    policy = create_uniform_recurrent_policy(
+        low=jnp.array([-1.0]),
+        high=jnp.array([1.0]),
+    )
+    kernel = create_random_walk_kernel(
+        proposal_fn=make_cov_proposal(scale=0.5),
+        num_moves=5,
+    )
+
+    rng_key = random.PRNGKey(7)
+    traj_key, belief_key = random.split(rng_key)
+
+    _, observations, designs = _generate_trajectory(
+        rng_key=traj_key,
+        prior=experiment.prior,
+        likelihood=experiment.likelihood,
+        policy=policy,
+        horizon=config.horizon,
+    )
+
+    alpha_beliefs = _run_ibis(
+        rng_key=belief_key,
+        alpha=alpha,
+        prior=experiment.prior,
+        likelihood=experiment.likelihood,
+        kernel=kernel,
+        observations=observations,
+        designs=designs,
+        horizon=config.horizon,
+        num_particles=num_particles,
+        ess_threshold=0.75,
+    )
+
+    assert len(alpha_beliefs) == config.horizon + 1
+
+    for time_index, alpha_belief in enumerate(alpha_beliefs):
+        _, recovered_nominal_weights = nominal_log_weights_from_alpha(
+            alpha_belief, alpha
+        )
+        direct_nominal_weights = _direct_nominal_weights(
+            belief=alpha_belief,
+            alpha=alpha,
+        )
+
+        assert jnp.allclose(
+            recovered_nominal_weights,
+            direct_nominal_weights,
+            atol=1e-3,
+            rtol=1e-3,
+        )
+
+        recovered = _belief_summaries(
+            alpha_belief.particles,
+            recovered_nominal_weights,
+        )
+        direct = _belief_summaries(
+            alpha_belief.particles,
+            direct_nominal_weights,
+        )
+
+        assert jnp.allclose(recovered["mean"], direct["mean"], atol=1e-3, rtol=1e-3)
+        assert jnp.allclose(
+            recovered["variance"], direct["variance"], atol=1e-3, rtol=1e-3
+        )
+        assert jnp.allclose(
+            recovered["quantiles"], direct["quantiles"], atol=1e-3, rtol=1e-3
+        )
