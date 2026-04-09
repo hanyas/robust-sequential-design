@@ -3,6 +3,7 @@
 .vscode/
 .history/
 .codex/
+.claude/
 
 ## Core latex/pdflatex auxiliary files:
 *.aux
