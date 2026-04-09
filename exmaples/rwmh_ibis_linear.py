@@ -8,9 +8,8 @@ import jax
 import jax.numpy as jnp
 from jax import Array, random
 
-from rsed.config import LinearConfig
 from rsed.inference.rwmh import create_random_walk_kernel, make_cov_proposal
-from rsed.models.linear import create_linear_model
+from rsed.models.linear import create_linear_exp
 from rsed.policies.recurrent import create_uniform_recurrent_policy
 from rsed.inference.belief import (
     initialize_smc_belief,
@@ -130,8 +129,7 @@ def run_ibis(
 
 
 if __name__ == "__main__":
-    config = LinearConfig()
-    experiment = create_linear_model(config)
+    experiment = create_linear_exp()
 
     prior = experiment.prior
     likelihood = experiment.likelihood
@@ -150,7 +148,7 @@ if __name__ == "__main__":
     rng_key = random.PRNGKey(0)
     rng_key, traj_key, ibis_key = random.split(rng_key, 3)
 
-    horizon = config.horizon
+    horizon = experiment.horizon
     theta_true, observations, designs = generate_trajectory(
         rng_key=traj_key,
         prior=experiment.prior,

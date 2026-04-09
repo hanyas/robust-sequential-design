@@ -12,9 +12,8 @@ import jax
 import jax.numpy as jnp
 from jax import Array, random
 
-from rsed.config import LinearConfig
 from rsed.inference.rwmh import create_random_walk_kernel, make_cov_proposal
-from rsed.models.linear import create_linear_model
+from rsed.models.linear import create_linear_exp
 from rsed.policies.recurrent import create_uniform_recurrent_policy
 from rsed.inference.belief import initialize_smc_belief, resample_smc_belief, update_smc_belief
 from rsed.types import BeliefInfo, Kernel, Likelihood, Policy, Prior, SMCBelief
@@ -140,11 +139,10 @@ batch_run_ibis = jax.vmap(
 if __name__ == "__main__":
     batch_size = 16
 
-    config = LinearConfig()
-    experiment = create_linear_model(config)
+    experiment = create_linear_exp()
     prior = experiment.prior
     likelihood = experiment.likelihood
-    horizon = config.horizon
+    horizon = experiment.horizon
 
     policy = create_uniform_recurrent_policy(
         low=jnp.array([-1.0]),
