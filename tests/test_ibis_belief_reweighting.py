@@ -4,9 +4,8 @@ import jax
 import jax.numpy as jnp
 from jax import random
 
-from rsed.config import LinearConfig
 from rsed.inference.rwmh import create_random_walk_kernel, make_cov_proposal
-from rsed.models.linear import create_linear_model
+from rsed.models.linear import create_linear_exp
 from rsed.policies.recurrent import create_uniform_recurrent_policy
 from rsed.inference.belief import (
     initialize_smc_belief,
@@ -148,8 +147,7 @@ def test_ibis_nominal_belief_deterministic_reweighting():
     alpha = 0.35
     num_particles = 1024
 
-    config = LinearConfig(horizon=5)
-    experiment = create_linear_model(config)
+    experiment = create_linear_exp(horizon=5)
 
     policy = create_uniform_recurrent_policy(
         low=jnp.array([-1.0]),
@@ -168,7 +166,7 @@ def test_ibis_nominal_belief_deterministic_reweighting():
         prior=experiment.prior,
         likelihood=experiment.likelihood,
         policy=policy,
-        horizon=config.horizon,
+        horizon=experiment.horizon,
     )
 
     alpha_beliefs = _run_ibis(
@@ -179,14 +177,14 @@ def test_ibis_nominal_belief_deterministic_reweighting():
         kernel=kernel,
         observations=observations,
         designs=designs,
-        horizon=config.horizon,
+        horizon=experiment.horizon,
         num_particles=num_particles,
         ess_threshold=0.75,
     )
 
-    assert alpha_beliefs.particles.shape[0] == config.horizon + 1
+    assert alpha_beliefs.particles.shape[0] == experiment.horizon + 1
 
-    for time_index in range(config.horizon + 1):
+    for time_index in range(experiment.horizon + 1):
         alpha_belief = jax.tree.map(lambda x: x[time_index], alpha_beliefs)
         _, recovered_nominal_weights = nominal_log_weights_from_alpha(
             alpha_belief, alpha

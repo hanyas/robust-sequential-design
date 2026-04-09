@@ -6,9 +6,8 @@ import jax
 import jax.numpy as jnp
 from jax import Array, random
 
-from rsed.config import LinearConfig
 from rsed.inference.rwmh import create_random_walk_kernel, make_cov_proposal
-from rsed.models.linear import create_linear_model, create_tractable_linear_model
+from rsed.models.linear import create_linear_exp, create_conjugate_linear_exp
 from rsed.policies.recurrent import create_uniform_recurrent_policy
 from rsed.inference.belief import (
     initialize_gaussian_belief,
@@ -54,9 +53,8 @@ def _run_kalman(tractable_exp, observations, designs, alpha=1.0):
         next_observation, observation, design = xs
         belief = update_gaussian_belief(
             alpha=alpha,
-            prior=prior,
-            likelihood=likelihood,
             belief=belief,
+            likelihood=likelihood,
             next_observation=next_observation,
             observation=observation,
             design=design,
@@ -143,9 +141,8 @@ def test_ibis_matches_kalman_posterior():
     horizon = 10
     num_particles = 4096
 
-    config = LinearConfig(horizon=horizon)
-    tractable_exp = create_tractable_linear_model(config)
-    generic_exp = create_linear_model(config)
+    tractable_exp = create_conjugate_linear_exp(horizon=horizon)
+    generic_exp = create_linear_exp(horizon=horizon)
 
     policy = create_uniform_recurrent_policy(
         low=jnp.array([-1.0]),
