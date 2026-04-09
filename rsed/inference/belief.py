@@ -14,6 +14,8 @@ from rsed.types import (
     Prior,
     SMCBelief,
 )
+from rsed.utils import tree_take
+
 from .utils import effective_sample_size, normalize_log_weights
 
 
@@ -28,7 +30,7 @@ def initialize_smc_belief(
         particles=particles,
         log_weights=jnp.zeros(num_particles),
         weights=jnp.ones(num_particles) / num_particles,
-        resampling_indices=jnp.arange(num_particles, dtype=jnp.int32),
+        ancestors=jnp.arange(num_particles, dtype=jnp.int32),
         log_prior=log_prior,
         cumulative_loglik=jnp.zeros(num_particles),
     )
@@ -45,22 +47,22 @@ def resample_smc_belief(
         effective_sample_size(belief.log_weights) < ess_threshold * num_particles
     )
 
-    def true_fn(current: SMCBelief) -> SMCBelief:
+    def do_resample(current: SMCBelief) -> SMCBelief:
         indices = resample_fn(rng_key, current.weights)
         return current._replace(
-            particles=current.particles[indices],
+            particles=tree_take(current.particles, indices),
             log_weights=jnp.zeros(num_particles),
             weights=jnp.ones(num_particles) / num_particles,
-            resampling_indices=indices,
+            ancestors=indices,
             log_prior=current.log_prior[indices],
             cumulative_loglik=current.cumulative_loglik[indices],
         )
 
-    def false_fn(current: SMCBelief) -> SMCBelief:
+    def no_resample(current: SMCBelief) -> SMCBelief:
         indices = jnp.arange(num_particles, dtype=jnp.int32)
-        return current._replace(resampling_indices=indices)
+        return current._replace(ancestors=indices)
 
-    return jax.lax.cond(should_resample, true_fn, false_fn, belief)
+    return jax.lax.cond(should_resample, do_resample, no_resample, belief)
 
 
 def update_smc_belief(
@@ -96,9 +98,8 @@ def initialize_gaussian_belief(prior: GaussianPrior) -> GaussianBelief:
 
 def update_gaussian_belief(
     alpha: float,
-    prior: GaussianPrior,
-    likelihood: ConjugateLikelihood,
     belief: GaussianBelief,
+    likelihood: ConjugateLikelihood,
     next_observation: Array,
     observation: Array,
     design: Array,

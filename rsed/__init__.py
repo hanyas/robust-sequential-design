@@ -1,6 +1,4 @@
-from rsed.config import LinearConfig
-from rsed.models import create_linear_model
-from rsed.models.linear import create_tractable_linear_model
+from rsed.models import create_linear_exp, create_linear_mdp, create_conjugate_linear_exp
 from rsed.inference import (
     initialize_smc_belief,
     resample_smc_belief,
@@ -32,24 +30,23 @@ from rsed.types import (
     GaussianPrior,
     GenericPrior,
     GenericLikelihood,
-    TractableLikelihood,
+    ConjugateLikelihood,
     BeliefInfo,
     BeliefMoments,
-    Experiment,
-    TractableExperiment,
+    ExpEnv,
+    MDPEnv,
     HistoryInfo,
-    HistoryParticles,
-    HistoryState,
+    Particles,
+    History,
     Kernel,
     Policy,
 )
 
 __all__ = [
-    # config
-    "LinearConfig",
     # models
-    "create_linear_model",
-    "create_tractable_linear_model",
+    "create_linear_exp",
+    "create_linear_mdp",
+    "create_conjugate_linear_exp",
     # smc
     "initialize_smc_belief",
     "resample_smc_belief",
@@ -81,14 +78,14 @@ __all__ = [
     "GaussianPrior",
     "GenericPrior",
     "GenericLikelihood",
-    "TractableLikelihood",
+    "ConjugateLikelihood",
     "BeliefInfo",
     "BeliefMoments",
-    "Experiment",
-    "TractableExperiment",
+    "ExpEnv",
+    "MDPEnv",
     "HistoryInfo",
-    "HistoryParticles",
-    "HistoryState",
+    "Particles",
+    "History",
     "Kernel",
     "Policy",
 ]

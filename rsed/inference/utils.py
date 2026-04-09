@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import jax
 import jax.numpy as jnp
-from jax import Array
+from jax import Array, random
 
 from rsed.types import Likelihood, Prior, SMCBelief
-
 
 # ---------------------------------------------------------------------------
 # MCMC targets
 # ---------------------------------------------------------------------------
+
 
 def log_path_likelihood(
     likelihood: Likelihood,
@@ -72,6 +72,7 @@ def log_alpha_target(
 # SMC weights
 # ---------------------------------------------------------------------------
 
+
 def normalize_log_weights(log_weights: Array) -> tuple[Array, Array]:
     log_norm = jax.nn.logsumexp(log_weights, axis=-1, keepdims=True)
     normalized = log_weights - log_norm
@@ -97,21 +98,20 @@ def nominal_log_weights_from_alpha(
 # Resampling
 # ---------------------------------------------------------------------------
 
+
 def systematic_resampling(rng_key: Array, weights: Array) -> Array:
-    from jax import random
     num_particles = weights.shape[0]
-    u0 = random.uniform(rng_key, ())
+    u = random.uniform(rng_key, ())
     cumsum = jnp.cumsum(weights)
-    grid = (jnp.arange(num_particles, dtype=weights.dtype) + u0) / num_particles
+    grid = (jnp.arange(num_particles, dtype=weights.dtype) + u) / num_particles
     indices = jnp.searchsorted(cumsum, grid, side="right")
     return jnp.clip(indices, 0, num_particles - 1).astype(jnp.int32)
 
 
 def multinomial_resampling(rng_key: Array, weights: Array) -> Array:
-    from jax import random
     num_particles = weights.shape[0]
     return random.choice(
-        rng_key,
+        key=rng_key,
         a=jnp.arange(num_particles, dtype=jnp.int32),
         shape=(num_particles,),
         p=weights,
@@ -121,6 +121,7 @@ def multinomial_resampling(rng_key: Array, weights: Array) -> Array:
 # ---------------------------------------------------------------------------
 # Weighted statistics (particle/belief summaries)
 # ---------------------------------------------------------------------------
+
 
 def weighted_mean(values: Array, weights: Array) -> Array:
     return jnp.einsum("...m,...md->...d", weights, values)
@@ -161,6 +162,7 @@ def weighted_quantiles(values: Array, weights: Array, probs: Array) -> Array:
 # Particle expectations
 # ---------------------------------------------------------------------------
 
+
 def _particle_expectation(weights: Array, values: Array) -> Array:
     extra_event_dims = values.ndim - weights.ndim
     expanded_weights = weights.reshape(weights.shape + (1,) * extra_event_dims)
@@ -174,4 +176,3 @@ def alpha_expectation(belief: SMCBelief, values: Array) -> Array:
 def nominal_expectation(belief: SMCBelief, values: Array, alpha: float) -> Array:
     _, nominal_weights = nominal_log_weights_from_alpha(belief, alpha)
     return _particle_expectation(nominal_weights, values)
-

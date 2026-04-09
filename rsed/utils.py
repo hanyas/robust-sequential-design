@@ -1,14 +1,51 @@
 from __future__ import annotations
 
+import math
+from functools import partial
 from typing import Any, TypeVar
 
 import jax
 import jax.numpy as jnp
-from jax import Array
+from jax import Array, random
 
 from rsed.types import SMCBelief
 
 T = TypeVar("T")
+
+
+@partial(jax.jit, static_argnames=("data_size", "batch_size", "skip_last"))
+def batch_data(
+    rng_key: Array,
+    data_size: int,
+    batch_size: int,
+    skip_last: bool = True,
+) -> list[Array]:
+    """
+    Generates batches of data indices by shuffling the data indices randomly and splitting them into
+    subsets of the specified batch size. Optionally, incomplete batches can be included or excluded.
+
+    Args:
+        rng_key (Array): Random key for deterministic shuffling of the data indices.
+        data_size (int): Total number of data points to batch.
+        batch_size (int): Size of each batch.
+        skip_last (bool, optional): Whether to exclude the last incomplete batch when the data
+            size is not perfectly divisible by the batch size. Defaults to True.
+
+    Returns:
+        list[Array]: A list of arrays, where each array contains indices corresponding to a batch
+            of the specified size.
+    """
+    batch_idx = random.permutation(rng_key, data_size)
+
+    if skip_last:
+        # Skip incomplete batch
+        num_batches = data_size // batch_size
+        batch_idx = batch_idx[: num_batches * batch_size]
+    else:
+        # Include incomplete batch
+        num_batches = math.ceil(data_size / batch_size)
+
+    return jnp.array_split(batch_idx, num_batches)
 
 
 def custom_split(rng_key: Array, num: int) -> tuple[Array, Array]:

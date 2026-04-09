@@ -3,8 +3,7 @@ from __future__ import annotations
 from typing import Any, Callable, NamedTuple, Protocol, runtime_checkable
 
 import chex
-import jax
-import jax.numpy as jnp
+import distrax
 from flax.core import FrozenDict
 from jax import Array
 
@@ -18,7 +17,7 @@ class SMCBelief(NamedTuple):
     particles: Array
     log_weights: Array
     weights: Array
-    resampling_indices: Array
+    ancestors: Array
     log_prior: Array
     cumulative_loglik: Array
 
@@ -28,16 +27,17 @@ class GaussianBelief(NamedTuple):
     cov: Array
 
 
-class HistoryParticles(NamedTuple):
-    designs: Array
+class Particles(NamedTuple):
+    carry: list[Carry]
     observations: Array
+    designs: Array
 
 
-class HistoryState(NamedTuple):
-    particles: HistoryParticles
+class History(NamedTuple):
+    particles: Particles
     log_weights: Array
     weights: Array
-    resampling_indices: Array
+    ancestors: Array
     rewards: Array
 
 
@@ -48,13 +48,15 @@ class HistoryInfo(NamedTuple):
 
 class BeliefMoments(NamedTuple):
     """Weighted posterior statistics computed from particles."""
+
     mean: Array
     var: Array
-    quantiles: Array  # shape (..., num_quantiles)
+    quantiles: Array
 
 
 class BeliefInfo(NamedTuple):
     """Per-step diagnostics produced during an SMC update."""
+
     ess: Array
     resampled: Array
     move_acceptance: Array
@@ -75,20 +77,17 @@ class GaussianPrior(NamedTuple):
     mean: Array
     cov: Array
 
-    def log_prob(self, theta: Array) -> Array:
-        d = self.mean.shape[0]
-        diff = theta - self.mean
-        return -0.5 * (
-            diff @ jnp.linalg.solve(self.cov, diff)
-            + jnp.linalg.slogdet(self.cov)[1]
-            + d * jnp.log(2.0 * jnp.pi)
+    def _dist(self):
+        return distrax.MultivariateNormalFullCovariance(
+            loc=self.mean,
+            scale_full_covariance=self.cov,
         )
 
+    def log_prob(self, theta: Array) -> Array:
+        return self._dist().log_prob(theta)
+
     def sample(self, rng_key: PRNGKey, sample_shape: tuple[int, ...]) -> Array:
-        shape = sample_shape + self.mean.shape
-        eps = jax.random.normal(rng_key, shape)
-        chol = jnp.linalg.cholesky(self.cov)
-        return self.mean + eps @ chol.T
+        return self._dist().sample(seed=rng_key, sample_shape=sample_shape)
 
     def to_belief(self) -> GaussianBelief:
         return GaussianBelief(mean=self.mean, cov=self.cov)
@@ -110,13 +109,6 @@ class Likelihood(Protocol):
     ) -> Array: ...
 
 
-@runtime_checkable
-class ConjugateLikelihood(Likelihood, Protocol):
-    def statistics(
-        self, observation: Array, design: Array
-    ) -> tuple[Array, Array, Array]: ...
-
-
 class GenericLikelihood(NamedTuple):
     obs_dim: int
     theta_dim: int
@@ -126,8 +118,9 @@ class GenericLikelihood(NamedTuple):
     log_prob: Callable
 
 
-class TractableLikelihood(NamedTuple):
+class ConjugateLikelihood(NamedTuple):
     """Likelihood with a closed-form statistics() for Kalman-style updates."""
+
     obs_dim: int
     theta_dim: int
     design_dim: int
@@ -135,26 +128,6 @@ class TractableLikelihood(NamedTuple):
     sample: Callable
     log_prob: Callable
     statistics: Callable  # (observation, design) -> (H, h, R)
-
-
-class Experiment(NamedTuple):
-    name: str
-    obs_dim: int
-    theta_dim: int
-    design_dim: int
-    horizon: int
-    prior: Any
-    likelihood: Any
-
-
-class TractableExperiment(NamedTuple):
-    name: str
-    obs_dim: int
-    theta_dim: int
-    design_dim: int
-    horizon: int
-    prior: Any
-    likelihood: Any
 
 
 class ApplyKernel(Protocol):
@@ -336,3 +309,23 @@ class Policy(NamedTuple):
     sample_and_log_prob: SampleAndLogProbBeliefPolicy | SampleAndLogProbRecurrentPolicy
     mean: MeanBeliefPolicy | MeanRecurrentPolicy
     entropy: EntropyBeliefPolicy | EntropyRecurrentPolicy
+
+
+class ExpEnv(NamedTuple):
+    name: str
+    obs_dim: int
+    theta_dim: int
+    design_dim: int
+    horizon: int
+    prior: Any
+    likelihood: Any
+
+
+class MDPEnv(NamedTuple):
+    name: str
+    obs_dim: int
+    design_dim: int
+    horizon: int
+    init_obs: Array
+    dynamics_fn: Callable
+    reward_fn: Callable
