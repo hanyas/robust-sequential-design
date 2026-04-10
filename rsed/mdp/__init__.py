@@ -1,5 +1,5 @@
 from .smc import backward_tracing, resample_history, smc_for_mdp
-from .score_climbing import score_climbing
+from .optimization import score_climbing
 
 __all__ = [
     "backward_tracing",

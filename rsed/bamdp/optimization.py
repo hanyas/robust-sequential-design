@@ -1,0 +1,109 @@
+"""
+Score-climbing policy optimization for the BA-MDP formulation of robust
+sequential experimental design.
+"""
+
+from __future__ import annotations
+
+from typing import Callable
+
+import jax
+import jax.numpy as jnp
+from flax.training.train_state import TrainState
+from jax import random
+
+from rsed.bamdp.smc import smc_for_bamdp
+from rsed.inference.utils import systematic_resampling
+from rsed.mdp.smc import backward_tracing
+from rsed.policies import train_gauss_recurrent_policy
+from rsed.types import BAMDPEnv, Policy, PRNGKey
+from rsed.utils import batch_data
+
+
+def score_climbing(
+    rng_key: PRNGKey,
+    num_epochs: int,
+    env: BAMDPEnv,
+    num_history_particles: int,
+    num_belief_particles: int,
+    batch_size: int,
+    alpha: float,
+    policy: Policy,
+    learner: TrainState,
+    tempering: float = 0.1,
+    slew_rate: float = 0.0,
+    ess_threshold: float = 0.75,
+    resample_fn: Callable = systematic_resampling,
+    callback: Callable | None = None,
+) -> TrainState:
+    """Score-climbing loop for the BA-MDP: alternate nested SMC (E) and policy gradient (M).
+
+    Args:
+        rng_key (PRNGKey): random key.
+        num_epochs (int): number of E-M iterations.
+        env (BAMDPEnv): belief-augmented MDP environment.
+        num_history_particles (int): number of history particles N.
+        num_belief_particles (int): number of belief particles M.
+        batch_size (int): mini-batch size for M-step gradient updates.
+        alpha (float): robustness parameter in (0, 1].
+        policy (Policy): design policy.
+        learner (TrainState): Flax train state wrapping policy params and optimiser.
+        tempering (float): inverse temperature on the log potential.
+        slew_rate (float): penalty on design changes $\\|\\xi_t - \\xi_{t-1}\\|^2$.
+        ess_threshold (float): ESS threshold for resampling.
+        resample_fn (Callable): resampling function.
+        callback (Callable | None): optional fn(epoch, avg_reward) called each epoch.
+
+    Returns:
+        TrainState: updated train state.
+    """
+
+    for epoch in range(num_epochs):
+
+        # --- E-step: nested SMC forward sweep ---
+        rng_key, sub_key = random.split(rng_key, 2)
+        history = smc_for_bamdp(
+            rng_key=sub_key,
+            alpha=alpha,
+            horizon=env.horizon,
+            num_history_particles=num_history_particles,
+            num_belief_particles=num_belief_particles,
+            init_obs=env.init_obs,
+            dynamics_fn=env.dynamics_fn,
+            policy=policy,
+            policy_params=learner.params,
+            init_belief=env.init_belief,
+            update_belief=env.update_belief,
+            reward_fn=env.reward_fn,
+            slew_rate=slew_rate,
+            tempering=tempering,
+            ess_threshold=ess_threshold,
+            resample_fn=resample_fn,
+        )
+
+        avg_reward = jnp.mean(jnp.sum(history.rewards, axis=0))
+
+        rng_key, sub_key = random.split(rng_key)
+        particles = backward_tracing(rng_key=sub_key, history=history, resample_fn=resample_fn)
+
+        # --- M-step: maximise policy log-prob on sampled trajectories ---
+        total_loss = 0.0
+
+        rng_key, sub_key = random.split(rng_key)
+        batch_indices = batch_data(sub_key, num_history_particles, batch_size)
+        for batch_idx in batch_indices:
+            designs = jax.tree.map(lambda x: x[:, batch_idx], particles.designs)
+            observations = jax.tree.map(lambda x: x[:, batch_idx], particles.observations)
+
+            learner, batch_loss = train_gauss_recurrent_policy(
+                learner=learner,
+                policy=policy,
+                observations=observations,
+                designs=designs,
+            )
+            total_loss += batch_loss
+
+        if callback is not None:
+            callback(epoch, avg_reward)
+
+    return learner

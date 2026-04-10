@@ -107,28 +107,56 @@ def append_tree(history: T, final: T) -> T:
     )
 
 
-def stagewise_log_potential(
+def info_gain_increment(
     belief: SMCBelief,
-    alpha: float,
     log_likelihoods: Array,
-) -> tuple[Array, Array]:
-    """Compute the one-step robust information increment and log-potential.
+) -> Array:
+    r"""Compute the one-step information gain increment.
 
     Args:
-        belief (SMCBelief): current alpha-tilted SMC belief, before incorporating
+        belief (SMCBelief): current belief, before incorporating
             the new log-likelihoods.
-        alpha (float): tempering parameter in (0, 1).
         log_likelihoods (Array): per-particle log-likelihoods
-            $\\log f(x_{t+1} \\mid x_t, \\xi_t, \\theta^{(i)})$.
+            $\log f(x_{t+1} \mid x_t, \xi_t, \theta^{(i)})$.
 
     Returns:
-        tuple[Array, Array]: log increment $g_t^\\alpha$ and log potential
-            $\\log \\Psi_t$.
+        Array: scalar information gain increment $g_t$.
+    """
+    # Updated (unnormalized) log-weights and normalized weights
+    updated_log_weights = belief.log_weights + log_likelihoods
+    updated_weights = jax.nn.softmax(updated_log_weights)
+
+    # E_{q_t}[log f_t]
+    posterior_expectation = jnp.dot(updated_weights, log_likelihoods)
+
+    # log E_{q_{t-1}}[f_t]
+    log_marginal = jax.nn.logsumexp(updated_log_weights) - jax.nn.logsumexp(belief.log_weights)
+
+    return posterior_expectation - log_marginal
+
+
+def robust_info_gain_increment(
+    alpha: float,
+    belief: SMCBelief,
+    log_likelihoods: Array,
+) -> tuple[Array, Array]:
+    r"""Compute the one-step robust information increment and log-potential.
+
+    Args:
+        alpha (float): robustness rameter in (0, 1).
+        belief (SMCBelief): current alpha-tilted SMC belief, before incorporating
+            the new log-likelihoods.
+        log_likelihoods (Array): per-particle log-likelihoods
+            $\log f(x_{t+1} \mid x_t, \xi_t, \theta^{(i)})$.
+
+    Returns:
+        tuple[Array, Array]: log increment $g_t^\alpha$ and log potential
+            $\log \Psi_t$.
     """
     from rsed.inference.utils import nominal_log_weights_from_alpha
 
-    log_E_alpha_f_alpha = jax.nn.logsumexp(belief.log_weights + alpha * log_likelihoods)
     log_nom_weights, _ = nominal_log_weights_from_alpha(belief, alpha)
+    log_E_alpha_f_alpha = jax.nn.logsumexp(belief.log_weights + alpha * log_likelihoods)
     log_E_nom_f = jax.nn.logsumexp(log_nom_weights + log_likelihoods)
 
     log_increment = (log_E_alpha_f_alpha - alpha * log_E_nom_f) / (alpha - 1.0)

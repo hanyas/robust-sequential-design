@@ -11,7 +11,7 @@ import jax.numpy as jnp
 from flax.training.train_state import TrainState
 from jax import Array, random
 
-from rsed.control.smc import backward_tracing, smc_for_mdp
+from rsed.mdp.smc import backward_tracing, smc_for_mdp
 from rsed.inference.utils import systematic_resampling
 from rsed.policies import train_gauss_recurrent_policy
 from rsed.types import Policy, PRNGKey

@@ -15,7 +15,7 @@ from rsed.inference.belief import (
     update_smc_belief,
 )
 from rsed.inference.mala import create_mala_kernel
-from rsed.models.linear import create_linear_exp
+from rsed.models.linear import create_linear_ssm
 from rsed.policies.recurrent import create_uniform_recurrent_policy
 from rsed.types import BeliefInfo, Kernel, Likelihood, Policy, Prior, PRNGKey, SMCBelief
 
@@ -138,10 +138,10 @@ def run_ibis(
 
 
 if __name__ == "__main__":
-    experiment = create_linear_exp()
+    ssm = create_linear_ssm()
 
-    prior = experiment.prior
-    likelihood = experiment.likelihood
+    prior = ssm.prior
+    likelihood = ssm.likelihood
 
     policy = create_uniform_recurrent_policy(
         low=jnp.array([-1.0]),
@@ -156,11 +156,11 @@ if __name__ == "__main__":
     rng_key = random.PRNGKey(0)
     rng_key, traj_key, ibis_key = random.split(rng_key, 3)
 
-    horizon = experiment.horizon
+    horizon = ssm.horizon
     theta_true, observations, designs = generate_trajectory(
         rng_key=traj_key,
-        prior=experiment.prior,
-        likelihood=experiment.likelihood,
+        prior=ssm.prior,
+        likelihood=ssm.likelihood,
         policy=policy,
         horizon=horizon,
     )

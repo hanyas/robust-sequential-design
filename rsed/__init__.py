@@ -1,4 +1,4 @@
-from rsed.models import create_linear_exp, create_linear_mdp, create_conjugate_linear_exp
+from rsed.models import create_linear_ssm, create_linear_bamdp, create_linear_mdp, create_conjugate_linear_ssm
 from rsed.inference import (
     initialize_smc_belief,
     resample_smc_belief,
@@ -8,8 +8,8 @@ from rsed.inference import (
     nominal_log_weights_from_alpha,
     alpha_expectation,
     nominal_expectation,
-    stagewise_log_potential,
     prepend_tree,
+    info_gain_increment,
 )
 from rsed.inference import log_alpha_target, log_path_likelihood
 from rsed.policies import (
@@ -33,9 +33,11 @@ from rsed.types import (
     ConjugateLikelihood,
     BeliefInfo,
     BeliefMoments,
-    ExpEnv,
+    BAMDPEnv,
+    SSMEnv,
     MDPEnv,
     HistoryInfo,
+    Cache,
     Particles,
     History,
     Kernel,
@@ -44,9 +46,10 @@ from rsed.types import (
 
 __all__ = [
     # models
-    "create_linear_exp",
+    "create_linear_ssm",
+    "create_linear_bamdp",
     "create_linear_mdp",
-    "create_conjugate_linear_exp",
+    "create_conjugate_linear_ssm",
     # smc
     "initialize_smc_belief",
     "resample_smc_belief",
@@ -81,9 +84,11 @@ __all__ = [
     "ConjugateLikelihood",
     "BeliefInfo",
     "BeliefMoments",
-    "ExpEnv",
+    "BAMDPEnv",
+    "SSMEnv",
     "MDPEnv",
     "HistoryInfo",
+    "Cache",
     "Particles",
     "History",
     "Kernel",

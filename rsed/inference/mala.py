@@ -5,14 +5,8 @@ import jax.numpy as jnp
 from jax import Array, random
 
 from rsed.inference import log_alpha_target
+from rsed.inference.utils import gaussian_log_prob
 from rsed.types import Kernel, Likelihood, Prior, PRNGKey, SMCBelief
-
-
-def _gaussian_log_prob(x: Array, mean: Array, step_size: float) -> Array:
-    dim = x.shape[-1]
-    variance = step_size**2
-    quadratic = jnp.sum(jnp.square(x - mean), axis=-1) / variance
-    return -0.5 * (quadratic + dim * jnp.log(2.0 * jnp.pi * variance))
 
 
 def create_mala_kernel(
@@ -69,8 +63,8 @@ def create_mala_kernel(
             grad_proposal = jax.vmap(grad_target)(proposals)
             reverse_drift = proposals + 0.5 * (step_size**2) * grad_proposal
 
-            log_q_forward = _gaussian_log_prob(proposals, forward_drift, step_size)
-            log_q_reverse = _gaussian_log_prob(particles, reverse_drift, step_size)
+            log_q_forward = gaussian_log_prob(proposals, forward_drift, step_size)
+            log_q_reverse = gaussian_log_prob(particles, reverse_drift, step_size)
             log_accept = proposal_log_target + log_q_reverse - current_log_target - log_q_forward
 
             uniforms = random.uniform(random.fold_in(key, 11), (num_particles,))

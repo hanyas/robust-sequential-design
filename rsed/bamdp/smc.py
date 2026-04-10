@@ -1,0 +1,331 @@
+"""
+SMC-based trajectory sampling for the BA-MDP formulation of robust
+sequential experimental design.
+"""
+
+from __future__ import annotations
+
+from typing import Callable
+
+import jax
+import jax.numpy as jnp
+from jax import random, Array
+
+from rsed.inference.utils import (
+    effective_sample_size,
+    normalize_log_weights,
+    nominal_log_weights_from_alpha,
+    systematic_resampling,
+)
+from rsed.types import (
+    Cache,
+    History,
+    Parameters,
+    Particles,
+    Policy,
+    PRNGKey,
+    SMCBelief,
+)
+from rsed.utils import prepend_tree, tree_take
+
+
+# ------------------------------------------------------------------
+# helpers
+# ------------------------------------------------------------------
+
+
+def resample_history(
+    rng_key: PRNGKey,
+    history: History,
+    resample_fn: Callable,
+    ess_threshold: float = 0.75,
+) -> History:
+    """Adaptively resample history particles.
+
+    Args:
+        rng_key (PRNGKey): random key.
+        history (History): current history particle cloud.
+        resample_fn (Callable): resampling function.
+        ess_threshold (float): ESS threshold for history resampling.
+
+    Returns:
+        History: resampled history with ancestor indices recorded.
+    """
+    num_particles = history.log_weights.shape[0]
+    ess = effective_sample_size(history.log_weights)
+    should_resample = ess < ess_threshold * num_particles
+
+    def do_resample(current: History) -> History:
+        indices = resample_fn(rng_key, current.weights)
+        return current._replace(
+            particles=tree_take(current.particles, indices),
+            log_weights=jnp.zeros(num_particles),
+            weights=jnp.ones(num_particles) / num_particles,
+            ancestors=indices,
+        )
+
+    def no_resample(current: History) -> History:
+        indices = jnp.arange(num_particles, dtype=jnp.int32)
+        return current._replace(ancestors=indices)
+
+    return jax.lax.cond(should_resample, do_resample, no_resample, history)
+
+
+# ------------------------------------------------------------------
+# SMC step
+# ------------------------------------------------------------------
+
+
+def smc_step(
+    rng_key: PRNGKey,
+    alpha: float,
+    history: History,
+    cache: Cache,
+    belief: SMCBelief,
+    dynamics_fn: Callable,
+    policy: Policy,
+    policy_params: Parameters,
+    update_belief: Callable,
+    reward_fn: Callable,
+    slew_rate: float,
+    tempering: float,
+    ess_threshold: float,
+    resample_fn: Callable,
+    time_index: int,
+) -> tuple[History, Cache, SMCBelief]:
+    """A single step of the BA-MDP SMC algorithm.
+
+    Args:
+        rng_key (PRNGKey): random key.
+        history (History): current history particle cloud.
+        cache (Cache): accumulated observation/design history buffers.
+        belief (SMCBelief): per-history-particle beliefs.
+        dynamics_fn (Callable): (rng_key, belief, observation, design) -> next_observation.
+        reward_fn (Callable): (next_observation, belief, observation, design) -> scalar.
+        update_belief_fn (Callable): IBIS step (reweight, conditionally resample+move).
+        alpha (float): robustness parameter in (0, 1].
+        policy (Policy): design policy.
+        policy_params (Parameters): frozen policy parameters.
+        tempering (float): inverse temperature on the log potential.
+        slew_rate (float): penalty on design changes.
+        ess_threshold (float): ESS threshold for history resampling.
+        resample_fn (Callable): resampling function for history particles.
+        time_index (int): current time step (1-indexed for the kernel).
+
+    Returns:
+        Updated history, belief, and cache.
+    """
+    num_history_particles = history.log_weights.shape[0]
+
+    # 1. Resample history particles
+    rng_key, sub_key = random.split(rng_key)
+    history = resample_history(
+        rng_key=sub_key,
+        history=history,
+        resample_fn=resample_fn,
+        ess_threshold=ess_threshold,
+    )
+    particles = history.particles
+    ancestors = history.ancestors
+
+    # 2. Resample beliefs and cache using the same ancestor indices
+    belief = tree_take(belief, ancestors)
+    cache = Cache(
+        observations=cache.observations[:, ancestors],
+        designs=cache.designs[:, ancestors],
+    )
+
+    # 3. Sample designs from policy
+    rng_key, sub_key = random.split(rng_key)
+    if policy.kind == "belief":
+        _, nominal_weights = jax.vmap(nominal_log_weights_from_alpha, in_axes=(0, None))(belief, alpha)
+        _, designs, _ = policy.sample(
+            rng_key=sub_key,
+            params=policy_params,
+            particles=belief.particles,
+            alpha_weights=belief.weights,
+            nominal_weights=nominal_weights,
+        )
+        carry = particles.carry
+    else:
+        carry, designs, _ = policy.sample(
+            rng_key=sub_key,
+            params=policy_params,
+            carry=particles.carry,
+            observation=particles.observations,
+            design=particles.designs,
+        )
+
+    # 4. Sample observations from predictive dynamics
+    rng_key, sub_key = random.split(rng_key)
+    pred_keys = random.split(sub_key, num_history_particles)
+    next_observations = jax.vmap(dynamics_fn)(
+        rng_key=pred_keys,
+        belief=belief,
+        observation=particles.observations,
+        design=designs,
+    )
+
+    # 5. Compute reward and reweight
+    rewards = jax.vmap(reward_fn)(
+        next_observation=next_observations,
+        belief=belief,
+        observation=particles.observations,
+        design=designs,
+    )
+    slew = jax.vmap(jnp.dot)(designs - particles.designs, designs - particles.designs)
+
+    next_log_weights, next_weights = normalize_log_weights(
+        history.log_weights + tempering * (rewards - slew_rate * slew),
+    )
+
+    # Record observations and designs into the cache
+    next_cache = Cache(
+        observations=cache.observations.at[time_index].set(next_observations),
+        designs=cache.designs.at[time_index - 1].set(designs),
+    )
+
+    # 6. Update beliefs via IBIS step
+    rng_key, sub_key = random.split(rng_key)
+    update_keys = random.split(sub_key, num_history_particles)
+
+    per_particle_obs = jnp.transpose(next_cache.observations, (1, 0, 2))
+    per_particle_designs = jnp.transpose(next_cache.designs, (1, 0, 2))
+
+    next_belief = jax.vmap(update_belief, in_axes=(0, 0, 0, 0, None))(
+        update_keys,
+        belief,
+        per_particle_obs,
+        per_particle_designs,
+        time_index,
+    )
+
+    next_particles = Particles(
+        carry=carry,
+        observations=next_observations,
+        designs=designs,
+    )
+    next_history = History(
+        particles=next_particles,
+        log_weights=next_log_weights,
+        weights=next_weights,
+        ancestors=ancestors,
+        rewards=rewards,
+    )
+    return next_history, next_cache, next_belief
+
+
+# ------------------------------------------------------------------
+# SMC sampler
+# ------------------------------------------------------------------
+
+
+def smc_for_bamdp(
+    rng_key: PRNGKey,
+    alpha: float,
+    horizon: int,
+    num_history_particles: int,
+    num_belief_particles: int,
+    init_obs: Array,
+    dynamics_fn: Callable,
+    policy: Policy,
+    policy_params: Parameters,
+    init_belief: Callable,
+    update_belief: Callable,
+    reward_fn: Callable,
+    slew_rate: float = 0.0,
+    tempering: float = 0.1,
+    ess_threshold: float = 0.75,
+    resample_fn: Callable = systematic_resampling,
+) -> History:
+    """Run the nested SMC forward sweep for BA-MDP trajectory sampling.
+
+    Args:
+        rng_key (PRNGKey): random key.
+        horizon (int): number of experimental steps T.
+        init_obs (Array): initial observation $x_0$.
+        obs_dim (int): observation dimension.
+        design_dim (int): design (action) dimension.
+        init_belief_fn (Callable): (rng_key, num_particles) -> SMCBelief.
+        dynamics_fn (Callable): (rng_key, belief, observation, design) -> next_observation.
+        reward_fn (Callable): (next_observation, belief, observation, design) -> scalar.
+        update_belief_fn (Callable): IBIS step (reweight, conditionally resample+move).
+        num_history_particles (int): number of history particles N.
+        num_belief_particles (int): number of belief particles M.
+        alpha (float): robustness parameter in (0, 1].
+        policy (Policy): design policy.
+        policy_params (Parameters): frozen policy parameters.
+        tempering (float): inverse temperature on the log potential.
+        slew_rate (float): penalty on design changes.
+        ess_threshold (float): ESS threshold for history resampling.
+        resample_fn (Callable): resampling function for history particles.
+
+    Returns:
+        tuple[History, SMCBelief]: time-major history and final beliefs.
+    """
+    # initialise beliefs: (N, M, theta_dim) etc.
+    rng_key, sub_key = random.split(rng_key)
+    belief_keys = random.split(sub_key, num_history_particles)
+    init_belief = jax.vmap(init_belief, in_axes=(0, None))(belief_keys, num_belief_particles)
+
+    # initialise history particles
+    design_dim = policy.dim
+    obs_dim = init_obs.shape[-1]
+
+    init_carry = policy.reset(num_history_particles)
+    init_obs = jnp.broadcast_to(init_obs, (num_history_particles, *init_obs.shape))
+    init_designs = jnp.zeros((num_history_particles, policy.dim))
+
+    init_particles = Particles(
+        carry=init_carry,
+        observations=init_obs,
+        designs=init_designs,
+    )
+    init_history = History(
+        particles=init_particles,
+        log_weights=jnp.zeros(num_history_particles),
+        weights=jnp.ones(num_history_particles) / num_history_particles,
+        ancestors=jnp.arange(num_history_particles, dtype=jnp.int32),
+        rewards=jnp.zeros(num_history_particles),
+    )
+
+    design_cache = jnp.zeros((horizon, num_history_particles, design_dim))
+    observation_cache = jnp.zeros((horizon + 1, num_history_particles, obs_dim))
+    observation_cache = observation_cache.at[0].set(init_obs)
+    init_cache = Cache(
+        observations=observation_cache,
+        designs=design_cache,
+    )
+
+    def smc_loop(carry, args):
+        history, cache, belief = carry
+        key, time_idx = args
+        next_history, next_cache, next_belief = smc_step(
+            rng_key=key,
+            alpha=alpha,
+            history=history,
+            cache=cache,
+            belief=belief,
+            dynamics_fn=dynamics_fn,
+            policy=policy,
+            policy_params=policy_params,
+            update_belief=update_belief,
+            reward_fn=reward_fn,
+            slew_rate=slew_rate,
+            tempering=tempering,
+            ess_threshold=ess_threshold,
+            resample_fn=resample_fn,
+            time_index=time_idx,
+        )
+        return (next_history, next_cache, next_belief), next_history
+
+    keys = random.split(rng_key, horizon)
+    time_indices = jnp.arange(1, horizon + 1, dtype=jnp.int32)
+
+    (_, _, _), all_history = jax.lax.scan(
+        f=smc_loop,
+        init=(init_history, init_cache, init_belief),
+        xs=(keys, time_indices),
+    )
+
+    return prepend_tree(init_history, all_history)

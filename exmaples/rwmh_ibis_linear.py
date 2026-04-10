@@ -15,7 +15,7 @@ from rsed.inference.belief import (
     update_smc_belief,
 )
 from rsed.inference.rwmh import create_random_walk_kernel, make_cov_proposal
-from rsed.models.linear import create_linear_exp
+from rsed.models.linear import create_linear_ssm
 from rsed.policies.recurrent import create_uniform_recurrent_policy
 from rsed.types import BeliefInfo, Kernel, Likelihood, Policy, Prior, PRNGKey, SMCBelief
 
@@ -80,10 +80,10 @@ def run_ibis(
         ess = effective_sample_size(belief.log_weights)
         should_move = ess < ess_threshold * num_particles
 
-        def true_fn(current_belief: SMCBelief) -> tuple[SMCBelief, Array]:
-            current_belief = resample_smc_belief(
+        def true_fn(current: SMCBelief) -> tuple[SMCBelief, Array]:
+            current = resample_smc_belief(
                 rng_key=resample_key,
-                belief=current_belief,
+                belief=current,
                 resample_fn=systematic_resampling,
             )
             return kernel.apply(
@@ -91,14 +91,14 @@ def run_ibis(
                 alpha=alpha,
                 prior=prior,
                 likelihood=likelihood,
-                belief=current_belief,
+                belief=current,
                 observations=observations,
                 designs=designs,
                 time_index=time_index,
             )
 
-        def false_fn(current_belief: SMCBelief) -> tuple[SMCBelief, Array]:
-            return current_belief, jnp.nan
+        def false_fn(current: SMCBelief) -> tuple[SMCBelief, Array]:
+            return current, jnp.nan
 
         belief, move_acceptance = jax.lax.cond(pred=should_move, true_fun=true_fn, false_fun=false_fn, operand=belief)
         info = BeliefInfo(
@@ -127,10 +127,10 @@ def run_ibis(
 
 
 if __name__ == "__main__":
-    experiment = create_linear_exp()
+    ssm = create_linear_ssm()
 
-    prior = experiment.prior
-    likelihood = experiment.likelihood
+    prior = ssm.prior
+    likelihood = ssm.likelihood
 
     policy = create_uniform_recurrent_policy(
         low=jnp.array([-1.0]),
@@ -146,11 +146,11 @@ if __name__ == "__main__":
     rng_key = random.PRNGKey(0)
     rng_key, traj_key, ibis_key = random.split(rng_key, 3)
 
-    horizon = experiment.horizon
+    horizon = ssm.horizon
     theta_true, observations, designs = generate_trajectory(
         rng_key=traj_key,
-        prior=experiment.prior,
-        likelihood=experiment.likelihood,
+        prior=ssm.prior,
+        likelihood=ssm.likelihood,
         policy=policy,
         horizon=horizon,
     )

@@ -18,34 +18,40 @@ def log_path_likelihood(
     designs: Array,
     time_index: int,
 ) -> Array:
-    init_obs = likelihood.init_obs
-    prev_observations = jnp.vstack([init_obs, observations[:-1]])
+    """Accumulate log p(x_1:t | xi_1:t, theta) up to time_index.
+
+    Args:
+        observations: (T+1, obs_dim) with observations[0] = x_0.
+        designs: (T, design_dim) with designs[t-1] = xi_t.
+        time_index: number of transitions to include (1-indexed).
+    """
+    num_steps = designs.shape[0]
 
     def body(acc, args) -> tuple[Array, None]:
-        t, observation, prev_observation, design = args
+        t, next_obs, prev_obs, design = args
 
         def active_fn(_):
             return acc + likelihood.log_prob(
-                next_observation=observation,
+                next_observation=next_obs,
                 theta=theta,
-                observation=prev_observation,
+                observation=prev_obs,
                 design=design,
             )
 
-        next_acc = jax.lax.cond(t < time_index, active_fn, lambda _: acc, operand=None)
+        next_acc = jax.lax.cond(t < time_index, active_fn, lambda _: acc, None)
         return next_acc, None
 
-    final_acc, _ = jax.lax.scan(
+    acc_log_lik, _ = jax.lax.scan(
         f=body,
         init=jnp.array(0.0),
         xs=(
-            jnp.arange(observations.shape[0]),
-            observations,
-            prev_observations,
+            jnp.arange(num_steps),
+            observations[1:],
+            observations[:-1],
             designs,
         ),
     )
-    return final_acc
+    return acc_log_lik
 
 
 def log_alpha_target(
@@ -58,14 +64,21 @@ def log_alpha_target(
     time_index: int,
 ) -> tuple[Array, Array, Array]:
     log_prior = prior.log_prob(theta)
-    loglik = log_path_likelihood(
+    log_lik = log_path_likelihood(
         likelihood=likelihood,
         theta=theta,
         observations=observations,
         designs=designs,
         time_index=time_index,
     )
-    return log_prior + alpha * loglik, loglik, log_prior
+    return log_prior + alpha * log_lik, log_lik, log_prior
+
+
+def gaussian_log_prob(x: Array, mean: Array, step_size: float) -> Array:
+    dim = x.shape[-1]
+    variance = step_size**2
+    quadratic = jnp.sum(jnp.square(x - mean), axis=-1) / variance
+    return -0.5 * (quadratic + dim * jnp.log(2.0 * jnp.pi * variance))
 
 
 # ---------------------------------------------------------------------------
@@ -117,7 +130,7 @@ def multinomial_resampling(rng_key: PRNGKey, weights: Array) -> Array:
 
 
 # ---------------------------------------------------------------------------
-# Weighted statistics (particle/belief summaries)
+# Weighted statistics
 # ---------------------------------------------------------------------------
 
 

@@ -15,7 +15,7 @@ from rsed.inference.belief import (
     update_smc_belief,
 )
 from rsed.inference.rwmh import create_random_walk_kernel, make_cov_proposal
-from rsed.models.linear import create_linear_exp
+from rsed.models.linear import create_linear_ssm
 from rsed.policies.recurrent import create_uniform_recurrent_policy
 from rsed.types import BeliefInfo, Kernel, Likelihood, Policy, Prior, PRNGKey, SMCBelief
 
@@ -137,10 +137,10 @@ batch_run_ibis = jax.vmap(
 if __name__ == "__main__":
     batch_size = 16
 
-    experiment = create_linear_exp()
-    prior = experiment.prior
-    likelihood = experiment.likelihood
-    horizon = experiment.horizon
+    ssm = create_linear_ssm()
+    prior = ssm.prior
+    likelihood = ssm.likelihood
+    horizon = ssm.horizon
 
     policy = create_uniform_recurrent_policy(
         low=jnp.array([-1.0]),

@@ -51,6 +51,24 @@ class GaussianBelief(NamedTuple):
     cov: Array
 
 
+class Cache(NamedTuple):
+    """Pre-allocated buffers for the full observation and design histories.
+
+    Carried through the SMC scan and filled incrementally via .at[t].set().
+    Used by the IBIS belief update kernel which requires the full trajectory.
+
+    Observations include the initial state at index 0, matching the Julia
+    InsideOutSMC layout: observations[0] = x_0, observations[t] = x_t.
+
+    Attributes:
+        observations (Array): accumulated observations, (T+1, N, obs_dim).
+        designs (Array): accumulated designs, (T, N, design_dim).
+    """
+
+    observations: Array
+    designs: Array
+
+
 class Particles(NamedTuple):
     """Represents a collection of trajectory particles for SMC-based MDP control.
 
@@ -445,18 +463,19 @@ class Policy(NamedTuple):
     entropy: EntropyBeliefPolicy | EntropyRecurrentPolicy
 
 
-class ExpEnv(NamedTuple):
-    """Represents a Bayesian sequential experimental design environment.
+class SSMEnv(NamedTuple):
+    """Represents a state-space model environment for Bayesian inference.
 
-    Bundles the prior, likelihood, and experimental dimensions needed to run
-    SMC-based inference and policy optimisation.
+    Bundles the prior, likelihood, initial condition, and dimensions needed
+    to run IBIS, SMC-based inference, and policy optimisation.
 
     Attributes:
-        name (str): human-readable experiment identifier.
+        name (str): human-readable environment identifier.
         obs_dim (int): observation dimension.
         theta_dim (int): parameter dimension.
         design_dim (int): design (action) dimension.
         horizon (int): number of experimental steps T.
+        init_obs (Array): initial observation $x_0$.
         prior: prior distribution over $\\theta$.
         likelihood: observation model $p(x_{t+1} \\mid x_t, \\xi_t, \\theta)$.
     """
@@ -466,8 +485,46 @@ class ExpEnv(NamedTuple):
     theta_dim: int
     design_dim: int
     horizon: int
+    init_obs: Array
     prior: Any
     likelihood: Any
+
+
+class BAMDPEnv(NamedTuple):
+    """Represents a belief-augmented MDP environment for robust experimental design.
+
+    Encapsulates the predictive dynamics, information-theoretic reward, and
+    belief update so that the SMC code only deals with particle mechanics.
+
+    Attributes:
+        name (str): human-readable environment identifier.
+        obs_dim (int): observation dimension.
+        design_dim (int): design (action) dimension.
+        theta_dim (int): parameter dimension.
+        horizon (int): number of experimental steps T.
+        init_obs (Array): initial observation $x_0$.
+        init_belief (Callable): (rng_key, num_particles) -> SMCBelief.
+        dynamics_fn (Callable): (rng_key, belief, observation, design) -> next_observation.
+        reward_fn (Callable): (next_observation, belief, observation, design) -> scalar.
+        update_belief (Callable): (rng_key, belief, observations, designs,
+            time_index) -> SMCBelief.
+            Performs a single IBIS step: reweight using the latest transition
+            (extracted from the cache at time_index-1), then conditionally
+            resample and apply an MCMC move kernel when ESS drops below
+            threshold. The full observation/design histories are passed so
+            the kernel can evaluate the alpha-target density.
+    """
+
+    name: str
+    obs_dim: int
+    theta_dim: int
+    design_dim: int
+    horizon: int
+    init_obs: Array
+    init_belief: Callable
+    update_belief: Callable
+    dynamics_fn: Callable
+    reward_fn: Callable
 
 
 class MDPEnv(NamedTuple):

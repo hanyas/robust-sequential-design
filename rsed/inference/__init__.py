@@ -20,7 +20,7 @@ from .utils import (
     weighted_quantiles,
     weighted_variance,
 )
-from rsed.utils import append_tree, prepend_tree, stagewise_log_potential
+from rsed.utils import append_tree, prepend_tree, info_gain_increment
 
 __all__ = [
     "BeliefInfo",
@@ -41,7 +41,7 @@ __all__ = [
     "nominal_log_weights_from_alpha",
     "prepend_tree",
     "resample_smc_belief",
-    "stagewise_log_potential",
+    "info_gain_increment",
     "systematic_resampling",
     "update_gaussian_belief",
     "update_smc_belief",

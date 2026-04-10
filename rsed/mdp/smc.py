@@ -41,7 +41,8 @@ def resample_history(
         particles are shuffled and log_weights reset to uniform.
     """
     num_particles = history.log_weights.shape[0]
-    should_resample = effective_sample_size(history.log_weights) < ess_threshold * num_particles
+    ess = effective_sample_size(history.log_weights)
+    should_resample = ess < ess_threshold * num_particles
 
     def do_resample(current: History) -> History:
         indices = resample_fn(rng_key, current.weights)

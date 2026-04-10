@@ -109,9 +109,3 @@ def update_gaussian_belief(
     posterior_mean = posterior_cov @ (prior_info + lklhd_info)
 
     return GaussianBelief(mean=posterior_mean, cov=posterior_cov)
-    return GaussianBelief(mean=posterior_mean, cov=posterior_cov)
-    return GaussianBelief(mean=posterior_mean, cov=posterior_cov)
-    return GaussianBelief(mean=posterior_mean, cov=posterior_cov)
-    return GaussianBelief(mean=posterior_mean, cov=posterior_cov)
-    return GaussianBelief(mean=posterior_mean, cov=posterior_cov)
-    return GaussianBelief(mean=posterior_mean, cov=posterior_cov)
