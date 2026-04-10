@@ -56,11 +56,13 @@ policy = create_gauss_recurrent_policy(
 
 
 def main():
-    NUM_EPOCHS = 50
-    BATCH_SIZE = 32
+
     NUM_PARTICLES = 256
     TEMPERING = 0.1
     ESS_THRESHOLD = 0.75
+
+    NUM_EPOCHS = 50
+    BATCH_SIZE = 32
     ADAM_LR = 1e-3
 
     rng_key = random.PRNGKey(42)
@@ -80,7 +82,7 @@ def main():
     )
 
     def callback(epoch, avg_reward):
-        print(f"Epoch {epoch + 1:3d} | " f"avg_reward={float(avg_reward):.2f}")
+        print(f"Epoch {epoch + 1:3d} | " f"Reward={float(avg_reward):.2f}")
 
     rng_key, sub_key = random.split(rng_key, 2)
     learner = score_climbing(

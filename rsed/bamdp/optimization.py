@@ -9,29 +9,34 @@ from typing import Callable
 
 import jax
 import jax.numpy as jnp
+from jax import random, Array
 from flax.training.train_state import TrainState
-from jax import random
 
 from rsed.bamdp.smc import smc_for_bamdp
 from rsed.inference.utils import systematic_resampling
 from rsed.mdp.smc import backward_tracing
 from rsed.policies import train_gauss_recurrent_policy
-from rsed.types import BAMDPEnv, Policy, PRNGKey
+from rsed.types import Policy, PRNGKey
 from rsed.utils import batch_data
 
 
 def score_climbing(
     rng_key: PRNGKey,
-    num_epochs: int,
-    env: BAMDPEnv,
+    alpha: float,
+    horizon: int,
     num_history_particles: int,
     num_belief_particles: int,
-    batch_size: int,
-    alpha: float,
+    init_obs: Array,
+    dynamics_fn: Callable,
     policy: Policy,
     learner: TrainState,
-    tempering: float = 0.1,
+    num_epochs: int,
+    batch_size: int,
+    init_belief: Callable,
+    update_belief: Callable,
+    reward_fn: Callable,
     slew_rate: float = 0.0,
+    tempering: float = 0.1,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
     callback: Callable | None = None,
@@ -80,16 +85,16 @@ def score_climbing(
         history = smc_for_bamdp(
             rng_key=sub_key,
             alpha=alpha,
-            horizon=env.horizon,
+            horizon=horizon,
             num_history_particles=num_history_particles,
             num_belief_particles=num_belief_particles,
-            init_obs=env.init_obs,
-            dynamics_fn=env.dynamics_fn,
+            init_obs=init_obs,
+            dynamics_fn=dynamics_fn,
             policy=policy,
             policy_params=learner.params,
-            init_belief=env.init_belief,
-            update_belief=env.update_belief,
-            reward_fn=env.reward_fn,
+            init_belief=init_belief,
+            update_belief=update_belief,
+            reward_fn=reward_fn,
             slew_rate=slew_rate,
             tempering=tempering,
             ess_threshold=ess_threshold,

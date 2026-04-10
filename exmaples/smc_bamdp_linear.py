@@ -1,10 +1,5 @@
 """
 Score-climbing policy optimization for the linear pendulum BA-MDP.
-
-Trains a recurrent Gaussian policy to maximise the robust sequential
-information gain (Sibson's alpha-mutual information) using nested SMC
-over the belief-augmented MDP. After training, the learned policy mean
-is evaluated on the true system with a fixed true theta.
 """
 
 import jax
@@ -106,19 +101,24 @@ def main():
     )
 
     def callback(epoch, avg_reward):
-        print(f"Epoch {epoch + 1:3d} | avg_reward={float(avg_reward):.4f}")
+        print(f"Epoch {epoch + 1:3d} | Reward={float(avg_reward):.4f}")
 
     rng_key, sub_key = random.split(rng_key)
     learner = score_climbing(
         rng_key=sub_key,
-        num_epochs=NUM_EPOCHS,
-        env=env,
+        alpha=ALPHA,
+        horizon=env.horizon,
         num_history_particles=NUM_HISTORY_PARTICLES,
         num_belief_particles=NUM_BELIEF_PARTICLES,
-        batch_size=BATCH_SIZE,
-        alpha=ALPHA,
+        init_obs=env.init_obs,
+        dynamics_fn=env.dynamics_fn,
         policy=policy,
         learner=learner,
+        num_epochs=NUM_EPOCHS,
+        batch_size=BATCH_SIZE,
+        init_belief=env.init_belief,
+        update_belief=env.update_belief,
+        reward_fn=env.reward_fn,
         tempering=TEMPERING,
         slew_rate=SLEW_RATE,
         ess_threshold=ESS_THRESHOLD,
@@ -151,13 +151,13 @@ def simulate_policy(rng_key, params, policy, dynamics_fn, init_obs, horizon):
     init_design = jnp.zeros((1, policy.dim))
 
     keys = random.split(rng_key, horizon)
-    (final_obs, _, _), (all_obs, all_designs) = jax.lax.scan(
+    (last_obs, _, _), (all_obs, all_designs) = jax.lax.scan(
         f=step,
         init=(init_obs[None], init_carry, init_design),
         xs=keys,
     )
-    observations = append_tree(all_obs, final_obs)  # (T+1, 1, obs_dim)
-    return observations[:, 0], all_designs[:, 0]  # (T+1, obs_dim), (T, design_dim)
+    all_observations = append_tree(all_obs, last_obs)
+    return all_observations[:, 0], all_designs[:, 0]
 
 
 def plot_trajectories(all_observations, all_designs):
