@@ -34,12 +34,8 @@ def create_gauss_recurrent_policy(
         dummy_obs = random.normal(dummy_key, (batch_size, obs_dim))
         dummy_design = random.normal(dummy_key, (batch_size, design_dim))
 
-        encoder_params = encoder.init(
-            encoder_key, dummy_carry, dummy_obs, dummy_design
-        )["params"]
-        _, dummy_hidden = encoder.apply(
-            {"params": encoder_params}, dummy_carry, dummy_obs, dummy_design
-        )
+        encoder_params = encoder.init(encoder_key, dummy_carry, dummy_obs, dummy_design)["params"]
+        _, dummy_hidden = encoder.apply({"params": encoder_params}, dummy_carry, dummy_obs, dummy_design)
         decoder_params = decoder.init(decoder_key, dummy_hidden)["params"]
         return {"encoder": encoder_params, "decoder": decoder_params}
 
@@ -50,9 +46,7 @@ def create_gauss_recurrent_policy(
         observation: Array,
         design: Array,
     ) -> tuple[List[Carry], Array, Array]:
-        next_carry, hidden = encoder.apply(
-            {"params": params["encoder"]}, carry, observation, design
-        )
+        next_carry, hidden = encoder.apply({"params": params["encoder"]}, carry, observation, design)
         mean, log_std = decoder.apply({"params": params["decoder"]}, hidden)
         base_dist = MultivariateNormalDiag(loc=mean, scale_diag=jnp.exp(log_std))
         trans_dist = Transformed(distribution=base_dist, bijector=bijector)
@@ -66,9 +60,7 @@ def create_gauss_recurrent_policy(
         observation: Array,
         design: Array,
     ) -> Array:
-        _, hidden = encoder.apply(
-            {"params": params["encoder"]}, carry, observation, design
-        )
+        _, hidden = encoder.apply({"params": params["encoder"]}, carry, observation, design)
         mean, log_std = decoder.apply({"params": params["decoder"]}, hidden)
         base_dist = MultivariateNormalDiag(loc=mean, scale_diag=jnp.exp(log_std))
         trans_dist = Transformed(distribution=base_dist, bijector=bijector)
@@ -81,9 +73,7 @@ def create_gauss_recurrent_policy(
         observation: Array,
         design: Array,
     ) -> tuple[List[Carry], Array, Array, Array]:
-        next_carry, hidden = encoder.apply(
-            {"params": params["encoder"]}, carry, observation, design
-        )
+        next_carry, hidden = encoder.apply({"params": params["encoder"]}, carry, observation, design)
         mean, log_std = decoder.apply({"params": params["decoder"]}, hidden)
         base_dist = MultivariateNormalDiag(loc=mean, scale_diag=jnp.exp(log_std))
         trans_dist = Transformed(distribution=base_dist, bijector=bijector)
@@ -97,9 +87,7 @@ def create_gauss_recurrent_policy(
         observation: Array,
         design: Array,
     ) -> tuple[List[Carry], Array]:
-        next_carry, hidden = encoder.apply(
-            {"params": params["encoder"]}, carry, observation, design
-        )
+        next_carry, hidden = encoder.apply({"params": params["encoder"]}, carry, observation, design)
         mean, log_std = decoder.apply({"params": params["decoder"]}, hidden)
         base_dist = MultivariateNormalDiag(loc=mean, scale_diag=jnp.exp(log_std))
         trans_dist = Transformed(distribution=base_dist, bijector=bijector)
@@ -139,9 +127,7 @@ def create_gauss_recurrent_policy(
         observation: Array,
         design: Array,
     ) -> Array:
-        _, hidden = encoder.apply(
-            {"params": params["encoder"]}, carry, observation, design
-        )
+        _, hidden = encoder.apply({"params": params["encoder"]}, carry, observation, design)
         mean, _ = decoder.apply({"params": params["decoder"]}, hidden)
         return bijector.forward(mean)
 
@@ -205,9 +191,7 @@ def create_uniform_recurrent_policy(
         design: Array,
         sample_shape: tuple[int, ...] = (),
     ) -> tuple[None, Array, Array]:
-        next_design = random.uniform(
-            key=rng_key, shape=(*sample_shape, dim), minval=low, maxval=high
-        )
+        next_design = random.uniform(key=rng_key, shape=(*sample_shape, dim), minval=low, maxval=high)
         return None, next_design, next_design
 
     def log_prob(
@@ -237,9 +221,7 @@ def create_uniform_recurrent_policy(
     ) -> tuple[None, Array, Array, Array]:
         raise NotImplementedError
 
-    def pathwise_log_prob(
-        params: Parameters, observations: Array, designs: Array
-    ) -> Array:
+    def pathwise_log_prob(params: Parameters, observations: Array, designs: Array) -> Array:
         raise NotImplementedError
 
     def mean(

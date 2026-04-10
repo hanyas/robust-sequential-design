@@ -17,9 +17,7 @@ class HistoryEncoder(nn.Module):
     num_cells: int
 
     @nn.compact
-    def __call__(
-        self, carry: tuple[Array, ...], observation: Array, design: Array
-    ) -> tuple[List[Carry], Array]:
+    def __call__(self, carry: tuple[Array, ...], observation: Array, design: Array) -> tuple[List[Carry], Array]:
 
         y = self.feature_fn(observation)
         for size in self.hidden_sizes:
@@ -122,9 +120,7 @@ class PoolingByMultiheadAttention(nn.Module):
             init_vecs,
             (self.num_seeds, self.hidden_dim),
         )
-        seeds = jnp.broadcast_to(
-            seeds[None, ...], (batch_size, self.num_seeds, self.hidden_dim)
-        )
+        seeds = jnp.broadcast_to(seeds[None, ...], (batch_size, self.num_seeds, self.hidden_dim))
 
         return MultiheadAttentionBlock(
             hidden_dim=self.hidden_dim,

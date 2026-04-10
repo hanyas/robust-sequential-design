@@ -107,9 +107,7 @@ def _run_ibis(
         should_move = ess < ess_threshold * num_particles
 
         def true_fn(b):
-            b = resample_smc_belief(
-                rng_key=resample_key, belief=b, resample_fn=systematic_resampling
-            )
+            b = resample_smc_belief(rng_key=resample_key, belief=b, resample_fn=systematic_resampling)
             new_b, _ = kernel.apply(
                 rng_key=move_key,
                 alpha=alpha,

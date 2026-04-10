@@ -5,7 +5,7 @@ import jax.numpy as jnp
 from jax import Array, random
 
 from rsed.inference import log_alpha_target
-from rsed.types import Kernel, Likelihood, Prior, SMCBelief
+from rsed.types import Kernel, Likelihood, Prior, PRNGKey, SMCBelief
 
 
 def _gaussian_log_prob(x: Array, mean: Array, step_size: float) -> Array:
@@ -20,7 +20,7 @@ def create_mala_kernel(
     num_moves: int = 4,
 ) -> Kernel:
     def apply(
-        rng_key: Array,
+        rng_key: PRNGKey,
         alpha: float,
         prior: Prior,
         likelihood: Likelihood,

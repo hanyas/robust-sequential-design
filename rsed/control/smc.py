@@ -10,12 +10,8 @@ import jax
 import jax.numpy as jnp
 from jax import Array, random
 
-from rsed.inference.utils import (
-    effective_sample_size,
-    normalize_log_weights,
-    systematic_resampling,
-)
-from rsed.types import History, Parameters, Particles, Policy
+from rsed.inference.utils import effective_sample_size, normalize_log_weights, systematic_resampling
+from rsed.types import History, Parameters, Particles, Policy, PRNGKey
 from rsed.utils import append_tree, prepend_tree, tree_take
 
 # ------------------------------------------------------------------
@@ -24,7 +20,7 @@ from rsed.utils import append_tree, prepend_tree, tree_take
 
 
 def resample_history(
-    rng_key: Array,
+    rng_key: PRNGKey,
     history: History,
     resample_fn: Callable,
     ess_threshold: float = 0.75,
@@ -45,9 +41,7 @@ def resample_history(
         particles are shuffled and log_weights reset to uniform.
     """
     num_particles = history.log_weights.shape[0]
-    should_resample = (
-        effective_sample_size(history.log_weights) < ess_threshold * num_particles
-    )
+    should_resample = effective_sample_size(history.log_weights) < ess_threshold * num_particles
 
     def do_resample(current: History) -> History:
         indices = resample_fn(rng_key, current.weights)
@@ -71,7 +65,7 @@ def resample_history(
 
 
 def smc_step(
-    rng_key: Array,
+    rng_key: PRNGKey,
     history: History,
     dynamics_fn: Callable,
     policy: Policy,
@@ -156,7 +150,7 @@ def smc_step(
 
 
 def smc_for_mdp(
-    rng_key: Array,
+    rng_key: PRNGKey,
     horizon: int,
     num_particles: int,
     init_obs: Array,
@@ -236,7 +230,7 @@ def smc_for_mdp(
 
 
 def backward_tracing(
-    rng_key: Array,
+    rng_key: PRNGKey,
     history: History,
     resample: bool = True,
     resample_fn: Callable = systematic_resampling,
@@ -283,6 +277,4 @@ def backward_tracing(
         ),
         reverse=True,
     )
-
-    # append final particles
     return append_tree(traced_particles, last_particles)

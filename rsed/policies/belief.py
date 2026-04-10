@@ -126,7 +126,7 @@ def train_gauss_belief_policy(
 
     def loss_fn(params):
         log_probs = policy.log_prob(designs, params, particles, alpha_weights, nominal_weights)
-        return - 1.0 * jnp.mean(log_probs)
+        return -1.0 * jnp.mean(log_probs)
 
     loss, grads = jax.value_and_grad(loss_fn)(learner.params)
     learner = learner.apply_gradients(grads=grads)
@@ -158,12 +158,7 @@ def create_uniform_belief_policy(
         _nominal_weights: Array,
         sample_shape: tuple[int, ...] = (),
     ) -> tuple[None, Array, Array]:
-        design = random.uniform(
-            key=rng_key,
-            shape=(*sample_shape, dim),
-            minval=low,
-            maxval=high
-        )
+        design = random.uniform(key=rng_key, shape=(*sample_shape, dim), minval=low, maxval=high)
         return None, design, design
 
     def log_prob(

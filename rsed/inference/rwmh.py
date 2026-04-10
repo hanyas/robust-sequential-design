@@ -6,23 +6,27 @@ import jax
 import jax.numpy as jnp
 from jax import Array, random
 
-from rsed.types import Kernel, Likelihood, Prior, SMCBelief
 from rsed.inference import log_alpha_target
+from rsed.types import Kernel, Likelihood, Prior, PRNGKey, SMCBelief
 
 
 def make_iso_proposal(scale: float = 0.1) -> Callable:
-    def proposal(rng_key: Array, particles: Array, _weights: Array) -> Array:
+    def proposal(rng_key: PRNGKey, particles: Array, _weights: Array) -> Array:
         return particles + scale * random.normal(rng_key, particles.shape)
+
     return proposal
 
 
 def make_cov_proposal(scale: float = 0.1) -> Callable:
-    def proposal(rng_key: Array, particles: Array, weights: Array) -> Array:
+    def proposal(rng_key: PRNGKey, particles: Array, weights: Array) -> Array:
         mu = jnp.einsum("n,nd->d", weights, particles)
-        cov = scale**2 * jnp.einsum("n,ni,nj->ij", weights, particles - mu, particles - mu)
+        cov = scale**2 * jnp.einsum(
+            "n,ni,nj->ij", weights, particles - mu, particles - mu
+        )
         chol = jnp.linalg.cholesky(cov + 1e-6 * jnp.eye(particles.shape[1]))
         eps = random.normal(rng_key, particles.shape)
         return particles + eps @ chol.T
+
     return proposal
 
 
@@ -32,7 +36,7 @@ def create_random_walk_kernel(
 ) -> Kernel:
 
     def apply(
-        rng_key: Array,
+        rng_key: PRNGKey,
         alpha: float,
         prior: Prior,
         likelihood: Likelihood,
@@ -51,18 +55,17 @@ def create_random_walk_kernel(
             proposals = proposal_fn(prop_key, particles, belief.weights)
 
             current_log_target = log_prior + alpha * cumulative_loglik
-            proposal_log_target, proposal_ll, proposal_lp = \
-                jax.vmap(
-                    lambda theta: log_alpha_target(
-                        alpha=alpha,
-                        prior=prior,
-                        likelihood=likelihood,
-                        theta=theta,
-                        observations=observations,
-                        designs=designs,
-                        time_index=time_index,
-                    )
-                )(proposals)
+            proposal_log_target, proposal_ll, proposal_lp = jax.vmap(
+                lambda theta: log_alpha_target(
+                    alpha=alpha,
+                    prior=prior,
+                    likelihood=likelihood,
+                    theta=theta,
+                    observations=observations,
+                    designs=designs,
+                    time_index=time_index,
+                )
+            )(proposals)
 
             log_accept = proposal_log_target - current_log_target
             uniforms = random.uniform(unif_key, (num_particles,))
@@ -75,18 +78,17 @@ def create_random_walk_kernel(
 
             return particles, log_prior, cumulative_loglik, accepted
 
-        particles, log_prior, cumulative_loglik, accepted = \
-            jax.lax.fori_loop(
-                lower=0,
-                upper=num_moves,
-                body_fun=body,
-                init_val=(
-                    belief.particles,
-                    belief.log_prior,
-                    belief.cumulative_loglik,
-                    jnp.zeros(num_particles),
-                ),
-            )
+        particles, log_prior, cumulative_loglik, accepted = jax.lax.fori_loop(
+            lower=0,
+            upper=num_moves,
+            body_fun=body,
+            init_val=(
+                belief.particles,
+                belief.log_prior,
+                belief.cumulative_loglik,
+                jnp.zeros(num_particles),
+            ),
+        )
         new_belief = belief._replace(
             particles=particles,
             log_prior=log_prior,

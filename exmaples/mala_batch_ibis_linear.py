@@ -12,16 +12,20 @@ import jax
 import jax.numpy as jnp
 from jax import Array, random
 
+from rsed.inference import effective_sample_size, prepend_tree, systematic_resampling
+from rsed.inference.belief import (
+    initialize_smc_belief,
+    resample_smc_belief,
+    update_smc_belief,
+)
 from rsed.inference.mala import create_mala_kernel
 from rsed.models.linear import create_linear_exp
 from rsed.policies.recurrent import create_uniform_recurrent_policy
-from rsed.inference.belief import initialize_smc_belief, resample_smc_belief, update_smc_belief
-from rsed.types import BeliefInfo, Kernel, Likelihood, Policy, Prior, SMCBelief
-from rsed.inference import effective_sample_size, prepend_tree, systematic_resampling
+from rsed.types import BeliefInfo, Kernel, Likelihood, Policy, Prior, PRNGKey, SMCBelief
 
 
 def generate_trajectory(
-    rng_key: Array,
+    rng_key: PRNGKey,
     prior: Prior,
     likelihood: Likelihood,
     policy: Policy,
@@ -48,13 +52,13 @@ def generate_trajectory(
 
 
 def run_ibis(
-    rng_key: Array,
+    rng_key: PRNGKey,
     alpha: float,
     prior: Prior,
     likelihood: Likelihood,
     kernel: Kernel,
-    observations: Array,        # (T, obs_dim)
-    designs: Array,             # (T, design_dim)
+    observations: Array,  # (T, obs_dim)
+    designs: Array,  # (T, design_dim)
     horizon: int,
     num_particles: int = 256,
     ess_threshold: float = 0.75,
@@ -97,9 +101,7 @@ def run_ibis(
         def false_fn(current_belief: SMCBelief) -> tuple[SMCBelief, Array]:
             return current_belief, jnp.nan
 
-        belief, move_acceptance = jax.lax.cond(
-            pred=should_move, true_fun=true_fn, false_fun=false_fn, operand=belief
-        )
+        belief, move_acceptance = jax.lax.cond(pred=should_move, true_fun=true_fn, false_fun=false_fn, operand=belief)
         info = BeliefInfo(ess=ess, resampled=should_move, move_acceptance=move_acceptance)
         return belief, (belief, info)
 
@@ -154,25 +156,33 @@ if __name__ == "__main__":
     rng_key, traj_key, ibis_key = random.split(rng_key, 3)
 
     traj_keys = random.split(traj_key, batch_size)
-    theta_true, observations, designs = batch_generate_trajectory(
-        traj_keys, prior, likelihood, policy, horizon
-    )
+    theta_true, observations, designs = batch_generate_trajectory(traj_keys, prior, likelihood, policy, horizon)
     # theta_true:   (B, theta_dim)
     # observations: (B, T, obs_dim)
     # designs:      (B, T, design_dim)
 
     ibis_keys = random.split(ibis_key, batch_size)
     beliefs, infos = batch_run_ibis(
-        ibis_keys, 0.75, prior, likelihood, kernel,
-        observations, designs, horizon, 256, 0.75,
+        ibis_keys,
+        0.75,
+        prior,
+        likelihood,
+        kernel,
+        observations,
+        designs,
+        horizon,
+        256,
+        0.75,
     )
     # beliefs.particles: (B, T+1, N, theta_dim)
     # infos.move_acceptance: (B, T)
 
-    final_particles = beliefs.particles[:, -1]   # (B, N, theta_dim)
-    final_weights = beliefs.weights[:, -1]        # (B, N)
+    final_particles = beliefs.particles[:, -1]  # (B, N, theta_dim)
+    final_weights = beliefs.weights[:, -1]  # (B, N)
     posterior_means = jnp.einsum("bn,bnd->bd", final_weights, final_particles)
 
     print(f"theta_true (first 3)     : {theta_true[:3]}")
+    print(f"posterior means (first 3): {posterior_means[:3]}")
+    print(f"mean acceptance (batch)  : {jnp.nanmean(infos.move_acceptance):.3f}")
     print(f"posterior means (first 3): {posterior_means[:3]}")
     print(f"mean acceptance (batch)  : {jnp.nanmean(infos.move_acceptance):.3f}")

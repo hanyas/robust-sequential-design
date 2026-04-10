@@ -8,14 +8,14 @@ import jax
 import jax.numpy as jnp
 from jax import Array, random
 
-from rsed.types import SMCBelief
+from rsed.types import PRNGKey, SMCBelief
 
 T = TypeVar("T")
 
 
 @partial(jax.jit, static_argnames=("data_size", "batch_size", "skip_last"))
 def batch_data(
-    rng_key: Array,
+    rng_key: PRNGKey,
     data_size: int,
     batch_size: int,
     skip_last: bool = True,
@@ -48,7 +48,7 @@ def batch_data(
     return jnp.array_split(batch_idx, num_batches)
 
 
-def custom_split(rng_key: Array, num: int) -> tuple[Array, Array]:
+def custom_split(rng_key: PRNGKey, num: int) -> tuple[Array, Array]:
     from jax import random
 
     keys = random.split(rng_key, num + 1)
@@ -85,17 +85,6 @@ def stagewise_log_potential(
     log_likelihoods: Array,
 ) -> tuple[Array, Array]:
     """One-step robust information increment and log-potential.
-
-    Both are computed from the current alpha-tilted belief (b_t^alpha) and
-    per-particle log f(x_{t+1} | x_t, xi_t, theta^(i)), using a single shared
-    particle cloud (Section 4 of the paper):
-
-        g_t^alpha = 1/(alpha-1) * [log E_{b^alpha}[f^alpha] - alpha * log E_b[f]]
-        log Psi_t = (1/alpha) * log E_{b^alpha}[f^alpha] - log E_b[f]
-                  = eta_alpha * g_t^alpha,   eta_alpha = (alpha-1)/alpha.
-
-    The nominal expectation E_b[f] is recovered by deterministic reweighting
-    of the alpha-tilted particles (no second particle system needed).
 
     Args:
         belief:          current alpha-tilted SMC belief, *before* incorporating

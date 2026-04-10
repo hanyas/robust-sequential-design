@@ -68,9 +68,7 @@ def _make_pendulum_fns(
     def _noise() -> Array:
         return jnp.array([0.0, diffusion_scale]) + 1e-8
 
-    def _dist(
-        observation: Array, design: Array, theta: Array
-    ) -> MultivariateNormalDiag:
+    def _dist(observation: Array, design: Array, theta: Array) -> MultivariateNormalDiag:
         loc = observation + step_size * _drift(observation, design, theta)
         scale = jnp.sqrt(step_size) * _noise()
         return MultivariateNormalDiag(loc=loc, scale_diag=scale)
@@ -203,10 +201,7 @@ def create_linear_mdp(
     def reward_fn(observation: Array, design: Array) -> Array:
         q, dq = observation
         x = jnp.array([_wrap_angle(q), dq])
-        return -0.5 * (
-            jnp.sum(obs_cost * jnp.square(x - goal))
-            + jnp.sum(action_cost * jnp.square(design))
-        )
+        return -0.5 * (jnp.sum(obs_cost * jnp.square(x - goal)) + jnp.sum(action_cost * jnp.square(design)))
 
     return MDPEnv(
         name="linear",

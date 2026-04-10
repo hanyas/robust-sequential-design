@@ -6,21 +6,14 @@ import jax
 import jax.numpy as jnp
 from jax import Array
 
-from rsed.types import (
-    ConjugateLikelihood,
-    GaussianBelief,
-    GaussianPrior,
-    Likelihood,
-    Prior,
-    SMCBelief,
-)
+from rsed.types import ConjugateLikelihood, GaussianBelief, GaussianPrior, Likelihood, Prior, PRNGKey, SMCBelief
 from rsed.utils import tree_take
 
 from .utils import effective_sample_size, normalize_log_weights
 
 
 def initialize_smc_belief(
-    rng_key: Array,
+    rng_key: PRNGKey,
     prior: Prior,
     num_particles: int,
 ) -> SMCBelief:
@@ -37,15 +30,13 @@ def initialize_smc_belief(
 
 
 def resample_smc_belief(
-    rng_key: Array,
+    rng_key: PRNGKey,
     belief: SMCBelief,
     resample_fn: Callable,
     ess_threshold: float = 0.75,
 ) -> SMCBelief:
     num_particles = belief.particles.shape[0]
-    should_resample = (
-        effective_sample_size(belief.log_weights) < ess_threshold * num_particles
-    )
+    should_resample = effective_sample_size(belief.log_weights) < ess_threshold * num_particles
 
     def do_resample(current: SMCBelief) -> SMCBelief:
         indices = resample_fn(rng_key, current.weights)
@@ -117,4 +108,10 @@ def update_gaussian_belief(
     lklhd_info = alpha * H.T @ lklhd_prec @ (next_observation - h)
     posterior_mean = posterior_cov @ (prior_info + lklhd_info)
 
+    return GaussianBelief(mean=posterior_mean, cov=posterior_cov)
+    return GaussianBelief(mean=posterior_mean, cov=posterior_cov)
+    return GaussianBelief(mean=posterior_mean, cov=posterior_cov)
+    return GaussianBelief(mean=posterior_mean, cov=posterior_cov)
+    return GaussianBelief(mean=posterior_mean, cov=posterior_cov)
+    return GaussianBelief(mean=posterior_mean, cov=posterior_cov)
     return GaussianBelief(mean=posterior_mean, cov=posterior_cov)

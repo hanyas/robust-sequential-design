@@ -8,20 +8,20 @@ import jax
 import jax.numpy as jnp
 from jax import Array, random
 
-from rsed.inference.mala import create_mala_kernel
-from rsed.models.linear import create_linear_exp
-from rsed.policies.recurrent import create_uniform_recurrent_policy
+from rsed.inference import effective_sample_size, prepend_tree, systematic_resampling
 from rsed.inference.belief import (
     initialize_smc_belief,
     resample_smc_belief,
     update_smc_belief,
 )
-from rsed.types import BeliefInfo, Kernel, Likelihood, Policy, Prior, SMCBelief
-from rsed.inference import effective_sample_size, prepend_tree, systematic_resampling
+from rsed.inference.mala import create_mala_kernel
+from rsed.models.linear import create_linear_exp
+from rsed.policies.recurrent import create_uniform_recurrent_policy
+from rsed.types import BeliefInfo, Kernel, Likelihood, Policy, Prior, PRNGKey, SMCBelief
 
 
 def generate_trajectory(
-    rng_key: Array,
+    rng_key: PRNGKey,
     prior: Prior,
     likelihood: Likelihood,
     policy: Policy,
@@ -51,7 +51,7 @@ def generate_trajectory(
 
 
 def run_ibis(
-    rng_key: Array,
+    rng_key: PRNGKey,
     alpha: float,
     prior: Prior,
     likelihood: Likelihood,

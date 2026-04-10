@@ -7,13 +7,28 @@ import distrax
 from flax.core import FrozenDict
 from jax import Array
 
-Carry = tuple[Array, ...]
-
 PRNGKey = chex.PRNGKey
+Carry = tuple[Array, ...]
 Parameters = dict[str, Any] | FrozenDict[str, Any]
 
 
 class SMCBelief(NamedTuple):
+    """Represents the state of the SMC belief particle filter.
+
+    This class encapsulates the particle approximation of an alpha-tilted
+    posterior belief, maintained and updated sequentially as new observations
+    arrive.
+
+    Attributes:
+        particles (Array): parameter particles.
+        log_weights (Array): normalised log importance weights.
+        weights (Array): normalised importance weights.
+        ancestors (Array): resampling indices from the last resample step.
+        log_prior (Array): log prior evaluated at each particle.
+        cumulative_loglik (Array): cumulative log-likelihood per particle,
+            used to recover nominal weights from alpha-tilted ones.
+    """
+
     particles: Array
     log_weights: Array
     weights: Array
@@ -23,17 +38,51 @@ class SMCBelief(NamedTuple):
 
 
 class GaussianBelief(NamedTuple):
+    """Represents a Gaussian approximation of a posterior belief.
+
+    Used in the conjugate (Kalman) filter as a closed-form alternative to SMC.
+
+    Attributes:
+        mean (Array): posterior mean.
+        cov (Array): posterior covariance.
+    """
+
     mean: Array
     cov: Array
 
 
 class Particles(NamedTuple):
+    """Represents a collection of trajectory particles for SMC-based MDP control.
+
+    Each particle carries the recurrent policy state, the current observation,
+    and the most recent design. It is the basic unit propagated through the SMC
+    forward sweep.
+
+    Attributes:
+        carry (list[Carry]): recurrent policy carry state for each particle.
+        observations (Array): current observations.
+        designs (Array): most recent designs (actions).
+    """
+
     carry: list[Carry]
     observations: Array
     designs: Array
 
 
 class History(NamedTuple):
+    """Represents the weighted particle cloud produced by the SMC forward sweep.
+
+    Accumulates one entry per time step. After smc_for_mdp, observations has
+    length T+1 while all other fields have length T.
+
+    Attributes:
+        particles (Particles): particles at each time step.
+        log_weights (Array): normalised log importance weights.
+        weights (Array): normalised importance weights.
+        ancestors (Array): resampling indices recorded at each step.
+        rewards (Array): per-particle rewards at each step.
+    """
+
     particles: Particles
     log_weights: Array
     weights: Array
@@ -42,12 +91,25 @@ class History(NamedTuple):
 
 
 class HistoryInfo(NamedTuple):
+    """Holds per-step diagnostics from the SMC history filter.
+
+    Attributes:
+        ess (Array): effective sample size at this step.
+        resampled (Array): whether resampling was triggered at this step.
+    """
+
     ess: Array
     resampled: Array
 
 
 class BeliefMoments(NamedTuple):
-    """Weighted posterior statistics computed from particles."""
+    """Holds weighted posterior statistics computed from SMC particles.
+
+    Attributes:
+        mean (Array): weighted posterior mean.
+        var (Array): weighted posterior variance.
+        quantiles (Array): weighted posterior quantiles.
+    """
 
     mean: Array
     var: Array
@@ -55,7 +117,13 @@ class BeliefMoments(NamedTuple):
 
 
 class BeliefInfo(NamedTuple):
-    """Per-step diagnostics produced during an SMC update."""
+    """Holds per-step diagnostics produced during an SMC belief update.
+
+    Attributes:
+        ess (Array): effective sample size after reweighting.
+        resampled (Array): whether resampling was triggered at this step.
+        move_acceptance (Array): MCMC move acceptance rate; NaN if no move was made.
+    """
 
     ess: Array
     resampled: Array
@@ -64,16 +132,33 @@ class BeliefInfo(NamedTuple):
 
 @runtime_checkable
 class Prior(Protocol):
-    def log_prob(self, theta: Array) -> Array: ...
-    def sample(self, rng_key: PRNGKey, sample_shape: tuple[int, ...]) -> Array: ...
+    def log_prob(self, theta: Array) -> Array:
+        r"""Evaluate $\log p(\theta)$."""
+
+    def sample(self, rng_key: PRNGKey, sample_shape: tuple[int, ...]) -> Array:
+        r"""Sample from $p(\theta)$."""
 
 
 class GenericPrior(NamedTuple):
+    """A prior defined by arbitrary sample and log_prob callables.
+
+    Attributes:
+        sample (Callable): (rng_key, sample_shape) -> Array.
+        log_prob (Callable): (theta,) -> scalar.
+    """
+
     sample: Callable[[PRNGKey, tuple[int, ...]], Array]
     log_prob: Callable[[Array], Array]
 
 
 class GaussianPrior(NamedTuple):
+    r"""The Gaussian prior $p(\theta) = \mathcal{N}(\mu, \Sigma)$.
+
+    Attributes:
+        mean (Array): prior mean $\mu$.
+        cov (Array): prior covariance $\Sigma$.
+    """
+
     mean: Array
     cov: Array
 
@@ -100,16 +185,25 @@ class Likelihood(Protocol):
     design_dim: int
     init_obs: Array
 
-    def log_prob(
-        self, next_observation: Array, theta: Array, observation: Array, design: Array
-    ) -> Array: ...
+    def log_prob(self, next_observation: Array, theta: Array, observation: Array, design: Array) -> Array:
+        r"""Compute $\log p(x_{t+1} \mid x_t, \xi_t, \theta)$."""
 
-    def sample(
-        self, rng_key: PRNGKey, theta: Array, observation: Array, design: Array
-    ) -> Array: ...
+    def sample(self, rng_key: PRNGKey, theta: Array, observation: Array, design: Array) -> Array:
+        r"""Sample from $p(x_{t+1} \mid x_t, \xi_t, \theta)$."""
 
 
 class GenericLikelihood(NamedTuple):
+    """A likelihood defined by arbitrary sample and log_prob callables.
+
+    Attributes:
+        obs_dim (int): dimension of the observation space.
+        theta_dim (int): dimension of the parameter space.
+        design_dim (int): dimension of the design space.
+        init_obs (Array): initial observation $x_0$.
+        sample (Callable): (rng_key, theta, observation, design) -> next_observation.
+        log_prob (Callable): (next_observation, theta, observation, design) -> scalar.
+    """
+
     obs_dim: int
     theta_dim: int
     design_dim: int
@@ -119,7 +213,21 @@ class GenericLikelihood(NamedTuple):
 
 
 class ConjugateLikelihood(NamedTuple):
-    """Likelihood with a closed-form statistics() for Kalman-style updates."""
+    """A linear-Gaussian likelihood exposing sufficient statistics for Kalman updates.
+
+    Extends GenericLikelihood with a statistics() method returning the matrices
+    $(H, h, R)$ of the linear observation model
+    $x_{t+1} = H\\theta + h + \\varepsilon$, $\\varepsilon \\sim \\mathcal{N}(0, R)$.
+
+    Attributes:
+        obs_dim (int): dimension of the observation space.
+        theta_dim (int): dimension of the parameter space.
+        design_dim (int): dimension of the design space.
+        init_obs (Array): initial observation $x_0$.
+        sample (Callable): (rng_key, theta, observation, design) -> next_observation.
+        log_prob (Callable): (next_observation, theta, observation, design) -> scalar.
+        statistics (Callable): (observation, design) -> (H, h, R).
+    """
 
     obs_dim: int
     theta_dim: int
@@ -127,7 +235,7 @@ class ConjugateLikelihood(NamedTuple):
     init_obs: Array
     sample: Callable
     log_prob: Callable
-    statistics: Callable  # (observation, design) -> (H, h, R)
+    statistics: Callable
 
 
 class ApplyKernel(Protocol):
@@ -141,10 +249,18 @@ class ApplyKernel(Protocol):
         observations: Array,
         designs: Array,
         time_index: int,
-    ) -> tuple[SMCBelief, Array]: ...  # belief, move_acceptance
+    ) -> tuple[SMCBelief, Array]:
+        """Apply an MCMC move step to refresh particles after resampling."""
 
 
 class Kernel(NamedTuple):
+    """A named MCMC kernel bundling an identifier and an apply callable.
+
+    Attributes:
+        name (str): human-readable kernel identifier.
+        apply (ApplyKernel): the kernel callable.
+    """
+
     name: str
     apply: ApplyKernel
 
@@ -156,11 +272,13 @@ class InitializeBeliefPolicy(Protocol):
         particles: Array,
         alpha_weights: Array,
         nominal_weights: Array,
-    ) -> Parameters: ...
+    ) -> Parameters:
+        r"""Initialise parameters of a belief-conditioned policy $\pi_\phi$."""
 
 
 class ResetBeliefPolicy(Protocol):
-    def __call__(self, batch_size: int) -> Any: ...
+    def __call__(self, batch_size: int) -> Any:
+        r"""Reset the carry state of a belief-conditioned policy."""
 
 
 class SampleBeliefPolicy(Protocol):
@@ -171,7 +289,8 @@ class SampleBeliefPolicy(Protocol):
         particles: Array,
         alpha_weights: Array,
         nominal_weights: Array,
-    ) -> tuple[Any, Array, Array]: ...
+    ) -> tuple[Any, Array, Array]:
+        r"""Sample from $\pi_\phi(\xi_t \mid b_t)$."""
 
 
 class LogProbBeliefPolicy(Protocol):
@@ -182,7 +301,8 @@ class LogProbBeliefPolicy(Protocol):
         particles: Array,
         alpha_weights: Array,
         nominal_weights: Array,
-    ) -> Array: ...
+    ) -> Array:
+        r"""Compute $\log \pi_\phi(\xi_t \mid b_t)$."""
 
 
 class SampleAndLogProbBeliefPolicy(Protocol):
@@ -193,7 +313,8 @@ class SampleAndLogProbBeliefPolicy(Protocol):
         particles: Array,
         alpha_weights: Array,
         nominal_weights: Array,
-    ) -> tuple[Any, Array, Array, Array]: ...
+    ) -> tuple[Any, Array, Array, Array]:
+        r"""Sample from $\pi_\phi(\xi_t \mid b_t)$ and compute its log density."""
 
 
 class MeanBeliefPolicy(Protocol):
@@ -203,14 +324,16 @@ class MeanBeliefPolicy(Protocol):
         particles: Array,
         alpha_weights: Array,
         nominal_weights: Array,
-    ) -> Array: ...
+    ) -> Array:
+        r"""Compute the mean design $\mathbb{E}_{\pi_\phi}[\xi_t \mid b_t]$."""
 
 
 class EntropyBeliefPolicy(Protocol):
     def __call__(
         self,
         params: Parameters,
-    ) -> Array: ...
+    ) -> Array:
+        r"""Compute the entropy $H[\pi_\phi]$."""
 
 
 class InitializeRecurrentPolicy(Protocol):
@@ -220,11 +343,13 @@ class InitializeRecurrentPolicy(Protocol):
         obs_dim: int,
         design_dim: int,
         batch_size: int,
-    ) -> Parameters: ...
+    ) -> Parameters:
+        r"""Initialise the parameters of a recurrent policy $\pi_\phi$."""
 
 
 class ResetRecurrentPolicy(Protocol):
-    def __call__(self, batch_size: int) -> Carry: ...
+    def __call__(self, batch_size: int) -> Carry:
+        r"""Reset the RNN carry state of a recurrent policy."""
 
 
 class SampleRecurrentPolicy(Protocol):
@@ -235,7 +360,8 @@ class SampleRecurrentPolicy(Protocol):
         carry: Carry,
         observation: Array,
         design: Array,
-    ) -> tuple[Carry, Array, Array]: ...
+    ) -> tuple[Carry, Array, Array]:
+        r"""Sample from $\pi_\phi(\xi_t \mid x_t, \xi_{t-1}, z_t)$."""
 
 
 class LogProbRecurrentPolicy(Protocol):
@@ -246,7 +372,8 @@ class LogProbRecurrentPolicy(Protocol):
         carry: Carry,
         observation: Array,
         design: Array,
-    ) -> Array: ...
+    ) -> Array:
+        r"""Compute $\log \pi_\phi(\xi_t \mid x_t, \xi_{t-1}, z_t)$."""
 
 
 class CarryAndLogProbRecurrentPolicy(Protocol):
@@ -257,7 +384,8 @@ class CarryAndLogProbRecurrentPolicy(Protocol):
         carry: Carry,
         observation: Array,
         design: Array,
-    ) -> tuple[Carry, Array]: ...
+    ) -> tuple[Carry, Array]:
+        r"""Advance carry and compute $\log \pi_\phi(\xi_t \mid x_t, \xi_{t-1}, z_t)$."""
 
 
 class PathwiseLogProbRecurrentPolicy(Protocol):
@@ -266,7 +394,8 @@ class PathwiseLogProbRecurrentPolicy(Protocol):
         params: Parameters,
         observations: Array,
         designs: Array,
-    ) -> Array: ...
+    ) -> Array:
+        r"""Compute $\sum_t \log \pi_\phi(\xi_t \mid x_t, \xi_{t-1}, z_t)$ over a full trajectory."""
 
 
 class SampleAndLogProbRecurrentPolicy(Protocol):
@@ -277,7 +406,8 @@ class SampleAndLogProbRecurrentPolicy(Protocol):
         carry: Carry,
         observation: Array,
         design: Array,
-    ) -> tuple[Carry, Array, Array, Array]: ...
+    ) -> tuple[Carry, Array, Array, Array]:
+        r"""Sample from $\pi_\phi(\xi_t \mid x_t, \xi_{t-1}, z_t)$ and compute its log density."""
 
 
 class MeanRecurrentPolicy(Protocol):
@@ -287,17 +417,21 @@ class MeanRecurrentPolicy(Protocol):
         carry: Carry,
         observation: Array,
         design: Array,
-    ) -> Array: ...
+    ) -> Array:
+        r"""Compute the mean design $\mathbb{E}_{\pi_\phi}[\xi_t \mid x_t, \xi_{t-1}, z_t]$."""
 
 
 class EntropyRecurrentPolicy(Protocol):
     def __call__(
         self,
         params: Parameters,
-    ) -> Array: ...
+    ) -> Array:
+        r"""Compute the entropy $H[\pi_\phi]$."""
 
 
 class Policy(NamedTuple):
+    r"""The stochastic policy $\pi_\phi$."""
+
     kind: str
     dim: int
     init: InitializeBeliefPolicy | InitializeRecurrentPolicy
@@ -312,6 +446,21 @@ class Policy(NamedTuple):
 
 
 class ExpEnv(NamedTuple):
+    """Represents a Bayesian sequential experimental design environment.
+
+    Bundles the prior, likelihood, and experimental dimensions needed to run
+    SMC-based inference and policy optimisation.
+
+    Attributes:
+        name (str): human-readable experiment identifier.
+        obs_dim (int): observation dimension.
+        theta_dim (int): parameter dimension.
+        design_dim (int): design (action) dimension.
+        horizon (int): number of experimental steps T.
+        prior: prior distribution over $\\theta$.
+        likelihood: observation model $p(x_{t+1} \\mid x_t, \\xi_t, \\theta)$.
+    """
+
     name: str
     obs_dim: int
     theta_dim: int
@@ -322,6 +471,21 @@ class ExpEnv(NamedTuple):
 
 
 class MDPEnv(NamedTuple):
+    """Represents a fully-observed MDP environment for control.
+
+    Bundles the dynamics, reward, and initial condition needed to run
+    SMC-based trajectory optimisation via score_climbing.
+
+    Attributes:
+        name (str): human-readable environment identifier.
+        obs_dim (int): observation (state) dimension.
+        design_dim (int): design (action) dimension.
+        horizon (int): episode length T.
+        init_obs (Array): initial observation $x_0$.
+        dynamics_fn (Callable): transition function.
+        reward_fn (Callable): reward function.
+    """
+
     name: str
     obs_dim: int
     design_dim: int

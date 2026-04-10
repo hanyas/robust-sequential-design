@@ -4,7 +4,7 @@ import jax
 import jax.numpy as jnp
 from jax import Array, random
 
-from rsed.types import Likelihood, Prior, SMCBelief
+from rsed.types import Likelihood, Prior, PRNGKey, SMCBelief
 
 # ---------------------------------------------------------------------------
 # MCMC targets
@@ -21,8 +21,8 @@ def log_path_likelihood(
     init_obs = likelihood.init_obs
     prev_observations = jnp.vstack([init_obs, observations[:-1]])
 
-    def body(acc: Array, xs) -> tuple[Array, None]:
-        t, observation, prev_observation, design = xs
+    def body(acc, args) -> tuple[Array, None]:
+        t, observation, prev_observation, design = args
 
         def active_fn(_):
             return acc + likelihood.log_prob(
@@ -80,9 +80,7 @@ def normalize_log_weights(log_weights: Array) -> tuple[Array, Array]:
 
 
 def effective_sample_size(log_weights: Array) -> Array:
-    weights = jnp.exp(
-        log_weights - jax.nn.logsumexp(log_weights, axis=-1, keepdims=True)
-    )
+    weights = jnp.exp(log_weights - jax.nn.logsumexp(log_weights, axis=-1, keepdims=True))
     return 1.0 / jnp.sum(jnp.square(weights), axis=-1)
 
 
@@ -99,7 +97,7 @@ def nominal_log_weights_from_alpha(
 # ---------------------------------------------------------------------------
 
 
-def systematic_resampling(rng_key: Array, weights: Array) -> Array:
+def systematic_resampling(rng_key: PRNGKey, weights: Array) -> Array:
     num_particles = weights.shape[0]
     u = random.uniform(rng_key, ())
     cumsum = jnp.cumsum(weights)
@@ -108,7 +106,7 @@ def systematic_resampling(rng_key: Array, weights: Array) -> Array:
     return jnp.clip(indices, 0, num_particles - 1).astype(jnp.int32)
 
 
-def multinomial_resampling(rng_key: Array, weights: Array) -> Array:
+def multinomial_resampling(rng_key: PRNGKey, weights: Array) -> Array:
     num_particles = weights.shape[0]
     return random.choice(
         key=rng_key,
@@ -150,9 +148,7 @@ def weighted_quantiles(values: Array, weights: Array, probs: Array) -> Array:
     flat_weights = weights.reshape((-1, weights.shape[-1]))
 
     def per_batch(v: Array, w: Array) -> Array:
-        return jax.vmap(_weighted_quantiles_1d, in_axes=(1, None, None), out_axes=1)(
-            v, w, probs
-        )
+        return jax.vmap(_weighted_quantiles_1d, in_axes=(1, None, None), out_axes=1)(v, w, probs)
 
     flat_quantiles = jax.vmap(per_batch)(flat_values, flat_weights)
     return flat_quantiles.reshape(batch_shape + (num_dims, probs.shape[0]))

@@ -14,12 +14,12 @@ from jax import Array, random
 from rsed.control.smc import backward_tracing, smc_for_mdp
 from rsed.inference.utils import systematic_resampling
 from rsed.policies import train_gauss_recurrent_policy
-from rsed.types import Policy
+from rsed.types import Policy, PRNGKey
 from rsed.utils import batch_data
 
 
 def score_climbing(
-    rng_key: Array,
+    rng_key: PRNGKey,
     num_epochs: int,
     horizon: int,
     num_particles: int,
@@ -78,9 +78,7 @@ def score_climbing(
         avg_reward = jnp.mean(jnp.sum(history.rewards, axis=0))
 
         rng_key, sub_key = random.split(rng_key)
-        particles = backward_tracing(
-            rng_key=sub_key, history=history, resample_fn=resample_fn
-        )
+        particles = backward_tracing(rng_key=sub_key, history=history, resample_fn=resample_fn)
 
         # --- M-step: maximise policy log-prob on sampled data ---
         total_loss = 0.0
@@ -89,9 +87,7 @@ def score_climbing(
         batch_indices = batch_data(sub_key, num_particles, batch_size)
         for batch_idx in batch_indices:
             designs = jax.tree.map(lambda x: x[:, batch_idx], particles.designs)
-            observations = jax.tree.map(
-                lambda x: x[:, batch_idx], particles.observations
-            )
+            observations = jax.tree.map(lambda x: x[:, batch_idx], particles.observations)
 
             learner, batch_loss = train_gauss_recurrent_policy(
                 learner=learner,
