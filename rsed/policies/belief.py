@@ -31,6 +31,16 @@ def create_gauss_belief_policy(
     decoder: GaussDecoder,
     bijector: Bijector,
 ) -> Policy:
+    """Build a belief-conditioned Gaussian policy from an encoder, decoder, and bijector.
+
+    Args:
+        encoder (BeliefEncoder): set-transformer encoder that maps a particle cloud to a hidden state.
+        decoder (GaussDecoder): Gaussian head that maps hidden state to mean and log-std.
+        bijector (Bijector): invertible transform applied to the Gaussian samples.
+
+    Returns:
+        Policy: assembled belief-conditioned policy.
+    """
 
     def reset(batch_size: int):
         return None
@@ -123,6 +133,19 @@ def train_gauss_belief_policy(
     alpha_weights: Array,
     nominal_weights: Array,
 ) -> tuple[TrainState, Array]:
+    """Update policy parameters by maximising the log-probability of sampled designs.
+
+    Args:
+        learner (TrainState): current Optax train state holding parameters and optimizer state.
+        policy (Policy): belief-conditioned policy with a log_prob method.
+        designs (Array): designs sampled from the policy used for the M-step.
+        particles (Array): SMC particles representing the current belief.
+        alpha_weights (Array): alpha-tilted importance weights.
+        nominal_weights (Array): nominal importance weights.
+
+    Returns:
+        tuple[TrainState, Array]: updated train state and scalar loss.
+    """
 
     def loss_fn(params):
         log_probs = policy.log_prob(designs, params, particles, alpha_weights, nominal_weights)
@@ -137,6 +160,17 @@ def create_uniform_belief_policy(
     low: Array,
     high: Array,
 ) -> Policy:
+    """Build a belief-conditioned policy that samples uniformly in [low, high].
+
+    Useful as a random baseline. All methods except sample raise NotImplementedError.
+
+    Args:
+        low (Array): lower bound of the uniform distribution.
+        high (Array): upper bound of the uniform distribution.
+
+    Returns:
+        Policy: uniform belief-conditioned policy.
+    """
     dim = int(jnp.asarray(low).shape[-1])
 
     def init(

@@ -20,42 +20,52 @@ def batch_data(
     batch_size: int,
     skip_last: bool = True,
 ) -> list[Array]:
-    """
-    Generates batches of data indices by shuffling the data indices randomly and splitting them into
-    subsets of the specified batch size. Optionally, incomplete batches can be included or excluded.
+    """Shuffle data indices and split into batches.
 
     Args:
-        rng_key (Array): Random key for deterministic shuffling of the data indices.
-        data_size (int): Total number of data points to batch.
-        batch_size (int): Size of each batch.
-        skip_last (bool, optional): Whether to exclude the last incomplete batch when the data
-            size is not perfectly divisible by the batch size. Defaults to True.
+        rng_key (PRNGKey): random key for shuffling.
+        data_size (int): total number of data points.
+        batch_size (int): size of each batch.
+        skip_last (bool): whether to drop the last incomplete batch. Defaults to True.
 
     Returns:
-        list[Array]: A list of arrays, where each array contains indices corresponding to a batch
-            of the specified size.
+        list[Array]: list of index arrays, one per batch.
     """
     batch_idx = random.permutation(rng_key, data_size)
 
     if skip_last:
-        # Skip incomplete batch
         num_batches = data_size // batch_size
         batch_idx = batch_idx[: num_batches * batch_size]
     else:
-        # Include incomplete batch
         num_batches = math.ceil(data_size / batch_size)
 
     return jnp.array_split(batch_idx, num_batches)
 
 
 def custom_split(rng_key: PRNGKey, num: int) -> tuple[Array, Array]:
-    from jax import random
+    """Split a key into a new key and an array of num subkeys.
 
+    Args:
+        rng_key (PRNGKey): key to split.
+        num (int): number of subkeys to generate.
+
+    Returns:
+        tuple[Array, Array]: updated key and array of subkeys.
+    """
     keys = random.split(rng_key, num + 1)
     return keys[0], keys[1:]
 
 
 def tree_take(tree: Any, indices: Array) -> Any:
+    """Index into every leaf of a pytree along its leading axis.
+
+    Args:
+        tree (Any): pytree whose leaves are arrays (or None).
+        indices (Array): integer indices to select.
+
+    Returns:
+        Any: pytree with the same structure, leaves indexed by indices.
+    """
     return jax.tree.map(
         lambda x: x if x is None else x[indices],
         tree,
@@ -64,6 +74,15 @@ def tree_take(tree: Any, indices: Array) -> Any:
 
 
 def prepend_tree(initial: T, history: T) -> T:
+    """Prepend a single element to every leaf of a time-major pytree.
+
+    Args:
+        initial (T): pytree representing the element at time 0.
+        history (T): pytree with a leading time axis of length T.
+
+    Returns:
+        T: pytree with a leading time axis of length T+1.
+    """
     return jax.tree.map(
         lambda init, hist: jnp.concatenate([init[None, ...], hist], axis=0),
         initial,
@@ -72,6 +91,15 @@ def prepend_tree(initial: T, history: T) -> T:
 
 
 def append_tree(history: T, final: T) -> T:
+    """Append a single element to every leaf of a time-major pytree.
+
+    Args:
+        history (T): pytree with a leading time axis of length T.
+        final (T): pytree representing the element at time T.
+
+    Returns:
+        T: pytree with a leading time axis of length T+1.
+    """
     return jax.tree.map(
         lambda hist, fin: jnp.concatenate([hist, fin[None, ...]], axis=0),
         history,
@@ -84,17 +112,18 @@ def stagewise_log_potential(
     alpha: float,
     log_likelihoods: Array,
 ) -> tuple[Array, Array]:
-    """One-step robust information increment and log-potential.
+    """Compute the one-step robust information increment and log-potential.
 
     Args:
-        belief:          current alpha-tilted SMC belief, *before* incorporating
-                         the new log-likelihoods.
-        alpha:           tempering parameter in (0, 1).
-        log_likelihoods: (N,) per-particle log f(x_{t+1} | x_t, xi_t, theta^(i)).
+        belief (SMCBelief): current alpha-tilted SMC belief, before incorporating
+            the new log-likelihoods.
+        alpha (float): tempering parameter in (0, 1).
+        log_likelihoods (Array): per-particle log-likelihoods
+            $\\log f(x_{t+1} \\mid x_t, \\xi_t, \\theta^{(i)})$.
 
     Returns:
-        log_increment: g_t^alpha (additive decomposition of the terminal gain).
-        log_potential: log Psi_t (Feynman-Kac multiplicative potential).
+        tuple[Array, Array]: log increment $g_t^\\alpha$ and log potential
+            $\\log \\Psi_t$.
     """
     from rsed.inference.utils import nominal_log_weights_from_alpha
 

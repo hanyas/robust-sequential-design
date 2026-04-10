@@ -1,9 +1,5 @@
 """
 Batched IBIS (MALA kernel) on the linear model.
-
-Processes `batch_size` independent trajectories in parallel using jax.vmap
-over the batch dimension, while remaining sequential over time via lax.scan.
-The run_ibis function is unchanged — vmap handles the lifting.
 """
 
 from __future__ import annotations

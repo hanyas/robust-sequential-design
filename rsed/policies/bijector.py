@@ -7,11 +7,9 @@ from jax import Array
 from distrax import Bijector
 
 
-def _stable_softplus(x: Array) -> Array:
-    return jnp.where(x < -9.0, jnp.log1p(jnp.exp(x)), jax.nn.softplus(x))
-
-
 class Tanh(Bijector):
+    """Numerically stable element-wise tanh bijector."""
+
     def __init__(self):
         super().__init__(event_ndims_in=0)
 

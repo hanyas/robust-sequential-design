@@ -19,6 +19,16 @@ def create_gauss_recurrent_policy(
     decoder: GaussDecoder,
     bijector: Bijector,
 ) -> Policy:
+    """Build a recurrent Gaussian policy from an encoder, decoder, and bijector.
+
+    Args:
+        encoder (HistoryEncoder): RNN encoder that maps observations and designs to a hidden state.
+        decoder (GaussDecoder): Gaussian head that maps hidden state to mean and log-std.
+        bijector (Bijector): invertible transform applied to the Gaussian samples.
+
+    Returns:
+        Policy: assembled recurrent policy.
+    """
 
     def reset(batch_size: int) -> List[Carry]:
         return encoder.reset(batch_size)
@@ -156,6 +166,17 @@ def train_gauss_recurrent_policy(
     observations: Array,
     designs: Array,
 ) -> tuple[TrainState, Array]:
+    """Update policy parameters by maximising the pathwise log-probability.
+
+    Args:
+        learner (TrainState): current Optax train state holding parameters and optimizer state.
+        policy (Policy): recurrent policy with a pathwise_log_prob method.
+        observations (Array): trajectory observations used for the M-step.
+        designs (Array): trajectory designs used for the M-step.
+
+    Returns:
+        tuple[TrainState, Array]: updated train state and scalar loss.
+    """
 
     def loss_fn(params):
         log_probs = policy.pathwise_log_prob(params, observations, designs)
@@ -170,6 +191,18 @@ def create_uniform_recurrent_policy(
     low: Array,
     high: Array,
 ) -> Policy:
+    """Build a recurrent policy that samples uniformly in [low, high].
+
+    Useful as a random baseline or for trajectory generation during IBIS.
+    All methods except sample raise NotImplementedError.
+
+    Args:
+        low (Array): lower bound of the uniform distribution.
+        high (Array): upper bound of the uniform distribution.
+
+    Returns:
+        Policy: uniform recurrent policy.
+    """
     dim = int(jnp.asarray(low).shape[-1])
 
     def init(
