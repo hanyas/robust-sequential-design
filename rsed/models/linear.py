@@ -58,7 +58,22 @@ def _make_pendulum_fns(
     design_shift: float = DESIGN_SHIFT,
     design_scale: float = DESIGN_SCALE,
 ) -> tuple[Callable, Callable, Callable]:
-    """Build sample, log_prob, and statistics closures for the pendulum."""
+    """Build sample, log_prob, and statistics closures for the pendulum.
+
+    Args:
+        step_size: float
+            Euler discretisation step size.
+        noise_scale: float
+            Standard deviation of the process noise.
+        design_shift: float
+            Shift parameter for the design bijector.
+        design_scale: float
+            Scale parameter for the design bijector.
+
+    Returns:
+        tuple[Callable, Callable, Callable]
+            (sample_obs, log_prob_obs, statistics) closures.
+    """
     bijector = Block(ScalarAffine(shift=design_shift, scale=design_scale), ndims=1)
 
     def feature(observation: Array, design: Array) -> Array:
@@ -114,7 +129,16 @@ def _make_pendulum_fns(
 
 
 def create_linear_ssm(horizon: int = 50) -> SSMEnv:
-    """Create a generic (non-tractable) pendulum experiment."""
+    """Create a generic (non-tractable) pendulum experiment.
+
+    Args:
+        horizon: int
+            Number of experimental steps T.
+
+    Returns:
+        SSMEnv
+            State-space model environment.
+    """
 
     def sample_prior(rng_key: PRNGKey, sample_shape: tuple[int, ...]) -> Array:
         dist = MultivariateNormalDiag(loc=PRIOR_MEAN, scale_diag=PRIOR_SCALE)
@@ -154,7 +178,16 @@ def create_linear_ssm(horizon: int = 50) -> SSMEnv:
 
 
 def create_conjugate_linear_ssm(horizon: int = 50) -> SSMEnv:
-    """Create a tractable (Kalman-compatible) pendulum experiment."""
+    """Create a tractable (Kalman-compatible) pendulum experiment.
+
+    Args:
+        horizon: int
+            Number of experimental steps T.
+
+    Returns:
+        SSMEnv
+            State-space model environment.
+    """
     sample_obs, log_prob_obs, statistics = _make_pendulum_fns()
 
     prior = GaussianPrior(
@@ -195,7 +228,24 @@ def create_linear_mdp(
     goal_cost: Array = GOAL_COST,
     design_cost: Array = DESIGN_COST,
 ) -> MDPEnv:
-    """Create a fully-observed pendulum MDP with known parameters."""
+    """Create a fully-observed pendulum MDP with known parameters.
+
+    Args:
+        theta: Array
+            Known parameter vector.
+        horizon: int
+            Episode length T.
+        goal: Array
+            Goal state for the cost function.
+        goal_cost: Array
+            Per-dimension cost weights on goal deviation.
+        design_cost: Array
+            Per-dimension cost weights on design effort.
+
+    Returns:
+        MDPEnv
+            Fully-observed MDP environment.
+    """
     sample_obs, _, _ = _make_pendulum_fns()
 
     def dynamics_fn(rng_key: PRNGKey, observation: Array, design: Array) -> Array:
@@ -239,11 +289,24 @@ def create_linear_bamdp(
     """Create a belief-augmented MDP from a state-space model environment.
 
     Args:
-        ssm (SSMEnv): state-space model environment.
-        alpha (float): robustness parameter in (0, 1].
-        ess_threshold (float): ESS threshold for belief resampling.
-        resample_fn (Callable | None): resampling function. Defaults to systematic.
-        kernel: optional MCMC kernel applied after resampling to rejuvenate particles.
+        alpha: float
+            Robustness parameter in (0, 1].
+        horizon: int
+            Number of experimental steps T.
+        prior: Prior
+            Prior distribution over theta.
+        likelihood: Likelihood
+            Observation model.
+        kernel: Kernel
+            MCMC kernel to rejuvenate particles.
+        resample_fn: Callable
+            Resampling function.
+        ess_threshold: float
+            ESS threshold for belief resampling.
+
+    Returns:
+        BAMDPEnv
+            Belief-augmented MDP environment.
     """
 
     def dynamics_fn(rng_key: PRNGKey, belief: SMCBelief, observation: Array, design: Array) -> Array:
@@ -276,13 +339,20 @@ def create_linear_bamdp(
         """Single IBIS step: reweight, then conditionally resample+move.
 
         Args:
-            rng_key: random key.
-            belief: current belief particles.
-            observations: full observation cache, (T+1, obs_dim).
-                observations[0] = x_0, observations[t] = x_t.
-            designs: full design cache, (T, design_dim).
-                designs[t-1] = xi_t.
-            time_index: current time step (1-indexed).
+            rng_key: PRNGKey
+                Random key.
+            belief: SMCBelief
+                Current belief particles.
+            observations: Array
+                Full observation cache, (T+1, obs_dim).
+            designs: Array
+                Full design cache, (T, design_dim).
+            time_index: int
+                Current time step (1-indexed).
+
+        Returns:
+            SMCBelief
+                Updated belief after reweight and conditional resample+move.
         """
         from rsed.inference.utils import effective_sample_size
 

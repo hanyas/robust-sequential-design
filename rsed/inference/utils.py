@@ -21,9 +21,20 @@ def log_path_likelihood(
     """Accumulate log p(x_1:t | xi_1:t, theta) up to time_index.
 
     Args:
-        observations: (T+1, obs_dim) with observations[0] = x_0.
-        designs: (T, design_dim) with designs[t-1] = xi_t.
-        time_index: number of transitions to include (1-indexed).
+        likelihood: Likelihood
+            Observation model with a log_prob method.
+        theta: Array
+            Parameter vector.
+        observations: Array
+            (T+1, obs_dim) with observations[0] = x_0.
+        designs: Array
+            (T, design_dim) with designs[t-1] = xi_t.
+        time_index: int
+            Number of transitions to include (1-indexed).
+
+    Returns:
+        Array
+            Scalar accumulated log-likelihood.
     """
     num_steps = designs.shape[0]
 

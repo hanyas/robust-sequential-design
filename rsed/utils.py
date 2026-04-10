@@ -23,13 +23,18 @@ def batch_data(
     """Shuffle data indices and split into batches.
 
     Args:
-        rng_key (PRNGKey): random key for shuffling.
-        data_size (int): total number of data points.
-        batch_size (int): size of each batch.
-        skip_last (bool): whether to drop the last incomplete batch. Defaults to True.
+        rng_key: PRNGKey
+            Random key for shuffling.
+        data_size: int
+            Total number of data points.
+        batch_size: int
+            Size of each batch.
+        skip_last: bool
+            Whether to drop the last incomplete batch.
 
     Returns:
-        list[Array]: list of index arrays, one per batch.
+        list[Array]
+            List of index arrays, one per batch.
     """
     batch_idx = random.permutation(rng_key, data_size)
 
@@ -46,11 +51,14 @@ def custom_split(rng_key: PRNGKey, num: int) -> tuple[Array, Array]:
     """Split a key into a new key and an array of num subkeys.
 
     Args:
-        rng_key (PRNGKey): key to split.
-        num (int): number of subkeys to generate.
+        rng_key: PRNGKey
+            Key to split.
+        num: int
+            Number of subkeys to generate.
 
     Returns:
-        tuple[Array, Array]: updated key and array of subkeys.
+        tuple[Array, Array]
+            Updated key and array of subkeys.
     """
     keys = random.split(rng_key, num + 1)
     return keys[0], keys[1:]
@@ -60,11 +68,14 @@ def tree_take(tree: Any, indices: Array) -> Any:
     """Index into every leaf of a pytree along its leading axis.
 
     Args:
-        tree (Any): pytree whose leaves are arrays (or None).
-        indices (Array): integer indices to select.
+        tree: Any
+            Pytree whose leaves are arrays (or None).
+        indices: Array
+            Integer indices to select.
 
     Returns:
-        Any: pytree with the same structure, leaves indexed by indices.
+        Any
+            Pytree with the same structure, leaves indexed by indices.
     """
     return jax.tree.map(
         lambda x: x if x is None else x[indices],
@@ -77,11 +88,14 @@ def prepend_tree(initial: T, history: T) -> T:
     """Prepend a single element to every leaf of a time-major pytree.
 
     Args:
-        initial (T): pytree representing the element at time 0.
-        history (T): pytree with a leading time axis of length T.
+        initial: T
+            Pytree representing the element at time 0.
+        history: T
+            Pytree with a leading time axis of length T.
 
     Returns:
-        T: pytree with a leading time axis of length T+1.
+        T
+            Pytree with a leading time axis of length T+1.
     """
     return jax.tree.map(
         lambda init, hist: jnp.concatenate([init[None, ...], hist], axis=0),
@@ -94,11 +108,14 @@ def append_tree(history: T, final: T) -> T:
     """Append a single element to every leaf of a time-major pytree.
 
     Args:
-        history (T): pytree with a leading time axis of length T.
-        final (T): pytree representing the element at time T.
+        history: T
+            Pytree with a leading time axis of length T.
+        final: T
+            Pytree representing the element at time T.
 
     Returns:
-        T: pytree with a leading time axis of length T+1.
+        T
+            Pytree with a leading time axis of length T+1.
     """
     return jax.tree.map(
         lambda hist, fin: jnp.concatenate([hist, fin[None, ...]], axis=0),
@@ -114,13 +131,15 @@ def info_gain_increment(
     r"""Compute the one-step information gain increment.
 
     Args:
-        belief (SMCBelief): current belief, before incorporating
-            the new log-likelihoods.
-        log_likelihoods (Array): per-particle log-likelihoods
+        belief: SMCBelief
+            Current belief, before incorporating the new log-likelihoods.
+        log_likelihoods: Array
+            Per-particle log-likelihoods
             $\log f(x_{t+1} \mid x_t, \xi_t, \theta^{(i)})$.
 
     Returns:
-        Array: scalar information gain increment $g_t$.
+        Array
+            Scalar information gain increment $g_t$.
     """
     # Updated (unnormalized) log-weights and normalized weights
     updated_log_weights = belief.log_weights + log_likelihoods
@@ -143,15 +162,18 @@ def robust_info_gain_increment(
     r"""Compute the one-step robust information increment and log-potential.
 
     Args:
-        alpha (float): robustness rameter in (0, 1).
-        belief (SMCBelief): current alpha-tilted SMC belief, before incorporating
+        alpha: float
+            Robustness parameter in (0, 1).
+        belief: SMCBelief
+            Current alpha-tilted SMC belief, before incorporating
             the new log-likelihoods.
-        log_likelihoods (Array): per-particle log-likelihoods
+        log_likelihoods: Array
+            Per-particle log-likelihoods
             $\log f(x_{t+1} \mid x_t, \xi_t, \theta^{(i)})$.
 
     Returns:
-        tuple[Array, Array]: log increment $g_t^\alpha$ and log potential
-            $\log \Psi_t$.
+        tuple[Array, Array]
+            Log increment $g_t^\alpha$ and log potential $\log \Psi_t$.
     """
     from rsed.inference.utils import nominal_log_weights_from_alpha
 

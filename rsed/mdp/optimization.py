@@ -37,24 +37,38 @@ def score_climbing(
     """Score-climbing loop: alternate SMC (E) and policy gradient (M).
 
     Args:
-        rng_key:        PRNG key.
-        num_epochs:     number of E-M iterations.
-        horizon:        MDP horizon T.
-        num_particles:  SMC particle count N.
-        num_samples:    trajectories to sample from SMC output.
-        batch_size:     mini-batch size for M-step gradient updates.
-        init_obs:       (obs_dim,) initial observation.
-        dynamics_fn:    (rng_key, obs, design) -> next_obs.
-        reward_fn:      (obs, design) -> scalar.
-        policy:         Policy NamedTuple (recurrent).
-        learner:        Flax TrainState wrapping policy params + optimiser.
-        tempering:      inverse temperature eta.
-        ess_threshold:  adaptive resampling threshold.
-        resample_fn:    resampling strategy.
-        callback:       optional fn(epoch, learner, info) called each epoch.
+        rng_key: PRNGKey
+            Random key.
+        num_epochs: int
+            Number of E-M iterations.
+        horizon: int
+            MDP horizon T.
+        num_particles: int
+            SMC particle count N.
+        batch_size: int
+            Mini-batch size for M-step gradient updates.
+        init_obs: Array
+            Initial observation, shape (obs_dim,).
+        dynamics_fn: Callable
+            (rng_key, obs, design) -> next_obs.
+        reward_fn: Callable
+            (obs, design) -> scalar.
+        policy: Policy
+            Recurrent policy.
+        learner: TrainState
+            Flax TrainState wrapping policy params and optimiser.
+        tempering: float
+            Inverse temperature eta.
+        ess_threshold: float
+            Adaptive resampling threshold.
+        resample_fn: Callable
+            Resampling strategy.
+        callback: Callable | None
+            Optional fn(epoch, avg_reward) called each epoch.
 
     Returns:
-        learner:  updated TrainState.
+        TrainState
+            Updated train state.
     """
 
     for epoch in range(num_epochs):

@@ -27,18 +27,19 @@ def resample_history(
 ) -> History:
     """Adaptively resample a History when ESS drops below threshold.
 
-    Mirrors resample_smc_belief from rsed.inference.belief, adapted for
-    History / Particles via tree_take.
-
     Args:
-        rng_key:       PRNG key.
-        history:       current particle cloud.
-        resample_fn:   resampling function (e.g. systematic_resampling).
-        ess_threshold: ESS fraction below which resampling is triggered.
+        rng_key: PRNGKey
+            Random key.
+        history: History
+            Current particle cloud.
+        resample_fn: Callable
+            Resampling function.
+        ess_threshold: float
+            ESS fraction to trigger resampling.
 
     Returns:
-        Updated History with ancestors set; if resampled,
-        particles are shuffled and log_weights reset to uniform.
+        History
+            Updated history with ancestors set.
     """
     num_particles = history.log_weights.shape[0]
     ess = effective_sample_size(history.log_weights)
@@ -76,23 +77,31 @@ def smc_step(
     ess_threshold: float,
     resample_fn: Callable,
 ) -> tuple[History, History]:
-    """A single SMC step..
+    """A single SMC step.
 
     Args:
-        rng_key:       PRNG key.
-        history:       current particle cloud.
-        policy:        recurrent Policy.
-        policy_params: frozen policy parameters.
-        dynamics_fn:   (rng_key, state, action) -> next_state.
-        reward_fn:     (state, action) -> scalar reward.
-        tempering:     inverse temperature eta.
-        ess_threshold: ESS fraction below which particles are resampled.
-        resample_fn:   resampling function.
+        rng_key: PRNGKey
+            Random key.
+        history: History
+            Current particle cloud.
+        dynamics_fn: Callable
+            (rng_key, state, action) -> next_state.
+        policy: Policy
+            Recurrent policy.
+        policy_params: Parameters
+            Frozen policy parameters.
+        reward_fn: Callable
+            (state, action) -> scalar reward.
+        tempering: float
+            Inverse temperature eta.
+        ess_threshold: float
+            ESS fraction to trigger resampling.
+        resample_fn: Callable
+            Resampling function.
 
     Returns:
-        next_state:  updated History (carry for the next step).
-        step_output: History snapshot for trajectory accumulation,
-                     with observations *before* the transition.
+        History
+            Updated history for the next step.
     """
     num_particles = history.log_weights.shape[0]
 
@@ -166,26 +175,33 @@ def smc_for_mdp(
     """Run an SMC forward sweep for MDP trajectory sampling.
 
     Args:
-        rng_key:        PRNG key.
-        horizon:        number of time steps T.
-        num_particles:  number of trajectory particles N.
-        init_obs:       (state_dim,) initial observation
-        dynamics_fn:    (rng_key, state, action) -> next_state.
-        reward_fn:      (state, action) -> scalar reward.
-        policy:         recurrent Policy.
-        policy_params:  frozen policy parameters.
-        tempering:      inverse temperature on reward (eta).
-        ess_threshold:  ESS fraction below which we resample.
-        resample_fn:    resampling strategy (default systematic).
+        rng_key: PRNGKey
+            Random key.
+        horizon: int
+            Number of time steps T.
+        num_particles: int
+            Number of trajectory particles N.
+        init_obs: Array
+            Initial observation, shape (state_dim,).
+        dynamics_fn: Callable
+            (rng_key, state, action) -> next_state.
+        policy: Policy
+            Recurrent policy.
+        policy_params: Parameters
+            Frozen policy parameters.
+        reward_fn: Callable
+            (state, action) -> scalar reward.
+        tempering: float
+            Inverse temperature on reward (eta).
+        ess_threshold: float
+            ESS fraction below which we resample.
+        resample_fn: Callable
+            Resampling strategy.
 
     Returns:
-        History with time-major arrays:
-          particles.observations: (T+1, N, state_dim)  — states at times 0..T
-          particles.designs:      (T,   N, action_dim) — actions at times 0..T-1
-          log_weights:            (T+1, N)
-          weights:                (T+1, N)
-          ancestors:     (T+1, N)
-          rewards:                (T,   N)
+        History
+            Time-major history with observations (T+1, N, state_dim),
+            designs (T, N, action_dim), and weights/ancestors/rewards.
     """
 
     init_carry = policy.reset(num_particles)
@@ -239,14 +255,18 @@ def backward_tracing(
     """Genealogy tracking to recover smoothed trajectories.
 
     Args:
-        rng_key:      PRNG key (used when resample=True).
-        history:      output of smc_for_mdp (time-major).
-        resample:     if True, sample final particles proportional to weights;
-                      otherwise trace back all final particles.
-        resample_fn:  resampling function.
+        rng_key: PRNGKey
+            Random key (used when resample=True).
+        history: History
+            Output of smc_for_mdp (time-major).
+        resample: bool
+            If True, sample final particles proportional to weights.
+        resample_fn: Callable
+            Resampling function.
 
     Returns:
-        Particles with coherent traced trajectories (time-major).
+        Particles
+            Coherent traced trajectories (time-major).
     """
     _, num_particles = history.weights.shape
 

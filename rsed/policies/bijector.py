@@ -8,7 +8,11 @@ from distrax import Bijector
 
 
 class Tanh(Bijector):
-    """Numerically stable element-wise tanh bijector."""
+    """Numerically stable element-wise tanh bijector.
+
+    Avoids numerical issues by computing the log-det-Jacobian via softplus
+    rather than the naive $1 - \\tanh^2(x)$ formula.
+    """
 
     def __init__(self):
         super().__init__(event_ndims_in=0)

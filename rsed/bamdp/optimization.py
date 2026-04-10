@@ -36,26 +36,41 @@ def score_climbing(
     resample_fn: Callable = systematic_resampling,
     callback: Callable | None = None,
 ) -> TrainState:
-    """Score-climbing loop for the BA-MDP: alternate nested SMC (E) and policy gradient (M).
+    r"""Score-climbing loop for the BA-MDP: alternate nested SMC (E) and policy gradient (M).
 
     Args:
-        rng_key (PRNGKey): random key.
-        num_epochs (int): number of E-M iterations.
-        env (BAMDPEnv): belief-augmented MDP environment.
-        num_history_particles (int): number of history particles N.
-        num_belief_particles (int): number of belief particles M.
-        batch_size (int): mini-batch size for M-step gradient updates.
-        alpha (float): robustness parameter in (0, 1].
-        policy (Policy): design policy.
-        learner (TrainState): Flax train state wrapping policy params and optimiser.
-        tempering (float): inverse temperature on the log potential.
-        slew_rate (float): penalty on design changes $\\|\\xi_t - \\xi_{t-1}\\|^2$.
-        ess_threshold (float): ESS threshold for resampling.
-        resample_fn (Callable): resampling function.
-        callback (Callable | None): optional fn(epoch, avg_reward) called each epoch.
+        rng_key: PRNGKey
+            Random key.
+        num_epochs: int
+            Number of E-M iterations.
+        env: BAMDPEnv
+            Belief-augmented MDP environment.
+        num_history_particles: int
+            Number of history particles N.
+        num_belief_particles: int
+            Number of belief particles M.
+        batch_size: int
+            Mini-batch size for M-step gradient updates.
+        alpha: float
+            Robustness parameter in (0, 1].
+        policy: Policy
+            Design policy.
+        learner: TrainState
+            Flax train state wrapping policy params and optimiser.
+        tempering: float
+            Inverse temperature on the log potential.
+        slew_rate: float
+            Penalty on design changes $\|\xi_t - \xi_{t-1}\|^2$.
+        ess_threshold: float
+            ESS threshold for resampling.
+        resample_fn: Callable
+            Resampling function.
+        callback: Callable | None
+            Optional fn(epoch, avg_reward) called each epoch.
 
     Returns:
-        TrainState: updated train state.
+        TrainState
+            Updated train state.
     """
 
     for epoch in range(num_epochs):

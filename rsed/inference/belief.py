@@ -17,6 +17,20 @@ def initialize_smc_belief(
     prior: Prior,
     num_particles: int,
 ) -> SMCBelief:
+    """Initialize an SMC belief by sampling particles from the prior.
+
+    Args:
+        rng_key: PRNGKey
+            Random key.
+        prior: Prior
+            Prior distribution over theta.
+        num_particles: int
+            Number of particles M.
+
+    Returns:
+        SMCBelief
+            Initial belief with uniform weights.
+    """
     particles = prior.sample(rng_key, sample_shape=(num_particles,))
     log_prior = jax.vmap(prior.log_prob)(particles)
     return SMCBelief(
@@ -35,6 +49,22 @@ def resample_smc_belief(
     resample_fn: Callable,
     ess_threshold: float = 0.75,
 ) -> SMCBelief:
+    """Conditionally resample belief particles when ESS drops below threshold.
+
+    Args:
+        rng_key: PRNGKey
+            Random key.
+        belief: SMCBelief
+            Current belief particle cloud.
+        resample_fn: Callable
+            Resampling function.
+        ess_threshold: float
+            ESS fraction to trigger resampling.
+
+    Returns:
+        SMCBelief
+            Resampled belief with uniform weights, or unchanged belief.
+    """
     num_particles = belief.particles.shape[0]
     should_resample = effective_sample_size(belief.log_weights) < ess_threshold * num_particles
 
@@ -64,6 +94,26 @@ def update_smc_belief(
     observation: Array,
     design: Array,
 ) -> SMCBelief:
+    """Reweight belief particles using a new observation.
+
+    Args:
+        alpha: float
+            Robustness parameter in (0, 1].
+        likelihood: Likelihood
+            Observation model.
+        next_observation: Array
+            New observation $x_{t+1}$.
+        belief: SMCBelief
+            Current belief before incorporating the new observation.
+        observation: Array
+            Previous observation $x_t$.
+        design: Array
+            Design $\\xi_t$ applied at the current step.
+
+    Returns:
+        SMCBelief
+            Updated belief with reweighted particles.
+    """
     log_likelihoods = jax.vmap(
         lambda theta: likelihood.log_prob(
             next_observation=next_observation,
@@ -84,6 +134,16 @@ def update_smc_belief(
 
 
 def initialize_gaussian_belief(prior: GaussianPrior) -> GaussianBelief:
+    """Initialize a Gaussian belief from a Gaussian prior.
+
+    Args:
+        prior: GaussianPrior
+            Gaussian prior distribution.
+
+    Returns:
+        GaussianBelief
+            Initial belief matching the prior moments.
+    """
     return prior.to_belief()
 
 
@@ -95,7 +155,26 @@ def update_gaussian_belief(
     observation: Array,
     design: Array,
 ) -> GaussianBelief:
-    """Alpha-tempered Kalman update."""
+    """Alpha-tempered Kalman update.
+
+    Args:
+        alpha: float
+            Robustness parameter in (0, 1].
+        belief: GaussianBelief
+            Current Gaussian belief state.
+        likelihood: ConjugateLikelihood
+            Linear-Gaussian likelihood with sufficient statistics.
+        next_observation: Array
+            New observation $x_{t+1}$.
+        observation: Array
+            Previous observation $x_t$.
+        design: Array
+            Design $\\xi_t$ applied at the current step.
+
+    Returns:
+        GaussianBelief
+            Updated Gaussian belief after the Kalman update.
+    """
     H, h, R = likelihood.statistics(observation=observation, design=design)
 
     prior_prec = jnp.linalg.inv(belief.cov)

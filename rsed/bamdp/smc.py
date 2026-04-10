@@ -43,13 +43,18 @@ def resample_history(
     """Adaptively resample history particles.
 
     Args:
-        rng_key (PRNGKey): random key.
-        history (History): current history particle cloud.
-        resample_fn (Callable): resampling function.
-        ess_threshold (float): ESS threshold for history resampling.
+        rng_key: PRNGKey
+            Random key.
+        history: History
+            Current history particle cloud.
+        resample_fn: Callable
+            Resampling function.
+        ess_threshold: float
+            ESS threshold for history resampling.
 
     Returns:
-        History: resampled history with ancestor indices recorded.
+        History
+            Resampled history with ancestor indices recorded.
     """
     num_particles = history.log_weights.shape[0]
     ess = effective_sample_size(history.log_weights)
@@ -96,24 +101,40 @@ def smc_step(
     """A single step of the BA-MDP SMC algorithm.
 
     Args:
-        rng_key (PRNGKey): random key.
-        history (History): current history particle cloud.
-        cache (Cache): accumulated observation/design history buffers.
-        belief (SMCBelief): per-history-particle beliefs.
-        dynamics_fn (Callable): (rng_key, belief, observation, design) -> next_observation.
-        reward_fn (Callable): (next_observation, belief, observation, design) -> scalar.
-        update_belief_fn (Callable): IBIS step (reweight, conditionally resample+move).
-        alpha (float): robustness parameter in (0, 1].
-        policy (Policy): design policy.
-        policy_params (Parameters): frozen policy parameters.
-        tempering (float): inverse temperature on the log potential.
-        slew_rate (float): penalty on design changes.
-        ess_threshold (float): ESS threshold for history resampling.
-        resample_fn (Callable): resampling function for history particles.
-        time_index (int): current time step (1-indexed for the kernel).
+        rng_key: PRNGKey
+            Random key.
+        alpha: float
+            Robustness parameter in (0, 1].
+        history: History
+            Current history particle cloud.
+        cache: Cache
+            Accumulated observation/design history buffers.
+        belief: SMCBelief
+            Per-history-particle beliefs.
+        dynamics_fn: Callable
+            (rng_key, belief, observation, design) -> next_observation.
+        policy: Policy
+            Design policy.
+        policy_params: Parameters
+            Frozen policy parameters.
+        update_belief: Callable
+            IBIS step (reweight, conditionally resample+move).
+        reward_fn: Callable
+            (next_observation, belief, observation, design) -> scalar.
+        slew_rate: float
+            Penalty on design changes.
+        tempering: float
+            Inverse temperature on the log potential.
+        ess_threshold: float
+            ESS threshold for history resampling.
+        resample_fn: Callable
+            Resampling function for history particles.
+        time_index: int
+            Current time step (1-indexed for the kernel).
 
     Returns:
-        Updated history, belief, and cache.
+        tuple[History, Cache, SMCBelief]
+            Updated history, cache, and belief.
     """
     num_history_particles = history.log_weights.shape[0]
 
@@ -241,27 +262,42 @@ def smc_for_bamdp(
     """Run the nested SMC forward sweep for BA-MDP trajectory sampling.
 
     Args:
-        rng_key (PRNGKey): random key.
-        horizon (int): number of experimental steps T.
-        init_obs (Array): initial observation $x_0$.
-        obs_dim (int): observation dimension.
-        design_dim (int): design (action) dimension.
-        init_belief_fn (Callable): (rng_key, num_particles) -> SMCBelief.
-        dynamics_fn (Callable): (rng_key, belief, observation, design) -> next_observation.
-        reward_fn (Callable): (next_observation, belief, observation, design) -> scalar.
-        update_belief_fn (Callable): IBIS step (reweight, conditionally resample+move).
-        num_history_particles (int): number of history particles N.
-        num_belief_particles (int): number of belief particles M.
-        alpha (float): robustness parameter in (0, 1].
-        policy (Policy): design policy.
-        policy_params (Parameters): frozen policy parameters.
-        tempering (float): inverse temperature on the log potential.
-        slew_rate (float): penalty on design changes.
-        ess_threshold (float): ESS threshold for history resampling.
-        resample_fn (Callable): resampling function for history particles.
+        rng_key: PRNGKey
+            Random key.
+        alpha: float
+            Robustness parameter in (0, 1].
+        horizon: int
+            Number of experimental steps T.
+        num_history_particles: int
+            Number of history particles N.
+        num_belief_particles: int
+            Number of belief particles M.
+        init_obs: Array
+            Initial observation $x_0$.
+        dynamics_fn: Callable
+            (rng_key, belief, observation, design) -> next_observation.
+        policy: Policy
+            Design policy.
+        policy_params: Parameters
+            Frozen policy parameters.
+        init_belief: Callable
+            (rng_key, num_particles) -> SMCBelief.
+        update_belief: Callable
+            IBIS step (reweight, conditionally resample+move).
+        reward_fn: Callable
+            (next_observation, belief, observation, design) -> scalar.
+        slew_rate: float
+            Penalty on design changes.
+        tempering: float
+            Inverse temperature on the log potential.
+        ess_threshold: float
+            ESS threshold for history resampling.
+        resample_fn: Callable
+            Resampling function for history particles.
 
     Returns:
-        tuple[History, SMCBelief]: time-major history and final beliefs.
+        History
+            Time-major history of all SMC steps.
     """
     # initialise beliefs: (N, M, theta_dim) etc.
     rng_key, sub_key = random.split(rng_key)
