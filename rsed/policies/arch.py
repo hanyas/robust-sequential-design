@@ -87,15 +87,22 @@ class GaussDecoder(nn.Module):
             Dimensionality of the output distribution.
         init_log_std: Callable
             Initialiser for the log-std parameter.
+        min_log_std: float
+            Lower clamp applied to the learned log-std.
+        max_log_std: float
+            Upper clamp applied to the learned log-std.
     """
 
     hidden_sizes: Sequence[int]
     output_dim: int
     init_log_std: Callable = nn.initializers.ones
+    min_log_std: float = float("-inf")
+    max_log_std: float = float("inf")
 
     @nn.compact
     def __call__(self, x: Array) -> tuple[Array, Array]:
         log_std = self.param("log_std", self.init_log_std, self.output_dim)
+        log_std = jnp.clip(log_std, self.min_log_std, self.max_log_std)
 
         for size in self.hidden_sizes:
             x = nn.relu(nn.Dense(size)(x))
@@ -240,6 +247,7 @@ class BeliefEncoder(nn.Module):
         nominal_weights: Array,
     ) -> Array:
         x = self.feature_fn(particles)
+        x = nn.Dense(self.hidden_dim)(x)
         for _ in range(self.num_blocks):
             x = SetAttentionBlock(
                 hidden_dim=self.hidden_dim,
@@ -281,3 +289,60 @@ class BeliefEncoder(nn.Module):
 
         encoding = jnp.concatenate([alpha_pool, nominal_pool, summary], axis=-1)
         return MLP(self.mlp_hidden, self.output_dim)(encoding)
+
+
+class AttentionBeliefEncoder(nn.Module):
+    """Attention-based encoder for SMC belief states.
+
+    This follows the particle-POMDP style more closely:
+    one self-attention pass over particle features, two Dense + GELU blocks,
+    then two weighted poolings using the alpha and nominal weights,
+    whose pooled summaries are concatenated and linearly projected.
+
+    Attributes:
+        feature_fn: Callable
+            Maps raw particles to per-particle features.
+        hidden_size: int
+            Width of the post-attention Dense layers.
+        attention_size: int
+            Feature dimension used by the self-attention block.
+        output_dim: int
+            Dimensionality of the output encoding.
+        num_heads: int
+            Number of attention heads.
+    """
+
+    feature_fn: Callable
+    hidden_size: int
+    attention_size: int
+    output_dim: int
+    num_heads: int = 16
+
+    @nn.compact
+    def __call__(
+        self,
+        particles: Array,
+        alpha_weights: Array,
+        nominal_weights: Array,
+    ) -> Array:
+        alpha_weights = alpha_weights / (jnp.sum(alpha_weights, axis=-1, keepdims=True) + 1e-8)
+        nominal_weights = nominal_weights / (jnp.sum(nominal_weights, axis=-1, keepdims=True) + 1e-8)
+
+        x = self.feature_fn(particles)
+        x = nn.SelfAttention(
+            num_heads=self.num_heads,
+            qkv_features=self.attention_size,
+            out_features=self.attention_size,
+            broadcast_dropout=False,
+            deterministic=True,
+            use_bias=True,
+        )(x)
+
+        x = nn.gelu(nn.Dense(self.hidden_size)(x))
+        x = nn.gelu(nn.Dense(self.hidden_size)(x))
+
+        alpha_pool = jnp.sum(x * alpha_weights[..., None], axis=1)
+        nominal_pool = jnp.sum(x * nominal_weights[..., None], axis=1)
+
+        encoding = jnp.concatenate([alpha_pool, nominal_pool], axis=-1)
+        return nn.Dense(self.output_dim)(encoding)

@@ -325,11 +325,10 @@ class InitializeBeliefPolicy(Protocol):
     def __call__(
         self,
         rng_key: PRNGKey,
-        particles: Array,
-        alpha_weights: Array,
-        nominal_weights: Array,
+        belief: SMCBelief,
+        observation: Array,
     ) -> Parameters:
-        r"""Initialise parameters of a belief-conditioned policy $\pi_\phi$."""
+        r"""Initialise parameters of a belief-conditioned policy $\pi_\phi(\xi_t \mid b_t, x_t)$."""
 
 
 class ResetBeliefPolicy(Protocol):
@@ -342,11 +341,10 @@ class SampleBeliefPolicy(Protocol):
         self,
         rng_key: PRNGKey,
         params: Parameters,
-        particles: Array,
-        alpha_weights: Array,
-        nominal_weights: Array,
+        belief: SMCBelief,
+        observation: Array,
     ) -> tuple[Any, Array, Array]:
-        r"""Sample from $\pi_\phi(\xi_t \mid b_t)$."""
+        r"""Sample from $\pi_\phi(\xi_t \mid b_t, x_t)$."""
 
 
 class LogProbBeliefPolicy(Protocol):
@@ -354,11 +352,10 @@ class LogProbBeliefPolicy(Protocol):
         self,
         next_design: Array,
         params: Parameters,
-        particles: Array,
-        alpha_weights: Array,
-        nominal_weights: Array,
+        belief: SMCBelief,
+        observation: Array,
     ) -> Array:
-        r"""Compute $\log \pi_\phi(\xi_t \mid b_t)$."""
+        r"""Compute $\log \pi_\phi(\xi_t \mid b_t, x_t)$."""
 
 
 class SampleAndLogProbBeliefPolicy(Protocol):
@@ -366,22 +363,20 @@ class SampleAndLogProbBeliefPolicy(Protocol):
         self,
         rng_key: PRNGKey,
         params: Parameters,
-        particles: Array,
-        alpha_weights: Array,
-        nominal_weights: Array,
+        belief: SMCBelief,
+        observation: Array,
     ) -> tuple[Any, Array, Array, Array]:
-        r"""Sample from $\pi_\phi(\xi_t \mid b_t)$ and compute its log density."""
+        r"""Sample from $\pi_\phi(\xi_t \mid b_t, x_t)$ and compute its log density."""
 
 
 class MeanBeliefPolicy(Protocol):
     def __call__(
         self,
         params: Parameters,
-        particles: Array,
-        alpha_weights: Array,
-        nominal_weights: Array,
+        belief: SMCBelief,
+        observation: Array,
     ) -> Array:
-        r"""Compute the mean design $\mathbb{E}_{\pi_\phi}[\xi_t \mid b_t]$."""
+        r"""Compute the mean design $\mathbb{E}_{\pi_\phi}[\xi_t \mid b_t, x_t]$."""
 
 
 class EntropyBeliefPolicy(Protocol):
@@ -473,8 +468,8 @@ class MeanRecurrentPolicy(Protocol):
         carry: Carry,
         observation: Array,
         design: Array,
-    ) -> Array:
-        r"""Compute the mean design $\mathbb{E}_{\pi_\phi}[\xi_t \mid x_t, \xi_{t-1}, z_t]$."""
+    ) -> tuple[Carry, Array]:
+        r"""Advance carry and compute the mean design $\mathbb{E}_{\pi_\phi}[\xi_t \mid x_t, \xi_{t-1}, z_t]$."""
 
 
 class EntropyRecurrentPolicy(Protocol):
@@ -494,11 +489,74 @@ class Policy(NamedTuple):
     reset: ResetBeliefPolicy | ResetRecurrentPolicy
     sample: SampleBeliefPolicy | SampleRecurrentPolicy
     log_prob: LogProbBeliefPolicy | LogProbRecurrentPolicy
-    carry_and_log_prob: CarryAndLogProbRecurrentPolicy
-    pathwise_log_prob: PathwiseLogProbRecurrentPolicy
     sample_and_log_prob: SampleAndLogProbBeliefPolicy | SampleAndLogProbRecurrentPolicy
     mean: MeanBeliefPolicy | MeanRecurrentPolicy
     entropy: EntropyBeliefPolicy | EntropyRecurrentPolicy
+    carry_and_log_prob: CarryAndLogProbRecurrentPolicy | None = None
+    pathwise_log_prob: PathwiseLogProbRecurrentPolicy | None = None
+
+
+class InitQCritic(Protocol):
+    def __call__(
+        self,
+        rng_key: PRNGKey,
+        obs_dim: int,
+        design_dim: int,
+        batch_size: int,
+    ) -> Parameters:
+        """Initialise Q-critic parameters with dummy inputs."""
+
+
+class ResetQCritic(Protocol):
+    def __call__(self, batch_size: int) -> Any:
+        """Reset the recurrent carry state."""
+
+
+class PathwiseQValues(Protocol):
+    def __call__(
+        self,
+        params: Parameters,
+        observations: Array,
+        designs: Array,
+    ) -> Array:
+        r"""Scan Q(h_t, xi_t) over a full episode.
+
+        The encoder processes the history ``(o_t, designs[t])`` for
+        ``t = 0 .. T-1``, and the decoder evaluates
+        ``Q(h_t, designs[t+1])`` where ``designs[t+1] = xi_t``.
+
+        Returns (T, N) Q-values.
+        """
+
+
+class PathwiseQHidden(Protocol):
+    def __call__(
+        self,
+        params: Parameters,
+        observations: Array,
+        designs: Array,
+    ) -> Array:
+        r"""Run only the encoder, returning (num_steps, N, hidden_dim) hidden states."""
+
+
+class EvaluateQDecoder(Protocol):
+    def __call__(
+        self,
+        params: Parameters,
+        hidden: Array,
+        design: Array,
+    ) -> Array:
+        r"""Evaluate the Q decoder at a single step: Q(h, xi) -> (N,)."""
+
+
+class QCritic(NamedTuple):
+    r"""Recurrent Q-critic bundling init, reset, and pathwise scan callables."""
+
+    init: InitQCritic
+    reset: ResetQCritic
+    pathwise_values: PathwiseQValues
+    pathwise_hidden: PathwiseQHidden
+    evaluate_decoder: EvaluateQDecoder
 
 
 class SSMEnv(NamedTuple):

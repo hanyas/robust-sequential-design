@@ -11,7 +11,7 @@ from flax.linen.initializers import constant
 from flax.training.train_state import TrainState
 from jax import random
 
-from rsed.mdp.optimization import score_climbing
+from rsed.mdp.smc import score_climbing
 from rsed.models.linear import create_linear_mdp
 from rsed.policies.arch import GaussDecoder, HistoryEncoder
 from rsed.policies.bijector import Tanh
@@ -62,7 +62,7 @@ def main():
     ESS_THRESHOLD = 0.75
 
     NUM_EPOCHS = 50
-    BATCH_SIZE = 32
+    BATCH_SIZE = 64
     ADAM_LR = 1e-3
 
     rng_key = random.PRNGKey(42)
@@ -118,8 +118,7 @@ def simulate_policy(rng_key, params, policy, dynamics_fn, init_obs, horizon):
 
     def step(carry, rng_key_t):
         obs, policy_carry, prev_design = carry
-        design = policy.mean(params, policy_carry, obs, prev_design)
-        next_carry, _, _ = policy.sample(rng_key_t, params, policy_carry, obs, prev_design)
+        next_carry, design = policy.mean(params, policy_carry, obs, prev_design)
         next_obs = jax.vmap(dynamics_fn, in_axes=(None, 0, 0))(rng_key_t, obs, design)
         return (next_obs, next_carry, design), (obs, design)
 

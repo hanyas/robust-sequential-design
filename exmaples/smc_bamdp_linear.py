@@ -11,7 +11,7 @@ from flax.linen.initializers import constant
 from flax.training.train_state import TrainState
 from jax import random
 
-from rsed.bamdp.optimization import score_climbing
+from rsed.bamdp.smc import score_climbing
 from rsed.inference.mala import create_mala_kernel
 from rsed.inference.utils import systematic_resampling
 from rsed.models.linear import create_linear_bamdp, create_linear_mdp, create_linear_ssm
@@ -24,7 +24,7 @@ from rsed.utils import append_tree
 # Experiment and environment
 # ============================================================
 
-ALPHA = 0.1
+ALPHA = 0.95
 TRUE_THETA = jnp.array([14.7, 0.0, 3.0])
 ESS_THRESHOLD = 0.75
 
@@ -106,7 +106,6 @@ def main():
     rng_key, sub_key = random.split(rng_key)
     learner = score_climbing(
         rng_key=sub_key,
-        alpha=ALPHA,
         horizon=env.horizon,
         num_history_particles=NUM_HISTORY_PARTICLES,
         num_belief_particles=NUM_BELIEF_PARTICLES,
@@ -119,8 +118,8 @@ def main():
         init_belief=env.init_belief,
         update_belief=env.update_belief,
         reward_fn=env.reward_fn,
-        tempering=TEMPERING,
         slew_rate=SLEW_RATE,
+        tempering=TEMPERING,
         ess_threshold=ESS_THRESHOLD,
         callback=callback,
     )
@@ -142,8 +141,7 @@ def simulate_policy(rng_key, params, policy, dynamics_fn, init_obs, horizon):
 
     def step(carry, rng_key_t):
         obs, policy_carry, prev_design = carry
-        design = policy.mean(params, policy_carry, obs, prev_design)
-        next_carry, _, _ = policy.sample(rng_key_t, params, policy_carry, obs, prev_design)
+        next_carry, design = policy.mean(params, policy_carry, obs, prev_design)
         next_obs = jax.vmap(dynamics_fn, in_axes=(None, 0, 0))(rng_key_t, obs, design)
         return (next_obs, next_carry, design), (obs, design)
 

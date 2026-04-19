@@ -12,6 +12,7 @@ from distrax import Block, MultivariateNormalDiag, ScalarAffine
 from jax import Array, random
 
 from rsed.inference.belief import initialize_smc_belief, resample_smc_belief, update_smc_belief
+from rsed.inference.utils import nominal_log_weights_from_alpha
 from rsed.utils import info_gain_increment, robust_info_gain_increment
 
 from rsed.types import (
@@ -312,7 +313,8 @@ def create_linear_bamdp(
     def dynamics_fn(rng_key: PRNGKey, belief: SMCBelief, observation: Array, design: Array) -> Array:
         num_particles = belief.particles.shape[0]
         theta_key, obs_key = random.split(rng_key)
-        idx = random.choice(theta_key, num_particles, p=belief.weights)
+        _, nominal_weights = nominal_log_weights_from_alpha(belief, alpha)
+        idx = random.choice(theta_key, num_particles, p=nominal_weights)
         return likelihood.sample(obs_key, belief.particles[idx], observation, design)
 
     # def reward_fn(next_observation: Array, belief: SMCBelief, observation: Array, design: Array) -> Array:

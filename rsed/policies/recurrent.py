@@ -140,10 +140,10 @@ def create_gauss_recurrent_policy(
         carry: List[Carry],
         observation: Array,
         design: Array,
-    ) -> Array:
-        _, hidden = encoder.apply({"params": params["encoder"]}, carry, observation, design)
-        mean, _ = decoder.apply({"params": params["decoder"]}, hidden)
-        return bijector.forward(mean)
+    ) -> tuple[List[Carry], Array]:
+        next_carry, hidden = encoder.apply({"params": params["encoder"]}, carry, observation, design)
+        m, _ = decoder.apply({"params": params["decoder"]}, hidden)
+        return next_carry, bijector.forward(m)
 
     def entropy(params: Parameters) -> Array:
         return decoder.entropy(params["decoder"]["log_std"])
@@ -228,18 +228,18 @@ def create_uniform_recurrent_policy(
     def sample(
         rng_key: PRNGKey,
         params: Parameters,
-        carry,
+        carry: List[Carry],
         observation: Array,
         design: Array,
-        sample_shape: tuple[int, ...] = (),
     ) -> tuple[None, Array, Array]:
-        next_design = random.uniform(key=rng_key, shape=(*sample_shape, dim), minval=low, maxval=high)
+        batch_size = observation.shape[0]
+        next_design = random.uniform(key=rng_key, shape=(batch_size, dim), minval=low, maxval=high)
         return None, next_design, next_design
 
     def log_prob(
         next_design: Array,
         params: Parameters,
-        carry,
+        carry: List[Carry],
         observation: Array,
         design: Array,
     ) -> Array:
@@ -248,7 +248,7 @@ def create_uniform_recurrent_policy(
     def carry_and_log_prob(
         next_design: Array,
         params: Parameters,
-        carry,
+        carry: List[Carry],
         observation: Array,
         design: Array,
     ) -> tuple[None, Array]:
@@ -257,7 +257,7 @@ def create_uniform_recurrent_policy(
     def sample_and_log_prob(
         rng_key: PRNGKey,
         params: Parameters,
-        carry,
+        carry: List[Carry],
         observation: Array,
         design: Array,
     ) -> tuple[None, Array, Array, Array]:
@@ -271,7 +271,7 @@ def create_uniform_recurrent_policy(
         carry,
         observation: Array,
         design: Array,
-    ) -> Array:
+    ) -> tuple[None, Array]:
         raise NotImplementedError
 
     def entropy(params: Parameters) -> Array:
