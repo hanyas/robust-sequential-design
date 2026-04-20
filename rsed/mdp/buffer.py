@@ -1,0 +1,181 @@
+"""
+Episode replay buffer with R2D2-style sub-window sampling.
+"""
+
+from __future__ import annotations
+
+from typing import NamedTuple
+
+import jax.numpy as jnp
+import numpy as np
+from jax import Array
+
+
+class EpisodeBatch(NamedTuple):
+    """A sampled, possibly-windowed, batch of episodes in time-major layout.
+
+    Fields:
+        observations: Array
+            Shape (W + L + 1, N, obs_dim).
+        designs: Array
+            Shape (W + L + 1, N, design_dim).
+        rewards: Array
+            Shape (W + L, N).
+        loss_mask: Array
+            Shape (W + L, N). 1.0 on training positions, 0.0 on burn-in.
+        continuation: Array
+            Shape (W + L, N). 1.0 if the episode continues after transition t,
+            0.0 at the episode's terminal transition.
+    """
+
+    observations: Array
+    designs: Array
+    rewards: Array
+    loss_mask: Array
+    continuation: Array
+
+
+class EpisodeReplayBuffer:
+    """Fixed-capacity numpy ring buffer over fixed-length episodes."""
+
+    def __init__(
+        self,
+        capacity: int,
+        horizon: int,
+        obs_dim: int,
+        design_dim: int,
+        window_length: int = 0,
+        burn_in_length: int = 0,
+    ):
+        """Allocate the ring buffer and precompute the loss mask.
+
+        Args:
+            capacity: int
+                Maximum number of episodes stored.
+            horizon: int
+                Number of transitions per episode (T).
+            obs_dim: int
+                Observation dimensionality.
+            design_dim: int
+                Design dimensionality.
+            window_length: int
+                L, size of the loss-contributing tail of each sample.
+                Pass 0 or ``horizon`` for full-episode mode.
+            burn_in_length: int
+                W, size of the encoder-warmup prefix. Only valid when
+                ``window_length > 0`` and ``W + L <= horizon``.
+        """
+        self.capacity = int(capacity)
+        self.horizon = int(horizon)
+        self.obs_dim = int(obs_dim)
+        self.design_dim = int(design_dim)
+
+        L = int(window_length) if window_length > 0 else int(horizon)
+        W = int(burn_in_length)
+        if W + L > self.horizon:
+            raise ValueError(f"burn_in_length + window_length = {W + L} exceeds horizon {self.horizon}")
+
+        self.window_length = L
+        self.burn_in_length = W
+        self.total_window = W + L
+        self.max_start = self.horizon - self.total_window  # inclusive
+
+        self._observations = np.zeros((self.capacity, self.horizon + 1, self.obs_dim), dtype=np.float32)
+        self._designs = np.zeros((self.capacity, self.horizon + 1, self.design_dim), dtype=np.float32)
+        self._rewards = np.zeros((self.capacity, self.horizon), dtype=np.float32)
+
+        self._loss_mask = np.concatenate(
+            [
+                np.zeros((W,), dtype=np.float32),
+                np.ones((L,), dtype=np.float32),
+            ],
+            axis=0,
+        )
+
+        self._size = 0
+        self._ptr = 0
+
+    def __len__(self) -> int:
+        return self._size
+
+    def ready(self, min_episodes: int) -> bool:
+        """Check whether the buffer holds at least ``min_episodes`` episodes.
+
+        Args:
+            min_episodes: int
+                Required number of stored episodes.
+
+        Returns:
+            bool
+                True if the buffer has enough episodes to sample from.
+        """
+        return self._size >= int(min_episodes)
+
+    def push(self, episodes: dict) -> None:
+        """Insert a batch of parallel episodes.
+
+        Args:
+            episodes: dict
+                ``observations`` of shape (N, T+1, obs_dim),
+                ``designs`` of shape (N, T+1, design_dim), and
+                ``rewards`` of shape (N, T).
+        """
+        obs = np.asarray(episodes["observations"], dtype=np.float32)
+        des = np.asarray(episodes["designs"], dtype=np.float32)
+        rew = np.asarray(episodes["rewards"], dtype=np.float32)
+        n = obs.shape[0]
+
+        for i in range(n):
+            j = self._ptr
+            self._observations[j] = obs[i]
+            self._designs[j] = des[i]
+            self._rewards[j] = rew[i]
+            self._ptr = (self._ptr + 1) % self.capacity
+            self._size = min(self._size + 1, self.capacity)
+
+    def sample(self, batch_size: int, rng: np.random.Generator) -> EpisodeBatch:
+        """Draw ``batch_size`` windows in time-major layout.
+
+        Args:
+            batch_size: int
+                Number of windows to draw (N).
+            rng: np.random.Generator
+                Source of randomness for episode and start indices.
+
+        Returns:
+            EpisodeBatch
+                Time-major windows with observations, designs, rewards, the
+                loss mask, and the continuation indicator attached.
+        """
+        ep_idx = rng.integers(0, self._size, size=batch_size)
+        starts = rng.integers(0, self.max_start + 1, size=batch_size)
+
+        total = self.total_window
+        obs_time = starts[:, None] + np.arange(total + 1)[None, :]  # (N, total+1)
+        rew_time = starts[:, None] + np.arange(total)[None, :]  # (N, total)
+        ep_col = ep_idx[:, None]
+
+        obs = self._observations[ep_col, obs_time]  # (N, total+1, obs_dim)
+        des = self._designs[ep_col, obs_time]  # (N, total+1, design_dim)
+        rew = self._rewards[ep_col, rew_time]  # (N, total)
+
+        # Time-major: (total+1, N, ...) / (total, N, ...)
+        obs_tm = np.transpose(obs, (1, 0, 2))
+        des_tm = np.transpose(des, (1, 0, 2))
+        rew_tm = np.transpose(rew, (1, 0))
+
+        mask_tm = np.broadcast_to(self._loss_mask[:, None], (total, batch_size))
+
+        # continuation[t, n] = 0 at the episode's terminal transition (starts[n] + t + 1 == horizon),
+        # else 1. Zeros out the V-bootstrap in compute_targets when the window includes the episode end.
+        t_col = np.arange(total, dtype=np.int64)[:, None]  # (total, 1)
+        s_row = starts.astype(np.int64)[None, :]  # (1, N)
+        continuation = (s_row + t_col + 1 < self.horizon).astype(np.float32)
+
+        return EpisodeBatch(
+            observations=jnp.asarray(obs_tm),
+            designs=jnp.asarray(des_tm),
+            rewards=jnp.asarray(rew_tm),
+            loss_mask=jnp.asarray(mask_tm),
+            continuation=jnp.asarray(continuation),
+        )

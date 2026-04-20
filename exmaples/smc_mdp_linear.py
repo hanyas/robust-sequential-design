@@ -2,6 +2,8 @@
 Score-climbing control of the linear pendulum.
 """
 
+from functools import partial
+
 import jax
 import jax.numpy as jnp
 import matplotlib.pyplot as plt
@@ -18,16 +20,9 @@ from rsed.policies.bijector import Tanh
 from rsed.policies.recurrent import create_gauss_recurrent_policy
 from rsed.utils import append_tree
 
-# ============================================================
-# MDP environment
-# ============================================================
 
 TRUE_THETA = jnp.array([14.7, 0.0, 3.0])
 mdp = create_linear_mdp(theta=TRUE_THETA, horizon=100)
-
-# ============================================================
-# Policy architecture
-# ============================================================
 
 bijector = Block(Tanh(), ndims=1)
 
@@ -36,23 +31,16 @@ encoder = HistoryEncoder(
     hidden_sizes=(256, 256),
     cell_sizes=(32,),
 )
-
 decoder = GaussDecoder(
     hidden_sizes=(256, 256),
     output_dim=mdp.design_dim,
     init_log_std=constant(jnp.log(1.0)),
 )
-
 policy = create_gauss_recurrent_policy(
     encoder=encoder,
     decoder=decoder,
     bijector=bijector,
 )
-
-
-# ============================================================
-# Training
-# ============================================================
 
 
 def main():
@@ -107,13 +95,19 @@ def main():
     NUM_ROLLOUTS = 16
     rng_key, sub_key = random.split(rng_key)
     rollout_keys = random.split(sub_key, NUM_ROLLOUTS)
-    all_obs, all_designs = jax.vmap(simulate_policy, in_axes=(0, None, None, None, None, None))(
-        rollout_keys, learner.params, policy, mdp.dynamics_fn, mdp.init_obs, mdp.horizon
+    all_obs, all_designs = simulate_policy(
+        rollout_keys,
+        policy,
+        learner.params,
+        mdp.init_obs,
+        mdp.dynamics_fn,
+        mdp.horizon,
     )
     plot_trajectories(all_obs, all_designs)
 
 
-def simulate_policy(rng_key, params, policy, dynamics_fn, init_obs, horizon):
+@partial(jax.vmap, in_axes=(0, None, None, None, None, None))
+def simulate_policy(rng_key, policy, params, init_obs, dynamics_fn, horizon):
     """Roll out a single trajectory using the policy mean."""
 
     def step(carry, rng_key_t):
@@ -127,13 +121,13 @@ def simulate_policy(rng_key, params, policy, dynamics_fn, init_obs, horizon):
     init_obs = jnp.expand_dims(init_obs, axis=0)
 
     keys = random.split(rng_key, horizon)
-    (final_obs, _, _), (all_obs, all_designs) = jax.lax.scan(
+    (last_obs, _, _), (all_obs, all_designs) = jax.lax.scan(
         f=step,
         init=(init_obs, init_carry, init_design),
         xs=keys,
     )
-    all_observations = append_tree(all_obs, final_obs)
-    return all_observations, all_designs
+    all_obs = append_tree(all_obs, last_obs)
+    return jnp.squeeze(all_obs, axis=1), jnp.squeeze(all_designs, axis=1)
 
 
 def plot_trajectories(all_observations, all_designs):
