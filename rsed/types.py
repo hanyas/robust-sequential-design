@@ -573,7 +573,7 @@ class SSMEnv(NamedTuple):
         theta_dim: int
             Parameter dimension.
         design_dim: int
-            Design (action) dimension.
+            Design dimension.
         horizon: int
             Number of experimental steps T.
         init_obs: Array
@@ -608,7 +608,7 @@ class BAMDPEnv(NamedTuple):
         theta_dim: int
             Parameter dimension.
         design_dim: int
-            Design (action) dimension.
+            Design dimension.
         horizon: int
             Number of experimental steps T.
         init_obs: Array
@@ -649,7 +649,7 @@ class MDPEnv(NamedTuple):
         obs_dim: int
             Observation (state) dimension.
         design_dim: int
-            Design (action) dimension.
+            Design dimension.
         horizon: int
             Episode length T.
         init_obs: Array
