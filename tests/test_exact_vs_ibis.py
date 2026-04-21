@@ -7,17 +7,17 @@ import jax.numpy as jnp
 from jax import Array, random
 
 from rsed.envs import create_linear_ssm
-from rsed.inference.rwmh import create_random_walk_kernel, make_cov_proposal
-from rsed.policy.recurrent import create_uniform_recurrent_policy
+from rsed.inference import effective_sample_size, systematic_resampling
 from rsed.inference.belief import (
+    gaussian_belief_update,
     initialize_gaussian_belief,
     initialize_smc_belief,
     resample_smc_belief,
-    gaussian_belief_update,
     smc_belief_update,
 )
+from rsed.inference.rwmh import create_random_walk_kernel, make_cov_proposal
+from rsed.policy.recurrent import create_uniform_recurrent_policy
 from rsed.types import GaussianBelief
-from rsed.inference import effective_sample_size, systematic_resampling
 
 
 def _generate_trajectory(rng_key, prior, likelihood, policy, init_obs, horizon):

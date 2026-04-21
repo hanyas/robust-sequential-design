@@ -20,9 +20,7 @@ def make_iso_proposal(scale: float = 0.1) -> Callable:
 def make_cov_proposal(scale: float = 0.1) -> Callable:
     def proposal(rng_key: PRNGKey, particles: Array, weights: Array) -> Array:
         mu = jnp.einsum("n,nd->d", weights, particles)
-        cov = scale**2 * jnp.einsum(
-            "n,ni,nj->ij", weights, particles - mu, particles - mu
-        )
+        cov = scale**2 * jnp.einsum("n,ni,nj->ij", weights, particles - mu, particles - mu)
         chol = jnp.linalg.cholesky(cov + 1e-6 * jnp.eye(particles.shape[1]))
         eps = random.normal(rng_key, particles.shape)
         return particles + eps @ chol.T

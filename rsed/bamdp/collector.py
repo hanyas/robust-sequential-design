@@ -12,8 +12,8 @@ import jax.numpy as jnp
 from jax import Array, random
 
 from rsed.bamdp.replay import Episode
-from rsed.inference.utils import nominal_log_weights_from_alpha
 from rsed.envs import BAMDP
+from rsed.inference.utils import nominal_log_weights_from_alpha
 from rsed.types import Parameters, Policy, PRNGKey
 
 
@@ -63,13 +63,16 @@ def collect_episode(
     init_prev_design = jnp.zeros(design_dim)
 
     def scan_body(carry, t):
-        (rng_key, p_carry, bel, obs, prev_des,
-         o_cache, d_cache) = carry
+        (rng_key, p_carry, bel, obs, prev_des, o_cache, d_cache) = carry
 
         # 1. Sample design from policy
         rng_key, sub_key = random.split(rng_key)
         next_p_carry, action, log_prob, _ = policy.sample_and_log_prob(
-            sub_key, policy_params, p_carry, obs, prev_des,
+            sub_key,
+            policy_params,
+            p_carry,
+            obs,
+            prev_des,
         )
 
         # 2. Sample next observation from the *nominal* predictive dynamics.
@@ -93,21 +96,31 @@ def collect_episode(
         next_bel = env.belief_update(sub_key, bel, o_cache, d_cache, time_index)
 
         new_carry = (
-            rng_key, next_p_carry, next_bel,
-            next_obs, action,
-            o_cache, d_cache,
+            rng_key,
+            next_p_carry,
+            next_bel,
+            next_obs,
+            action,
+            o_cache,
+            d_cache,
         )
         return new_carry, (next_obs, action, rho, log_prob)
 
     init_carry = (
-        rng_key, policy_carry, belief,
-        init_obs, init_prev_design,
-        obs_cache, design_cache,
+        rng_key,
+        policy_carry,
+        belief,
+        init_obs,
+        init_prev_design,
+        obs_cache,
+        design_cache,
     )
     time_steps = jnp.arange(horizon, dtype=jnp.int32)
 
     _, (all_next_obs, all_actions, all_rhos, all_log_probs) = jax.lax.scan(
-        scan_body, init_carry, time_steps,
+        scan_body,
+        init_carry,
+        time_steps,
     )
     # all_next_obs: (T, obs_dim), all_actions: (T, design_dim)
     # all_rhos: (T,), all_log_probs: (T,)
@@ -117,7 +130,8 @@ def collect_episode(
     #   designs: (T+1, design_dim) with designs[0] = zeros, designs[t+1] = action at step t
     observations = jnp.concatenate([env.init_obs[None], all_next_obs], axis=0)
     designs = jnp.concatenate(
-        [jnp.zeros((1, design_dim)), all_actions], axis=0,
+        [jnp.zeros((1, design_dim)), all_actions],
+        axis=0,
     )
 
     return Episode(
@@ -154,6 +168,11 @@ def collect_episodes(
     keys = random.split(rng_key, num_episodes)
     return jax.vmap(
         lambda k: collect_episode(
-            k, env, policy, policy_params, num_belief_particles, alpha,
+            k,
+            env,
+            policy,
+            policy_params,
+            num_belief_particles,
+            alpha,
         )
     )(keys)

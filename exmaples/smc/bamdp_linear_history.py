@@ -14,12 +14,7 @@ from jax import random
 from rsed.bamdp.smc import score_climbing
 from rsed.envs import create_linear_bamdp, create_linear_mdp, create_linear_ssm
 from rsed.inference.mala import create_mala_kernel
-from rsed.policy import (
-    GaussDecoder,
-    HistoryEncoder,
-    RecurrentGaussPolicy,
-    Tanh,
-)
+from rsed.policy import GaussDecoder, HistoryEncoder, RecurrentGaussPolicy, Tanh
 from rsed.utils import append_tree
 
 TRUE_THETA = jnp.array([14.7, 0.0, 3.0])

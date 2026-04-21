@@ -56,9 +56,7 @@ class BAMDP(NamedTuple):
         obs: Array,
         design: Array,
     ) -> Array:
-        log_liks = jax.vmap(self.model.log_prob, in_axes=(None, 0, None, None))(
-            next_obs, belief.particles, obs, design
-        )
+        log_liks = jax.vmap(self.model.log_prob, in_axes=(None, 0, None, None))(next_obs, belief.particles, obs, design)
         _, log_potential = robust_info_gain_increment(self.alpha, belief, log_liks)
         return log_potential
 

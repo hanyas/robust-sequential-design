@@ -13,21 +13,9 @@ import optax
 from flax import nnx
 from jax import Array, random
 
-from rsed.inference.utils import (
-    effective_sample_size,
-    normalize_log_weights,
-    systematic_resampling,
-)
+from rsed.inference.utils import effective_sample_size, normalize_log_weights, systematic_resampling
 from rsed.policy import train_gauss_belief_policy, train_gauss_recurrent_policy
-from rsed.types import (
-    BeliefPolicy,
-    Cache,
-    History,
-    Particles,
-    PRNGKey,
-    RecurrentPolicy,
-    SMCBelief,
-)
+from rsed.types import BeliefPolicy, Cache, History, Particles, PRNGKey, RecurrentPolicy, SMCBelief
 from rsed.utils import append_tree, batch_data, prepend_tree, tree_take
 
 

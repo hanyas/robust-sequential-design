@@ -1,17 +1,20 @@
+from rsed.types import BeliefInfo, HistoryInfo
+from rsed.utils import append_tree, info_gain_increment, prepend_tree
+
 from .belief import (
+    gaussian_belief_update,
     initialize_gaussian_belief,
     initialize_smc_belief,
     resample_smc_belief,
-    gaussian_belief_update,
     smc_belief_update,
 )
-from .utils import log_alpha_target, log_path_likelihood
-from .rwmh import create_random_walk_kernel, make_cov_proposal, make_iso_proposal
 from .mala import create_mala_kernel
-from rsed.types import BeliefInfo, HistoryInfo
+from .rwmh import create_random_walk_kernel, make_cov_proposal, make_iso_proposal
 from .utils import (
     alpha_expectation,
     effective_sample_size,
+    log_alpha_target,
+    log_path_likelihood,
     multinomial_resampling,
     nominal_expectation,
     nominal_log_weights_from_alpha,
@@ -20,7 +23,6 @@ from .utils import (
     weighted_quantiles,
     weighted_variance,
 )
-from rsed.utils import append_tree, prepend_tree, info_gain_increment
 
 __all__ = [
     "BeliefInfo",

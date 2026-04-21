@@ -114,9 +114,9 @@ def smc_belief_update(
         SMCBelief
             Updated belief with reweighted particles.
     """
-    log_likelihoods = jax.vmap(
-        lambda theta: likelihood.log_prob(next_observation, theta, observation, design)
-    )(belief.particles)
+    log_likelihoods = jax.vmap(lambda theta: likelihood.log_prob(next_observation, theta, observation, design))(
+        belief.particles
+    )
 
     raw_log_weights = belief.log_weights + alpha * log_likelihoods
     log_weights, weights = normalize_log_weights(raw_log_weights)

@@ -28,16 +28,9 @@ from flax.training.train_state import TrainState
 from jax import Array, random
 
 from rsed.bamdp.collector import collect_episodes
-from rsed.bamdp.replay import (
-    Episode,
-    ReplayBuffer,
-    add_episodes,
-    create_replay_buffer,
-    sample_episodes,
-)
+from rsed.bamdp.replay import Episode, ReplayBuffer, add_episodes, create_replay_buffer, sample_episodes
 from rsed.envs import BAMDP
 from rsed.types import Parameters, Policy, PRNGKey, QCritic
-
 
 # ------------------------------------------------------------------
 # State

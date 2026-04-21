@@ -5,13 +5,6 @@ import jax.numpy as jnp
 from jax import random
 
 from rsed.envs import create_linear_ssm
-from rsed.inference.rwmh import create_random_walk_kernel, make_cov_proposal
-from rsed.policy.recurrent import create_uniform_recurrent_policy
-from rsed.inference.belief import (
-    initialize_smc_belief,
-    resample_smc_belief,
-    smc_belief_update,
-)
 from rsed.inference import (
     effective_sample_size,
     nominal_log_weights_from_alpha,
@@ -21,6 +14,9 @@ from rsed.inference import (
     weighted_quantiles,
     weighted_variance,
 )
+from rsed.inference.belief import initialize_smc_belief, resample_smc_belief, smc_belief_update
+from rsed.inference.rwmh import create_random_walk_kernel, make_cov_proposal
+from rsed.policy.recurrent import create_uniform_recurrent_policy
 
 
 def _generate_trajectory(rng_key, prior, likelihood, policy, init_obs, horizon):

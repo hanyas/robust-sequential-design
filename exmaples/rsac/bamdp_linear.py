@@ -13,7 +13,7 @@ from rsed.bamdp.sac import rsac_train
 from rsed.critic.recurrent import create_q_critic
 from rsed.envs import create_linear_bamdp, create_linear_mdp, create_linear_ssm
 from rsed.inference.mala import create_mala_kernel
-from rsed.policy.arch import GaussDecoder, HistoryEncoder, MLP
+from rsed.policy.arch import MLP, GaussDecoder, HistoryEncoder
 from rsed.policy.bijector import Tanh
 from rsed.policy.recurrent import create_gauss_recurrent_policy
 from rsed.utils import append_tree

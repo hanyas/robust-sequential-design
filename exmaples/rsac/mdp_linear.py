@@ -13,14 +13,7 @@ from jax import random
 from rsed.critic import QHead, create_critic_ensemble
 from rsed.envs import create_linear_mdp
 from rsed.mdp import actor_critic, rollout_policy
-from rsed.policy import (
-    GaussDecoder,
-    HistoryEncoder,
-    MLP,
-    RecurrentGaussPolicy,
-    Tanh,
-    UniformPolicy,
-)
+from rsed.policy import MLP, GaussDecoder, HistoryEncoder, RecurrentGaussPolicy, Tanh, UniformPolicy
 
 TRUE_THETA = jnp.array([14.7, 0.0, 3.0])
 
