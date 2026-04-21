@@ -26,7 +26,7 @@ def generate_trajectory(
     likelihood: Likelihood,
     policy: UniformPolicy,
     init_obs: Array,
-    horizon: int,
+    num_time_steps: int,
 ) -> tuple[Array, Array, Array]:
     rng_key, theta_key, scan_key = random.split(rng_key, 3)
     theta_true = prior.sample(theta_key, sample_shape=())
@@ -40,7 +40,7 @@ def generate_trajectory(
 
     init_design = jnp.zeros((policy.dim,))
 
-    step_keys = random.split(scan_key, horizon)
+    step_keys = random.split(scan_key, num_time_steps)
     _, (designs, observations) = jax.lax.scan(
         f=step,
         init=(init_obs, init_design),
@@ -59,11 +59,11 @@ def run_ibis(
     observations: Array,
     designs: Array,
     init_obs: Array,
-    horizon: int,
+    num_time_steps: int,
     num_particles: int = 256,
     ess_threshold: float = 0.75,
 ) -> tuple[SMCBelief, BeliefInfo]:
-    """Run IBIS. Returns stacked (beliefs, infos) over all horizon steps."""
+    """Run IBIS. Returns stacked (beliefs, infos) over all num_time_steps steps."""
 
     all_observations = jnp.vstack([init_obs[None], observations])
 
@@ -121,8 +121,8 @@ def run_ibis(
     rng_key, init_key, scan_key = random.split(rng_key, 3)
     init_belief = initialize_smc_belief(init_key, prior, num_particles)
 
-    step_keys = random.split(scan_key, horizon)
-    time_indices = jnp.arange(horizon, dtype=jnp.int32) + 1
+    step_keys = random.split(scan_key, num_time_steps)
+    time_indices = jnp.arange(num_time_steps, dtype=jnp.int32) + 1
 
     _, (belief_history, info_history) = jax.lax.scan(
         f=step,
@@ -145,7 +145,7 @@ if __name__ == "__main__":
     prior = ssm.prior
     likelihood = ssm.model
     init_obs = ssm.init_obs
-    horizon = ssm.horizon
+    num_time_steps = ssm.num_time_steps
 
     policy = UniformPolicy(
         low=jnp.array([-1.0]),
@@ -166,7 +166,7 @@ if __name__ == "__main__":
         likelihood=likelihood,
         policy=policy,
         init_obs=init_obs,
-        horizon=horizon,
+        num_time_steps=num_time_steps,
     )
     print(f"theta_true      : {theta_true}")
     print(f"observations    : {observations.shape}")
@@ -181,7 +181,7 @@ if __name__ == "__main__":
         observations=observations,
         designs=designs,
         init_obs=init_obs,
-        horizon=horizon,
+        num_time_steps=num_time_steps,
         num_particles=256,
     )
 

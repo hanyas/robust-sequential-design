@@ -605,7 +605,7 @@ def rsac_train(
 
     buffer = create_replay_buffer(
         replay_buffer_size,
-        env.horizon,
+        env.num_time_steps,
         env.obs_dim,
         env.design_dim,
     )

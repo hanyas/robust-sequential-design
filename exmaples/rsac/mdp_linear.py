@@ -46,7 +46,7 @@ def plot_trajectories(observations, designs, alpha):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--seed", type=int, default=42)
-    p.add_argument("--horizon", type=int, default=50)
+    p.add_argument("--num-time-steps", type=int, default=50)
 
     p.add_argument("--alpha", type=float, default=0.0)
     p.add_argument("--temperature", type=float, default=0.2)
@@ -75,7 +75,7 @@ def main():
     p.add_argument("--no-plot", action="store_true")
     args = p.parse_args()
 
-    mdp = create_linear_mdp(theta=TRUE_THETA, horizon=args.horizon)
+    mdp = create_linear_mdp(theta=TRUE_THETA, num_time_steps=args.num_time_steps)
     rngs = nnx.Rngs(args.seed)
 
     def make_encoder(rngs):

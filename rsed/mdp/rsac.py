@@ -73,7 +73,7 @@ def rollout_policy(
             Random key.
         env: MDP
             Environment providing ``init_obs``, ``dynamics_fn``, ``reward_fn``,
-            and ``horizon``.
+            and ``num_time_steps``.
         policy: RecurrentGaussPolicy | UniformPolicy
             Sampler used at every step.
         num_episodes: int
@@ -101,7 +101,7 @@ def rollout_policy(
     init_obs_batch = jnp.tile(env.init_obs, (num_episodes, 1))
     init_design = jnp.zeros((num_episodes, policy.dim))
 
-    step_keys = random.split(rng_key, env.horizon)
+    step_keys = random.split(rng_key, env.num_time_steps)
     _, (all_obs, all_designs, all_rewards) = jax.lax.scan(
         f=step_fn,
         init=(policy_carry, init_obs_batch, init_design),
@@ -338,7 +338,7 @@ def initialize_buffer(
             Parallel episodes collected before training.
         window_length: int
             L, size of the loss-contributing tail of each sample. Pass 0 or
-            ``horizon`` for full-episode training.
+            ``num_time_steps`` for full-episode training.
         burn_in_length: int
             W, size of the encoder warm-up prefix (R2D2-style).
 
@@ -349,7 +349,7 @@ def initialize_buffer(
     """
     buffer = EpisodeReplayBuffer(
         capacity=buffer_size,
-        horizon=env.horizon,
+        num_time_steps=env.num_time_steps,
         obs_dim=env.obs_dim,
         design_dim=env.design_dim,
         window_length=window_length,
@@ -550,7 +550,7 @@ def actor_critic(
             Target-network soft-update step.
         window_length: int
             L, size of the loss-contributing tail of each sample. Pass 0 or
-            ``horizon`` for full-episode training.
+            ``num_time_steps`` for full-episode training.
         burn_in_length: int
             W, size of the encoder warm-up prefix (R2D2-style).
         callback: Callable | None

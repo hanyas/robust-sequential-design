@@ -26,7 +26,7 @@ def generate_trajectory(
     likelihood: Likelihood,
     policy: UniformPolicy,
     init_obs: Array,
-    horizon: int,
+    num_time_steps: int,
 ) -> tuple[Array, Array, Array]:
     rng_key, theta_key, scan_key = random.split(rng_key, 3)
     theta_true = prior.sample(theta_key, sample_shape=())
@@ -42,7 +42,7 @@ def generate_trajectory(
     _, (designs, observations) = jax.lax.scan(
         f=step,
         init=(init_obs, init_design),
-        xs=random.split(scan_key, horizon),
+        xs=random.split(scan_key, num_time_steps),
     )
     return theta_true, observations, designs
 
@@ -56,7 +56,7 @@ def run_ibis(
     observations: Array,  # (T, obs_dim)
     designs: Array,  # (T, design_dim)
     init_obs: Array,
-    horizon: int,
+    num_time_steps: int,
     num_particles: int = 256,
     ess_threshold: float = 0.75,
 ) -> tuple[SMCBelief, BeliefInfo]:
@@ -109,8 +109,8 @@ def run_ibis(
     rng_key, init_key, scan_key = random.split(rng_key, 3)
     init_belief = initialize_smc_belief(init_key, prior, num_particles)
 
-    step_keys = random.split(scan_key, horizon)
-    time_indices = jnp.arange(horizon, dtype=jnp.int32) + 1
+    step_keys = random.split(scan_key, num_time_steps)
+    time_indices = jnp.arange(num_time_steps, dtype=jnp.int32) + 1
 
     _, (belief_history, info_history) = jax.lax.scan(
         f=step,
@@ -140,7 +140,7 @@ if __name__ == "__main__":
     prior = ssm.prior
     likelihood = ssm.model
     init_obs = ssm.init_obs
-    horizon = ssm.horizon
+    num_time_steps = ssm.num_time_steps
 
     policy = UniformPolicy(
         low=jnp.array([-1.0]),
@@ -156,7 +156,7 @@ if __name__ == "__main__":
 
     traj_keys = random.split(traj_key, batch_size)
     theta_true, observations, designs = batch_generate_trajectory(
-        traj_keys, prior, likelihood, policy, init_obs, horizon
+        traj_keys, prior, likelihood, policy, init_obs, num_time_steps
     )
     # theta_true:   (B, theta_dim)
     # observations: (B, T, obs_dim)
@@ -172,7 +172,7 @@ if __name__ == "__main__":
         observations,
         designs,
         init_obs,
-        horizon,
+        num_time_steps,
         256,
         0.75,
     )

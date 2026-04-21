@@ -201,7 +201,7 @@ def smc_step(
 
 def smc_for_bamdp(
     rng_key: PRNGKey,
-    horizon: int,
+    num_time_steps: int,
     num_history_particles: int,
     num_belief_particles: int,
     init_obs: Array,
@@ -220,7 +220,7 @@ def smc_for_bamdp(
     Args:
         rng_key: PRNGKey
             Random key.
-        horizon: int
+        num_time_steps: int
             Number of experimental steps T.
         num_history_particles: int
             Number of history particles N.
@@ -276,8 +276,8 @@ def smc_for_bamdp(
         rewards=jnp.zeros(num_history_particles),
     )
 
-    design_cache = jnp.zeros((horizon, num_history_particles, design_dim))
-    observation_cache = jnp.zeros((horizon + 1, num_history_particles, obs_dim))
+    design_cache = jnp.zeros((num_time_steps, num_history_particles, design_dim))
+    observation_cache = jnp.zeros((num_time_steps + 1, num_history_particles, obs_dim))
     observation_cache = observation_cache.at[0].set(init_obs)
     init_cache = Cache(
         observations=observation_cache,
@@ -304,8 +304,8 @@ def smc_for_bamdp(
         )
         return (next_history, next_cache, next_belief), (next_history, belief)
 
-    keys = random.split(rng_key, horizon)
-    time_indices = jnp.arange(1, horizon + 1, dtype=jnp.int32)
+    keys = random.split(rng_key, num_time_steps)
+    time_indices = jnp.arange(1, num_time_steps + 1, dtype=jnp.int32)
 
     (_, _, final_belief), (all_history, all_beliefs) = jax.lax.scan(
         f=smc_loop,
@@ -424,7 +424,7 @@ def score_climbing(
     belief_update: Callable,
     reward_fn: Callable,
     policy: RecurrentPolicy | BeliefPolicy,
-    horizon: int,
+    num_time_steps: int,
     num_epochs: int,
     batch_size: int,
     learning_rate: float = 3e-4,
@@ -444,7 +444,7 @@ def score_climbing(
             Random key.
         num_epochs: int
             Number of E-M iterations.
-        horizon: int
+        num_time_steps: int
             Number of experimental steps T.
         num_history_particles: int
             Number of history particles N.
@@ -488,7 +488,7 @@ def score_climbing(
         rng_key, sub_key = random.split(rng_key)
         history, beliefs = smc_for_bamdp(
             rng_key=sub_key,
-            horizon=horizon,
+            num_time_steps=num_time_steps,
             num_history_particles=num_history_particles,
             num_belief_particles=num_belief_particles,
             init_obs=init_obs,

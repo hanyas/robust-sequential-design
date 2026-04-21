@@ -52,17 +52,17 @@ class ReplayBuffer(NamedTuple):
 
 def create_replay_buffer(
     max_size: int,
-    horizon: int,
+    num_time_steps: int,
     obs_dim: int,
     design_dim: int,
 ) -> ReplayBuffer:
     """Allocate an empty replay buffer."""
     return ReplayBuffer(
         episodes=Episode(
-            observations=jnp.zeros((max_size, horizon + 1, obs_dim)),
-            designs=jnp.zeros((max_size, horizon + 1, design_dim)),
-            log_potentials=jnp.zeros((max_size, horizon)),
-            log_probs=jnp.zeros((max_size, horizon)),
+            observations=jnp.zeros((max_size, num_time_steps + 1, obs_dim)),
+            designs=jnp.zeros((max_size, num_time_steps + 1, design_dim)),
+            log_potentials=jnp.zeros((max_size, num_time_steps)),
+            log_probs=jnp.zeros((max_size, num_time_steps)),
         ),
         size=jnp.int32(0),
         cursor=jnp.int32(0),

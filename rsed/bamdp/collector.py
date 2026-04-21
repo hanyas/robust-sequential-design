@@ -45,7 +45,7 @@ def collect_episode(
         Episode with observations (T+1, obs_dim), designs (T+1, design_dim),
         log_potentials (T,), log_probs (T,).
     """
-    horizon = env.horizon
+    num_time_steps = env.num_time_steps
     obs_dim = env.init_obs.shape[-1]
     design_dim = policy.dim
 
@@ -54,9 +54,9 @@ def collect_episode(
     belief = env.init_belief(sub_key, num_belief_particles)
 
     # Pre-allocate caches for belief_update (needs full history)
-    obs_cache = jnp.zeros((horizon + 1, obs_dim))
+    obs_cache = jnp.zeros((num_time_steps + 1, obs_dim))
     obs_cache = obs_cache.at[0].set(env.init_obs)
-    design_cache = jnp.zeros((horizon, design_dim))
+    design_cache = jnp.zeros((num_time_steps, design_dim))
 
     policy_carry = policy.reset(1)
     init_obs = env.init_obs
@@ -115,7 +115,7 @@ def collect_episode(
         obs_cache,
         design_cache,
     )
-    time_steps = jnp.arange(horizon, dtype=jnp.int32)
+    time_steps = jnp.arange(num_time_steps, dtype=jnp.int32)
 
     _, (all_next_obs, all_actions, all_rhos, all_log_probs) = jax.lax.scan(
         scan_body,

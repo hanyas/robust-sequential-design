@@ -27,7 +27,7 @@ def _generate_trajectory(
     likelihood: Likelihood,
     policy: RecurrentPolicy,
     init_obs: Array,
-    horizon: int,
+    num_time_steps: int,
 ) -> tuple[Array, Array, Array]:
     rng_key, theta_key, scan_key = random.split(rng_key, 3)
     theta_true = prior.sample(theta_key, sample_shape=())
@@ -43,7 +43,7 @@ def _generate_trajectory(
     _, (designs, observations) = jax.lax.scan(
         f=step,
         init=(init_obs, init_design),
-        xs=random.split(scan_key, horizon),
+        xs=random.split(scan_key, num_time_steps),
     )
     return theta_true, observations, designs
 
@@ -86,7 +86,7 @@ def _run_ibis(
     ssm: SSM,
     observations: Array,
     designs: Array,
-    horizon: int,
+    num_time_steps: int,
     kernel: Kernel,
     alpha: float = 1.0,
     num_particles: int = 2048,
@@ -135,8 +135,8 @@ def _run_ibis(
         belief = jax.lax.cond(should_move, true_fn, lambda b: b, belief)
         return belief, belief
 
-    step_keys = random.split(scan_key, horizon)
-    time_indices = jnp.arange(horizon, dtype=jnp.int32) + 1
+    step_keys = random.split(scan_key, num_time_steps)
+    time_indices = jnp.arange(num_time_steps, dtype=jnp.int32) + 1
 
     _, belief_history = jax.lax.scan(
         f=step,
@@ -148,10 +148,10 @@ def _run_ibis(
 
 def test_ibis_matches_kalman_posterior() -> None:
     alpha = 1.0
-    horizon = 10
+    num_time_steps = 10
     num_particles = 4096
 
-    ssm = create_linear_ssm(horizon=horizon)
+    ssm = create_linear_ssm(num_time_steps=num_time_steps)
 
     policy = create_uniform_recurrent_policy(
         low=jnp.array([-1.0]),
@@ -169,7 +169,7 @@ def test_ibis_matches_kalman_posterior() -> None:
         likelihood=ssm.model,
         policy=policy,
         init_obs=ssm.init_obs,
-        horizon=horizon,
+        num_time_steps=num_time_steps,
     )
 
     kalman_history = _run_kalman(ssm, observations, designs, alpha=alpha)
@@ -177,15 +177,15 @@ def test_ibis_matches_kalman_posterior() -> None:
         ssm,
         observations,
         designs,
-        horizon=horizon,
+        num_time_steps=num_time_steps,
         kernel=kernel,
         alpha=alpha,
         num_particles=num_particles,
     )
 
     # Compare final posterior mean and variance at each timestep
-    kalman_means = kalman_history.mean  # (horizon, theta_dim)
-    kalman_vars = jax.vmap(jnp.diag)(kalman_history.cov)  # (horizon, theta_dim)
+    kalman_means = kalman_history.mean  # (num_time_steps, theta_dim)
+    kalman_vars = jax.vmap(jnp.diag)(kalman_history.cov)  # (num_time_steps, theta_dim)
 
     ibis_means = jnp.einsum("tn,tnd->td", ibis_history.weights, ibis_history.particles)
     ibis_vars = jnp.einsum(

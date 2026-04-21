@@ -21,7 +21,7 @@ class BAMDP(NamedTuple):
     alpha: float
     ess_threshold: float
     init_obs: Array
-    horizon: int
+    num_time_steps: int
     resample_fn: Callable = systematic_resampling
 
     @property
@@ -116,7 +116,7 @@ class BAMDP(NamedTuple):
 def create_linear_bamdp(
     kernel: Kernel,
     alpha: float = 0.95,
-    horizon: int = 50,
+    num_time_steps: int = 50,
     ess_threshold: float = 0.75,
 ) -> BAMDP:
     from rsed.envs.models.linear import GaussianPrior, LinearGaussianLikelihood
@@ -132,5 +132,5 @@ def create_linear_bamdp(
         alpha=alpha,
         ess_threshold=ess_threshold,
         init_obs=jnp.zeros(2),
-        horizon=horizon,
+        num_time_steps=num_time_steps,
     )

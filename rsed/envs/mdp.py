@@ -16,7 +16,7 @@ class MDP(NamedTuple):
     task: Task
     theta: Array
     init_obs: Array
-    horizon: int
+    num_time_steps: int
 
     @property
     def obs_dim(self) -> int:
@@ -35,7 +35,7 @@ class MDP(NamedTuple):
         return self.task.reward_fn(obs, design)
 
 
-def create_linear_mdp(theta: Array, horizon: int = 100) -> MDP:
+def create_linear_mdp(theta: Array, num_time_steps: int = 100) -> MDP:
     from rsed.envs.models.linear import LinearGaussianLikelihood
     from rsed.envs.tasks.control import ControlTask
 
@@ -44,5 +44,5 @@ def create_linear_mdp(theta: Array, horizon: int = 100) -> MDP:
         task=ControlTask(),
         theta=theta,
         init_obs=jnp.zeros(2),
-        horizon=horizon,
+        num_time_steps=num_time_steps,
     )

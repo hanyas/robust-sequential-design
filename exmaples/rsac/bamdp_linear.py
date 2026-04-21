@@ -29,7 +29,7 @@ ESS_THRESHOLD = 0.75
 LOG_STD_MAX = 2.0
 LOG_STD_MIN = -5.0
 
-ssm = create_linear_ssm(horizon=50)
+ssm = create_linear_ssm(num_time_steps=50)
 kernel = create_mala_kernel(
     step_size=0.05,
     num_moves=3,
@@ -37,10 +37,10 @@ kernel = create_mala_kernel(
 env = create_linear_bamdp(
     kernel=kernel,
     alpha=ALPHA,
-    horizon=ssm.horizon,
+    num_time_steps=ssm.num_time_steps,
     ess_threshold=ESS_THRESHOLD,
 )
-mdp = create_linear_mdp(theta=TRUE_THETA, horizon=ssm.horizon)
+mdp = create_linear_mdp(theta=TRUE_THETA, num_time_steps=ssm.num_time_steps)
 
 # ============================================================
 # Policy architecture
@@ -149,12 +149,12 @@ def main():
     rng_key, sub_key = random.split(rng_key)
     rollout_keys = random.split(sub_key, NUM_ROLLOUTS)
     all_obs, all_designs = jax.vmap(simulate_policy, in_axes=(0, None, None, None, None, None))(
-        rollout_keys, state.actor.params, policy, mdp.dynamics_fn, mdp.init_obs, mdp.horizon
+        rollout_keys, state.actor.params, policy, mdp.dynamics_fn, mdp.init_obs, mdp.num_time_steps
     )
     plot_trajectories(all_obs, all_designs)
 
 
-def simulate_policy(rng_key, params, policy, dynamics_fn, init_obs, horizon):
+def simulate_policy(rng_key, params, policy, dynamics_fn, init_obs, num_time_steps):
     """Roll out a single trajectory on the true system using the policy mean."""
 
     def step(carry, rng_key_t):
@@ -166,7 +166,7 @@ def simulate_policy(rng_key, params, policy, dynamics_fn, init_obs, horizon):
     init_carry = policy.reset(1)
     init_design = jnp.zeros(policy.dim)
 
-    keys = random.split(rng_key, horizon)
+    keys = random.split(rng_key, num_time_steps)
     (last_obs, _, _), (all_obs, all_designs) = jax.lax.scan(
         f=step,
         init=(init_obs, init_carry, init_design),

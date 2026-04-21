@@ -14,7 +14,7 @@ class SSM(NamedTuple):
     model: Likelihood
     prior: Prior
     init_obs: Array
-    horizon: int
+    num_time_steps: int
 
     @property
     def obs_dim(self) -> int:
@@ -33,7 +33,7 @@ _DEFAULT_PRIOR_MEAN = jnp.array([14.7, 0.0, 3.0])
 _DEFAULT_PRIOR_SCALE = jnp.sqrt(jnp.array([0.1, 0.01, 0.1]))
 
 
-def create_linear_ssm(horizon: int = 50) -> SSM:
+def create_linear_ssm(num_time_steps: int = 50) -> SSM:
     from rsed.envs.models.linear import GaussianPrior, LinearGaussianLikelihood
 
     return SSM(
@@ -43,5 +43,5 @@ def create_linear_ssm(horizon: int = 50) -> SSM:
             cov=jnp.diag(_DEFAULT_PRIOR_SCALE**2),
         ),
         init_obs=jnp.zeros(2),
-        horizon=horizon,
+        num_time_steps=num_time_steps,
     )

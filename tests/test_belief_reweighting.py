@@ -26,7 +26,7 @@ def _generate_trajectory(
     likelihood: Likelihood,
     policy: RecurrentPolicy,
     init_obs: Array,
-    horizon: int,
+    num_time_steps: int,
 ) -> tuple[Array, Array, Array]:
     rng_key, theta_key, scan_key = random.split(rng_key, 3)
     theta_true = prior.sample(theta_key, sample_shape=())
@@ -40,7 +40,7 @@ def _generate_trajectory(
 
     init_design = jnp.zeros((policy.dim,))
 
-    step_keys = random.split(scan_key, horizon)
+    step_keys = random.split(scan_key, num_time_steps)
     _, (designs, observations) = jax.lax.scan(
         f=step,
         init=(init_obs, init_design),
@@ -59,7 +59,7 @@ def _run_ibis(
     observations: Array,
     designs: Array,
     init_obs: Array,
-    horizon: int,
+    num_time_steps: int,
     num_particles: int = 256,
     ess_threshold: float = 0.75,
 ) -> SMCBelief:
@@ -112,8 +112,8 @@ def _run_ibis(
     rng_key, init_key, scan_key = random.split(rng_key, 3)
     init_belief = initialize_smc_belief(init_key, prior, num_particles)
 
-    step_keys = random.split(scan_key, horizon)
-    time_indices = jnp.arange(horizon, dtype=jnp.int32) + 1
+    step_keys = random.split(scan_key, num_time_steps)
+    time_indices = jnp.arange(num_time_steps, dtype=jnp.int32) + 1
 
     _, belief_history = jax.lax.scan(
         f=step,
@@ -150,7 +150,7 @@ def test_ibis_nominal_belief_deterministic_reweighting() -> None:
     alpha = 0.35
     num_particles = 1024
 
-    ssm = create_linear_ssm(horizon=5)
+    ssm = create_linear_ssm(num_time_steps=5)
 
     policy = create_uniform_recurrent_policy(
         low=jnp.array([-1.0]),
@@ -170,7 +170,7 @@ def test_ibis_nominal_belief_deterministic_reweighting() -> None:
         likelihood=ssm.model,
         policy=policy,
         init_obs=ssm.init_obs,
-        horizon=ssm.horizon,
+        num_time_steps=ssm.num_time_steps,
     )
 
     alpha_beliefs = _run_ibis(
@@ -182,14 +182,14 @@ def test_ibis_nominal_belief_deterministic_reweighting() -> None:
         observations=observations,
         designs=designs,
         init_obs=ssm.init_obs,
-        horizon=ssm.horizon,
+        num_time_steps=ssm.num_time_steps,
         num_particles=num_particles,
         ess_threshold=0.75,
     )
 
-    assert alpha_beliefs.particles.shape[0] == ssm.horizon + 1
+    assert alpha_beliefs.particles.shape[0] == ssm.num_time_steps + 1
 
-    for time_index in range(ssm.horizon + 1):
+    for time_index in range(ssm.num_time_steps + 1):
         alpha_belief = jax.tree.map(lambda x: x[time_index], alpha_beliefs)
         _, recovered_nominal_weights = nominal_log_weights_from_alpha(alpha_belief, alpha)
         direct_nominal_weights = _direct_nominal_weights(

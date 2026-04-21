@@ -142,7 +142,7 @@ def smc_step(
 
 def smc_for_mdp(
     rng_key: PRNGKey,
-    horizon: int,
+    num_time_steps: int,
     num_particles: int,
     init_obs: Array,
     dynamics_fn: Callable,
@@ -157,7 +157,7 @@ def smc_for_mdp(
     Args:
         rng_key: PRNGKey
             Random key.
-        horizon: int
+        num_time_steps: int
             Number of time steps T.
         num_particles: int
             Number of trajectory particles N.
@@ -212,7 +212,7 @@ def smc_for_mdp(
         )
         return next_history, next_history
 
-    keys = random.split(rng_key, horizon)
+    keys = random.split(rng_key, num_time_steps)
     _, all_history = jax.lax.scan(smc_loop, init_history, keys)
 
     return prepend_tree(init_history, all_history)
@@ -275,7 +275,7 @@ def backward_tracing(
 
 def score_climbing(
     rng_key: PRNGKey,
-    horizon: int,
+    num_time_steps: int,
     num_particles: int,
     init_obs: Array,
     dynamics_fn: Callable,
@@ -299,8 +299,8 @@ def score_climbing(
             Random key.
         num_epochs: int
             Number of E-M iterations.
-        horizon: int
-            MDP horizon T.
+        num_time_steps: int
+            MDP num_time_steps T.
         num_particles: int
             SMC particle count N.
         batch_size: int
@@ -336,7 +336,7 @@ def score_climbing(
         rng_key, sub_key = random.split(rng_key, 2)
         history = smc_for_mdp(
             rng_key=sub_key,
-            horizon=horizon,
+            num_time_steps=num_time_steps,
             num_particles=num_particles,
             init_obs=init_obs,
             dynamics_fn=dynamics_fn,

@@ -51,7 +51,7 @@ def simulate_policy(
     dynamics_fn,
     init_belief,
     belief_update,
-    horizon,
+    num_time_steps,
     num_rollouts,
     num_belief_particles,
 ):
@@ -60,8 +60,8 @@ def simulate_policy(
     design_dim = policy.dim
 
     def single_rollout(rng_key):
-        obs_cache = jnp.zeros((horizon + 1, obs_dim)).at[0].set(init_obs)
-        design_cache = jnp.zeros((horizon, design_dim))
+        obs_cache = jnp.zeros((num_time_steps + 1, obs_dim)).at[0].set(init_obs)
+        design_cache = jnp.zeros((num_time_steps, design_dim))
 
         rng_key, sub_key = random.split(rng_key)
         belief = init_belief(sub_key, num_belief_particles)
@@ -78,7 +78,7 @@ def simulate_policy(
             next_belief = belief_update(upd_key, belief, obs_cache, design_cache, t + 1)
             return (next_obs, next_belief, obs_cache, design_cache, t + 1), (obs, design)
 
-        keys = random.split(rng_key, horizon)
+        keys = random.split(rng_key, num_time_steps)
         (last_obs, _, _, _, _), (all_obs, all_designs) = jax.lax.scan(
             f=step,
             init=(init_obs, belief, obs_cache, design_cache, 0),
@@ -93,7 +93,7 @@ def simulate_policy(
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--seed", type=int, default=42)
-    p.add_argument("--horizon", type=int, default=50)
+    p.add_argument("--num-time-steps", type=int, default=50)
 
     p.add_argument("--alpha", type=float, default=0.95)
     p.add_argument("--temperature", type=float, default=1.0)
@@ -122,7 +122,7 @@ def main():
     p.add_argument("--no-plot", action="store_true")
     args = p.parse_args()
 
-    ssm = create_linear_ssm(horizon=args.horizon)
+    ssm = create_linear_ssm(num_time_steps=args.num_time_steps)
     kernel = create_mala_kernel(
         step_size=args.mala_step_size,
         num_moves=args.mala_num_moves,
@@ -130,10 +130,10 @@ def main():
     env = create_linear_bamdp(
         kernel=kernel,
         alpha=args.alpha,
-        horizon=ssm.horizon,
+        num_time_steps=ssm.num_time_steps,
         ess_threshold=args.ess_threshold,
     )
-    mdp = create_linear_mdp(theta=TRUE_THETA, horizon=ssm.horizon)
+    mdp = create_linear_mdp(theta=TRUE_THETA, num_time_steps=ssm.num_time_steps)
 
     rngs = nnx.Rngs(args.seed)
 
@@ -167,7 +167,7 @@ def main():
     policy = score_climbing(
         rng_key=sub_key,
         num_epochs=args.num_epochs,
-        horizon=env.horizon,
+        num_time_steps=env.num_time_steps,
         num_history_particles=args.num_history_particles,
         num_belief_particles=args.num_belief_particles,
         batch_size=args.batch_size,
@@ -197,7 +197,7 @@ def main():
         dynamics_fn=mdp.dynamics_fn,
         init_belief=env.init_belief,
         belief_update=env.belief_update,
-        horizon=mdp.horizon,
+        num_time_steps=mdp.num_time_steps,
         num_rollouts=args.num_rollouts,
         num_belief_particles=args.eval_num_belief_particles,
     )

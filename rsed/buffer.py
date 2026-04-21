@@ -41,7 +41,7 @@ class EpisodeReplayBuffer:
     def __init__(
         self,
         capacity: int,
-        horizon: int,
+        num_time_steps: int,
         obs_dim: int,
         design_dim: int,
         window_length: int = 0,
@@ -52,7 +52,7 @@ class EpisodeReplayBuffer:
         Args:
             capacity: int
                 Maximum number of episodes stored.
-            horizon: int
+            num_time_steps: int
                 Number of transitions per episode (T).
             obs_dim: int
                 Observation dimensionality.
@@ -60,29 +60,29 @@ class EpisodeReplayBuffer:
                 Design dimensionality.
             window_length: int
                 L, size of the loss-contributing tail of each sample.
-                Pass 0 or ``horizon`` for full-episode mode.
+                Pass 0 or ``num_time_steps`` for full-episode mode.
             burn_in_length: int
                 W, size of the encoder-warmup prefix. Only valid when
-                ``window_length > 0`` and ``W + L <= horizon``.
+                ``window_length > 0`` and ``W + L <= num_time_steps``.
         """
         self.capacity = int(capacity)
-        self.horizon = int(horizon)
+        self.num_time_steps = int(num_time_steps)
         self.obs_dim = int(obs_dim)
         self.design_dim = int(design_dim)
 
-        L = int(window_length) if window_length > 0 else int(horizon)
+        L = int(window_length) if window_length > 0 else int(num_time_steps)
         W = int(burn_in_length)
-        if W + L > self.horizon:
-            raise ValueError(f"burn_in_length + window_length = {W + L} exceeds horizon {self.horizon}")
+        if W + L > self.num_time_steps:
+            raise ValueError(f"burn_in_length + window_length = {W + L} exceeds num_time_steps {self.num_time_steps}")
 
         self.window_length = L
         self.burn_in_length = W
         self.total_window = W + L
-        self.max_start = self.horizon - self.total_window  # inclusive
+        self.max_start = self.num_time_steps - self.total_window  # inclusive
 
-        self._observations = np.zeros((self.capacity, self.horizon + 1, self.obs_dim), dtype=np.float32)
-        self._designs = np.zeros((self.capacity, self.horizon + 1, self.design_dim), dtype=np.float32)
-        self._rewards = np.zeros((self.capacity, self.horizon), dtype=np.float32)
+        self._observations = np.zeros((self.capacity, self.num_time_steps + 1, self.obs_dim), dtype=np.float32)
+        self._designs = np.zeros((self.capacity, self.num_time_steps + 1, self.design_dim), dtype=np.float32)
+        self._rewards = np.zeros((self.capacity, self.num_time_steps), dtype=np.float32)
 
         self._loss_mask = np.concatenate(
             [
@@ -166,11 +166,11 @@ class EpisodeReplayBuffer:
 
         mask_tm = np.broadcast_to(self._loss_mask[:, None], (total, batch_size))
 
-        # continuation[t, n] = 0 at the episode's terminal transition (starts[n] + t + 1 == horizon),
+        # continuation[t, n] = 0 at the episode's terminal transition (starts[n] + t + 1 == num_time_steps),
         # else 1. Zeros out the V-bootstrap in compute_targets when the window includes the episode end.
         t_col = np.arange(total, dtype=np.int64)[:, None]  # (total, 1)
         s_row = starts.astype(np.int64)[None, :]  # (1, N)
-        continuation = (s_row + t_col + 1 < self.horizon).astype(np.float32)
+        continuation = (s_row + t_col + 1 < self.num_time_steps).astype(np.float32)
 
         return EpisodeBatch(
             observations=jnp.asarray(obs_tm),
