@@ -12,7 +12,7 @@ from jax import random
 
 from rsed.critic import QHead, create_critic_ensemble
 from rsed.envs import create_linear_mdp
-from rsed.mdp import Config, actor_critic, collect_episodes
+from rsed.mdp import actor_critic, rollout_policy
 from rsed.policy import (
     GaussDecoder,
     HistoryEncoder,
@@ -25,7 +25,7 @@ from rsed.policy import (
 TRUE_THETA = jnp.array([14.7, 0.0, 3.0])
 
 
-def plot_trajectories(observations, designs, eta):
+def plot_trajectories(observations, designs, alpha):
     obs_dim = observations.shape[2]
     design_dim = designs.shape[2]
     n_rows = obs_dim + design_dim
@@ -45,7 +45,7 @@ def plot_trajectories(observations, designs, eta):
         axes[obs_dim + i].grid(True)
 
     axes[-1].set_xlabel("time step")
-    fig.suptitle(f"MDP RSAC policy (eta={eta}, theta={TRUE_THETA})", fontsize=10)
+    fig.suptitle(f"MDP RSAC policy (alpha={alpha}, theta={TRUE_THETA})", fontsize=10)
     fig.tight_layout()
     plt.show()
 
@@ -55,8 +55,8 @@ def main():
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--horizon", type=int, default=50)
 
-    p.add_argument("--eta", type=float, default=0.0)
-    p.add_argument("--alpha", type=float, default=0.2)
+    p.add_argument("--alpha", type=float, default=0.0)
+    p.add_argument("--temperature", type=float, default=0.2)
     p.add_argument("--discount", type=float, default=0.99)
 
     p.add_argument("--num-epochs", type=int, default=25)
@@ -69,7 +69,7 @@ def main():
 
     p.add_argument("--actor-lr", type=float, default=3e-4)
     p.add_argument("--critic-lr", type=float, default=3e-4)
-    p.add_argument("--polyak-step", type=float, default=0.005)
+    p.add_argument("--polyak-lr", type=float, default=0.005)
     p.add_argument("--window-length", type=int, default=25)
     p.add_argument("--burn-in-length", type=int, default=0)
 
@@ -126,7 +126,15 @@ def main():
         high=jnp.ones(mdp.design_dim),
     )
 
-    config = Config(
+    rng_key = random.PRNGKey(args.seed)
+    rng_key, sub_key = random.split(rng_key)
+    policy, _, _ = actor_critic(
+        rng_key=sub_key,
+        env=mdp,
+        policy=policy,
+        critics=critics,
+        init_policy=uniform_policy,
+        target_critics=target_critics,
         num_epochs=args.num_epochs,
         num_episodes=args.num_episodes,
         num_init_episodes=args.num_init_episodes,
@@ -134,26 +142,14 @@ def main():
         num_action_samples=args.num_action_samples,
         buffer_size=args.buffer_size,
         batch_size=args.batch_size,
-        eta=args.eta,
         alpha=args.alpha,
+        temperature=args.temperature,
         discount=args.discount,
         actor_lr=args.actor_lr,
         critic_lr=args.critic_lr,
-        polyak_step=args.polyak_step,
+        polyak_lr=args.polyak_lr,
         window_length=args.window_length,
         burn_in_length=args.burn_in_length,
-    )
-
-    rng_key = random.PRNGKey(args.seed)
-    rng_key, sub_key = random.split(rng_key)
-    policy, _, _ = actor_critic(
-        rng_key=sub_key,
-        env=mdp,
-        policy=policy,
-        init_policy=uniform_policy,
-        critics=critics,
-        target_critics=target_critics,
-        config=config,
     )
 
     print("\nTraining complete.")
@@ -162,17 +158,14 @@ def main():
         return
 
     rng_key, sub_key = random.split(rng_key)
-    episodes = collect_episodes(
+    episodes = rollout_policy(
         rng_key=sub_key,
-        horizon=mdp.horizon,
-        init_obs=mdp.init_obs,
-        dynamics_fn=mdp.dynamics_fn,
-        reward_fn=mdp.reward_fn,
+        env=mdp,
         policy=policy,
         num_episodes=args.num_rollouts,
     )
     # designs[:, 0] is the zero placeholder — drop it for plotting.
-    plot_trajectories(episodes["observations"], episodes["designs"][:, 1:], args.eta)
+    plot_trajectories(episodes["observations"], episodes["designs"][:, 1:], args.alpha)
 
 
 if __name__ == "__main__":
