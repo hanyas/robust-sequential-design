@@ -66,7 +66,7 @@ def smc_step(
     dynamics_fn: Callable,
     policy: RecurrentGaussPolicy,
     reward_fn: Callable,
-    tempering: float,
+    temperature: float,
     ess_threshold: float,
     resample_fn: Callable,
 ) -> History:
@@ -83,8 +83,8 @@ def smc_step(
             Recurrent policy.
         reward_fn: Callable
             (state, action) -> scalar reward.
-        tempering: float
-            Inverse temperature eta.
+        temperature: float
+            Inverse temperature.
         ess_threshold: float
             ESS fraction to trigger resampling.
         resample_fn: Callable
@@ -122,7 +122,7 @@ def smc_step(
     # --- reward and weight update ---
     rewards = reward_fn(particles.observations, designs)
     next_log_weights, next_weights = normalize_log_weights(
-        history.log_weights + tempering * rewards,
+        history.log_weights + temperature * rewards,
     )
 
     next_particles = Particles(
@@ -148,7 +148,7 @@ def smc_for_mdp(
     dynamics_fn: Callable,
     policy: RecurrentGaussPolicy,
     reward_fn: Callable,
-    tempering: float = 0.1,
+    temperature: float = 0.1,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
 ) -> History:
@@ -169,8 +169,8 @@ def smc_for_mdp(
             Recurrent policy (frozen during the sweep).
         reward_fn: Callable
             (state, action) -> scalar reward.
-        tempering: float
-            Inverse temperature on reward (eta).
+        temperature: float
+            Inverse temperature on reward.
         ess_threshold: float
             ESS fraction below which we resample.
         resample_fn: Callable
@@ -206,7 +206,7 @@ def smc_for_mdp(
             dynamics_fn=dynamics_fn,
             policy=policy,
             reward_fn=reward_fn,
-            tempering=tempering,
+            temperature=temperature,
             ess_threshold=ess_threshold,
             resample_fn=resample_fn,
         )
@@ -275,16 +275,16 @@ def backward_tracing(
 
 def score_climbing(
     rng_key: PRNGKey,
-    num_epochs: int,
     horizon: int,
     num_particles: int,
-    batch_size: int,
     init_obs: Array,
     dynamics_fn: Callable,
     reward_fn: Callable,
     policy: RecurrentGaussPolicy,
+    temperature: float,
+    num_epochs: int,
+    batch_size: int,
     learning_rate: float = 3e-4,
-    tempering: float = 0.1,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
     callback: Callable | None = None,
@@ -315,8 +315,8 @@ def score_climbing(
             Recurrent policy, updated in place.
         learning_rate: float
             Adam learning rate used for the M-step.
-        tempering: float
-            Inverse temperature eta.
+        temperature: float
+            Inverse temperature.
         ess_threshold: float
             Adaptive resampling threshold.
         resample_fn: Callable
@@ -342,7 +342,7 @@ def score_climbing(
             dynamics_fn=dynamics_fn,
             policy=policy,
             reward_fn=reward_fn,
-            tempering=tempering,
+            temperature=temperature,
             ess_threshold=ess_threshold,
             resample_fn=resample_fn,
         )

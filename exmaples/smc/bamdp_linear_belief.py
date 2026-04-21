@@ -101,7 +101,7 @@ def main():
     p.add_argument("--horizon", type=int, default=50)
 
     p.add_argument("--alpha", type=float, default=0.1)
-    p.add_argument("--tempering", type=float, default=1.0)
+    p.add_argument("--temperature", type=float, default=1.0)
     p.add_argument("--slew-rate", type=float, default=0.0)
     p.add_argument("--ess-threshold", type=float, default=0.75)
 
@@ -188,7 +188,7 @@ def main():
         policy=policy,
         learning_rate=args.learning_rate,
         slew_rate=args.slew_rate,
-        tempering=args.tempering,
+        temperature=args.temperature,
         ess_threshold=args.ess_threshold,
         callback=callback,
     )

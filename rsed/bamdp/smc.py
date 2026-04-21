@@ -83,7 +83,7 @@ def smc_step(
     belief_update: Callable,
     reward_fn: Callable,
     slew_rate: float,
-    tempering: float,
+    temperature: float,
     ess_threshold: float,
     resample_fn: Callable,
     time_index: int,
@@ -109,7 +109,7 @@ def smc_step(
             (next_observation, belief, observation, design) -> scalar.
         slew_rate: float
             Penalty on design changes.
-        tempering: float
+        temperature: float
             Inverse temperature on the log potential.
         ess_threshold: float
             ESS threshold for history resampling.
@@ -170,7 +170,7 @@ def smc_step(
     slew = jax.vmap(jnp.dot)(designs - particles.designs, designs - particles.designs)
 
     next_log_weights, next_weights = normalize_log_weights(
-        history.log_weights + tempering * (rewards - slew_rate * slew),
+        history.log_weights + temperature * (rewards - slew_rate * slew),
     )
 
     next_cache = Cache(
@@ -219,7 +219,7 @@ def smc_for_bamdp(
     belief_update: Callable,
     reward_fn: Callable,
     slew_rate: float = 0.0,
-    tempering: float = 0.1,
+    temperature: float = 0.1,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
 ) -> tuple[History, SMCBelief]:
@@ -248,7 +248,7 @@ def smc_for_bamdp(
             (next_observation, belief, observation, design) -> scalar.
         slew_rate: float
             Penalty on design changes.
-        tempering: float
+        temperature: float
             Inverse temperature on the log potential.
         ess_threshold: float
             ESS threshold for history resampling.
@@ -305,7 +305,7 @@ def smc_for_bamdp(
             belief_update=belief_update,
             reward_fn=reward_fn,
             slew_rate=slew_rate,
-            tempering=tempering,
+            temperature=temperature,
             ess_threshold=ess_threshold,
             resample_fn=resample_fn,
             time_index=time_idx,
@@ -397,7 +397,7 @@ def score_climbing(
     policy: RecurrentPolicy | BeliefPolicy,
     learning_rate: float = 3e-4,
     slew_rate: float = 0.0,
-    tempering: float = 0.1,
+    temperature: float = 0.1,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
     callback: Callable | None = None,
@@ -436,7 +436,7 @@ def score_climbing(
             Adam learning rate used for the M-step.
         slew_rate: float
             Penalty on design changes $\|\xi_t - \xi_{t-1}\|^2$.
-        tempering: float
+        temperature: float
             Inverse temperature on the log potential.
         ess_threshold: float
             ESS threshold for resampling.
@@ -466,7 +466,7 @@ def score_climbing(
             belief_update=belief_update,
             reward_fn=reward_fn,
             slew_rate=slew_rate,
-            tempering=tempering,
+            temperature=temperature,
             ess_threshold=ess_threshold,
             resample_fn=resample_fn,
         )

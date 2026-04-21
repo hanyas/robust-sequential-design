@@ -24,7 +24,7 @@ from rsed.utils import append_tree
 TRUE_THETA = jnp.array([14.7, 0.0, 3.0])
 
 
-def plot_trajectories(observations, designs, tempering):
+def plot_trajectories(observations, designs, temperature):
     obs_dim = observations.shape[2]
     design_dim = designs.shape[2]
     n_rows = obs_dim + design_dim
@@ -44,7 +44,7 @@ def plot_trajectories(observations, designs, tempering):
         axes[obs_dim + i].grid(True)
 
     axes[-1].set_xlabel("time step")
-    fig.suptitle(f"MDP score-climbing policy (tempering={tempering}, theta={TRUE_THETA})", fontsize=10)
+    fig.suptitle(f"MDP score-climbing policy (temperature={temperature}, theta={TRUE_THETA})", fontsize=10)
     fig.tight_layout()
     plt.show()
 
@@ -77,7 +77,7 @@ def main():
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--horizon", type=int, default=100)
 
-    p.add_argument("--tempering", type=float, default=0.1)
+    p.add_argument("--temperature", type=float, default=0.1)
     p.add_argument("--ess-threshold", type=float, default=0.75)
 
     p.add_argument("--num-epochs", type=int, default=50)
@@ -133,7 +133,7 @@ def main():
         reward_fn=mdp.reward_fn,
         policy=policy,
         learning_rate=args.learning_rate,
-        tempering=args.tempering,
+        temperature=args.temperature,
         ess_threshold=args.ess_threshold,
         callback=callback,
     )
@@ -152,7 +152,7 @@ def main():
         horizon=mdp.horizon,
         num_rollouts=args.num_rollouts,
     )
-    plot_trajectories(all_obs, all_designs, args.tempering)
+    plot_trajectories(all_obs, all_designs, args.temperature)
 
 
 if __name__ == "__main__":
