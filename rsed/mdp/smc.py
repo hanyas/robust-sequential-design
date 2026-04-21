@@ -8,12 +8,13 @@ from typing import Callable
 
 import jax
 import jax.numpy as jnp
-from flax.training.train_state import TrainState
+import optax
+from flax import nnx
 from jax import Array, random
 
 from rsed.inference.utils import effective_sample_size, normalize_log_weights, systematic_resampling
-from rsed.policies import train_gauss_recurrent_policy
-from rsed.types import History, Parameters, Particles, Policy, PRNGKey
+from rsed.policy import RecurrentGaussPolicy, train_gauss_recurrent_policy
+from rsed.types import History, Particles, PRNGKey
 from rsed.utils import append_tree, batch_data, prepend_tree, tree_take
 
 
@@ -63,13 +64,12 @@ def smc_step(
     rng_key: PRNGKey,
     history: History,
     dynamics_fn: Callable,
-    policy: Policy,
-    policy_params: Parameters,
+    policy: RecurrentGaussPolicy,
     reward_fn: Callable,
     tempering: float,
     ess_threshold: float,
     resample_fn: Callable,
-) -> tuple[History, History]:
+) -> History:
     """A single SMC step.
 
     Args:
@@ -79,10 +79,8 @@ def smc_step(
             Current particle cloud.
         dynamics_fn: Callable
             (rng_key, state, action) -> next_state.
-        policy: Policy
+        policy: RecurrentGaussPolicy
             Recurrent policy.
-        policy_params: Parameters
-            Frozen policy parameters.
         reward_fn: Callable
             (state, action) -> scalar reward.
         tempering: float
@@ -112,7 +110,6 @@ def smc_step(
     rng_key, sub_key = random.split(rng_key, 2)
     next_carry, designs, _ = policy.sample(
         rng_key=sub_key,
-        params=policy_params,
         carry=particles.carry,
         observation=particles.observations,
         design=particles.designs,
@@ -120,14 +117,10 @@ def smc_step(
 
     # --- propagate dynamics ---
     dyn_keys = random.split(rng_key, num_particles)
-    next_observations = jax.vmap(dynamics_fn)(
-        rng_key=dyn_keys,
-        observation=particles.observations,
-        design=designs,
-    )
+    next_observations = dynamics_fn(dyn_keys, particles.observations, designs)
 
     # --- reward and weight update ---
-    rewards = jax.vmap(reward_fn)(particles.observations, designs)
+    rewards = reward_fn(particles.observations, designs)
     next_log_weights, next_weights = normalize_log_weights(
         history.log_weights + tempering * rewards,
     )
@@ -153,8 +146,7 @@ def smc_for_mdp(
     num_particles: int,
     init_obs: Array,
     dynamics_fn: Callable,
-    policy: Policy,
-    policy_params: Parameters,
+    policy: RecurrentGaussPolicy,
     reward_fn: Callable,
     tempering: float = 0.1,
     ess_threshold: float = 0.75,
@@ -173,10 +165,8 @@ def smc_for_mdp(
             Initial observation, shape (state_dim,).
         dynamics_fn: Callable
             (rng_key, state, action) -> next_state.
-        policy: Policy
-            Recurrent policy.
-        policy_params: Parameters
-            Frozen policy parameters.
+        policy: RecurrentGaussPolicy
+            Recurrent policy (frozen during the sweep).
         reward_fn: Callable
             (state, action) -> scalar reward.
         tempering: float
@@ -215,7 +205,6 @@ def smc_for_mdp(
             history=current,
             dynamics_fn=dynamics_fn,
             policy=policy,
-            policy_params=policy_params,
             reward_fn=reward_fn,
             tempering=tempering,
             ess_threshold=ess_threshold,
@@ -293,14 +282,17 @@ def score_climbing(
     init_obs: Array,
     dynamics_fn: Callable,
     reward_fn: Callable,
-    policy: Policy,
-    learner: TrainState,
+    policy: RecurrentGaussPolicy,
+    learning_rate: float = 3e-4,
     tempering: float = 0.1,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
     callback: Callable | None = None,
-) -> TrainState:
+) -> RecurrentGaussPolicy:
     """Score-climbing loop: alternate SMC (E) and policy gradient (M).
+
+    The policy is mutated in place by the M-step updates; the same module is
+    returned for convenience.
 
     Args:
         rng_key: PRNGKey
@@ -319,10 +311,10 @@ def score_climbing(
             (rng_key, obs, design) -> next_obs.
         reward_fn: Callable
             (obs, design) -> scalar.
-        policy: Policy
-            Recurrent policy.
-        learner: TrainState
-            Flax TrainState wrapping policy params and optimiser.
+        policy: RecurrentGaussPolicy
+            Recurrent policy, updated in place.
+        learning_rate: float
+            Adam learning rate used for the M-step.
         tempering: float
             Inverse temperature eta.
         ess_threshold: float
@@ -333,9 +325,10 @@ def score_climbing(
             Optional fn(epoch, avg_reward) called each epoch.
 
     Returns:
-        TrainState
-            Updated train state.
+        RecurrentGaussPolicy
+            The updated policy module.
     """
+    optimizer = nnx.Optimizer(policy, optax.adam(learning_rate), wrt=nnx.Param)
 
     for epoch in range(num_epochs):
 
@@ -348,7 +341,6 @@ def score_climbing(
             init_obs=init_obs,
             dynamics_fn=dynamics_fn,
             policy=policy,
-            policy_params=learner.params,
             reward_fn=reward_fn,
             tempering=tempering,
             ess_threshold=ess_threshold,
@@ -361,23 +353,20 @@ def score_climbing(
         particles = backward_tracing(rng_key=sub_key, history=history, resample_fn=resample_fn)
 
         # --- M-step: maximise policy log-prob on sampled data ---
-        total_loss = 0.0
-
         rng_key, sub_key = random.split(rng_key)
         batch_indices = batch_data(sub_key, num_particles, batch_size)
         for batch_idx in batch_indices:
             designs = jax.tree.map(lambda x: x[:, batch_idx], particles.designs)
             observations = jax.tree.map(lambda x: x[:, batch_idx], particles.observations)
 
-            learner, batch_loss = train_gauss_recurrent_policy(
-                learner=learner,
+            train_gauss_recurrent_policy(
                 policy=policy,
+                optimizer=optimizer,
                 observations=observations,
                 designs=designs,
             )
-            total_loss += batch_loss
 
         if callback is not None:
             callback(epoch, avg_reward)
 
-    return learner
+    return policy

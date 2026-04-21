@@ -42,12 +42,7 @@ def log_path_likelihood(
         t, next_obs, prev_obs, design = args
 
         def active_fn(_):
-            return acc + likelihood.log_prob(
-                next_observation=next_obs,
-                theta=theta,
-                observation=prev_obs,
-                design=design,
-            )
+            return acc + likelihood.log_prob(next_obs, theta, prev_obs, design)
 
         next_acc = jax.lax.cond(t < time_index, active_fn, lambda _: acc, None)
         return next_acc, None

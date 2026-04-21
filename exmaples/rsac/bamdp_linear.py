@@ -1,23 +1,21 @@
 """
-Score-climbing policy optimization for the linear pendulum BA-MDP.
+Risk-sensitive soft actor-critic for the linear BA-MDP.
 """
 
 import jax
 import jax.numpy as jnp
 import matplotlib.pyplot as plt
-import optax
 from distrax import Block
 from flax.linen.initializers import constant
-from flax.training.train_state import TrainState
 from jax import random
 
-from rsed.bamdp.smc import score_climbing
+from rsed.bamdp.sac import rsac_train
+from rsed.critic.recurrent import create_q_critic
+from rsed.envs import create_linear_bamdp, create_linear_mdp, create_linear_ssm
 from rsed.inference.mala import create_mala_kernel
-from rsed.inference.utils import systematic_resampling
-from rsed.models.linear import create_linear_bamdp, create_linear_mdp, create_linear_ssm
-from rsed.policies.arch import GaussDecoder, HistoryEncoder
-from rsed.policies.bijector import Tanh
-from rsed.policies.recurrent import create_gauss_recurrent_policy
+from rsed.policy.arch import GaussDecoder, HistoryEncoder, MLP
+from rsed.policy.bijector import Tanh
+from rsed.policy.recurrent import create_gauss_recurrent_policy
 from rsed.utils import append_tree
 
 # ============================================================
@@ -28,18 +26,18 @@ ALPHA = 0.95
 TRUE_THETA = jnp.array([14.7, 0.0, 3.0])
 ESS_THRESHOLD = 0.75
 
+LOG_STD_MAX = 2.0
+LOG_STD_MIN = -5.0
+
 ssm = create_linear_ssm(horizon=50)
 kernel = create_mala_kernel(
     step_size=0.05,
     num_moves=3,
 )
 env = create_linear_bamdp(
+    kernel=kernel,
     alpha=ALPHA,
     horizon=ssm.horizon,
-    prior=ssm.prior,
-    likelihood=ssm.likelihood,
-    kernel=kernel,
-    resample_fn=systematic_resampling,
     ess_threshold=ESS_THRESHOLD,
 )
 mdp = create_linear_mdp(theta=TRUE_THETA, horizon=ssm.horizon)
@@ -60,6 +58,8 @@ decoder = GaussDecoder(
     hidden_sizes=(256, 256),
     output_dim=env.design_dim,
     init_log_std=constant(jnp.log(1.0)),
+    min_log_std=LOG_STD_MIN,
+    max_log_std=LOG_STD_MAX,
 )
 
 policy = create_gauss_recurrent_policy(
@@ -68,6 +68,23 @@ policy = create_gauss_recurrent_policy(
     bijector=bijector,
 )
 
+# ============================================================
+# Twin-Q critics (separate encoders, no weight sharing)
+# ============================================================
+
+q1_encoder = HistoryEncoder(
+    feature_fn=lambda x: x,
+    hidden_sizes=(256, 256),
+    cell_sizes=(64, 64),
+)
+q2_encoder = HistoryEncoder(
+    feature_fn=lambda x: x,
+    hidden_sizes=(256, 256),
+    cell_sizes=(64, 64),
+)
+
+q1_critic = create_q_critic(encoder=q1_encoder, decoder=MLP(hidden_sizes=(256, 256), output_dim=1))
+q2_critic = create_q_critic(encoder=q2_encoder, decoder=MLP(hidden_sizes=(256, 256), output_dim=1))
 
 # ============================================================
 # Training
@@ -75,52 +92,53 @@ policy = create_gauss_recurrent_policy(
 
 
 def main():
-    NUM_HISTORY_PARTICLES = 256
-    NUM_BELIEF_PARTICLES = 128
-    SLEW_RATE = 0.05
-    TEMPERING = 1.0
+    NUM_BELIEF_PARTICLES = 32
 
-    NUM_EPOCHS = 50
+    NUM_EPOCHS = 15
+
+    EPISODES_PER_EPOCH = 32
+    REPLAY_BUFFER_SIZE = int(10 * 1024)
+
     BATCH_SIZE = 64
-    ADAM_LR = 1e-3
+    NUM_GRADIENT_STEPS = 16
+    NUM_ACTION_SAMPLES = 16
+
+    ACTOR_LR = 3e-4
+    CRITIC_LR = 1e-3
+    TAU = 0.005
 
     rng_key = random.PRNGKey(42)
 
-    rng_key, sub_key = random.split(rng_key)
-    params = policy.init(
-        rng_key=sub_key,
-        obs_dim=env.obs_dim,
-        design_dim=env.design_dim,
-        batch_size=BATCH_SIZE,
-    )
-
-    learner = TrainState.create(
-        params=params,
-        apply_fn=lambda *_: None,
-        tx=optax.adam(ADAM_LR),
-    )
-
-    def callback(epoch, avg_reward):
-        print(f"Epoch {epoch + 1:3d} | Reward={float(avg_reward):.4f}")
+    def callback(epoch, metrics):
+        if metrics:
+            print(
+                f"Epoch {epoch + 1:3d} | "
+                f"Q1={float(metrics['q1_loss']):.4f}  "
+                f"Q2={float(metrics['q2_loss']):.4f}  "
+                f"Actor={float(metrics['actor_loss']):.4f}  "
+                f"R={float(metrics['avg_reward']):.4f}"
+            )
+        else:
+            print(f"Epoch {epoch + 1:3d} | filling buffer...")
 
     rng_key, sub_key = random.split(rng_key)
-    learner = score_climbing(
+    state = rsac_train(
         rng_key=sub_key,
-        horizon=env.horizon,
-        num_history_particles=NUM_HISTORY_PARTICLES,
-        num_belief_particles=NUM_BELIEF_PARTICLES,
-        init_obs=env.init_obs,
-        dynamics_fn=env.dynamics_fn,
+        env=env,
         policy=policy,
-        learner=learner,
+        q1_critic=q1_critic,
+        q2_critic=q2_critic,
+        alpha=ALPHA,
         num_epochs=NUM_EPOCHS,
+        episodes_per_epoch=EPISODES_PER_EPOCH,
+        num_belief_particles=NUM_BELIEF_PARTICLES,
+        replay_buffer_size=REPLAY_BUFFER_SIZE,
         batch_size=BATCH_SIZE,
-        init_belief=env.init_belief,
-        update_belief=env.update_belief,
-        reward_fn=env.reward_fn,
-        slew_rate=SLEW_RATE,
-        tempering=TEMPERING,
-        ess_threshold=ESS_THRESHOLD,
+        num_gradient_steps=NUM_GRADIENT_STEPS,
+        num_action_samples=NUM_ACTION_SAMPLES,
+        actor_lr=ACTOR_LR,
+        critic_lr=CRITIC_LR,
+        tau=TAU,
         callback=callback,
     )
 
@@ -131,7 +149,7 @@ def main():
     rng_key, sub_key = random.split(rng_key)
     rollout_keys = random.split(sub_key, NUM_ROLLOUTS)
     all_obs, all_designs = jax.vmap(simulate_policy, in_axes=(0, None, None, None, None, None))(
-        rollout_keys, learner.params, policy, mdp.dynamics_fn, mdp.init_obs, mdp.horizon
+        rollout_keys, state.actor.params, policy, mdp.dynamics_fn, mdp.init_obs, mdp.horizon
     )
     plot_trajectories(all_obs, all_designs)
 
@@ -142,20 +160,20 @@ def simulate_policy(rng_key, params, policy, dynamics_fn, init_obs, horizon):
     def step(carry, rng_key_t):
         obs, policy_carry, prev_design = carry
         next_carry, design = policy.mean(params, policy_carry, obs, prev_design)
-        next_obs = jax.vmap(dynamics_fn, in_axes=(None, 0, 0))(rng_key_t, obs, design)
+        next_obs = dynamics_fn(rng_key_t, obs, design)
         return (next_obs, next_carry, design), (obs, design)
 
     init_carry = policy.reset(1)
-    init_design = jnp.zeros((1, policy.dim))
+    init_design = jnp.zeros(policy.dim)
 
     keys = random.split(rng_key, horizon)
     (last_obs, _, _), (all_obs, all_designs) = jax.lax.scan(
         f=step,
-        init=(init_obs[None], init_carry, init_design),
+        init=(init_obs, init_carry, init_design),
         xs=keys,
     )
     all_observations = append_tree(all_obs, last_obs)
-    return all_observations[:, 0], all_designs[:, 0]
+    return all_observations, all_designs
 
 
 def plot_trajectories(all_observations, all_designs):
@@ -179,7 +197,7 @@ def plot_trajectories(all_observations, all_designs):
         axes[obs_dim + i].grid(True)
 
     axes[-1].set_xlabel("time step")
-    fig.suptitle(f"BA-MDP policy on true system (alpha={ALPHA}, theta={TRUE_THETA})", fontsize=10)
+    fig.suptitle(f"RSAC policy on true system (alpha={ALPHA}, theta={TRUE_THETA})", fontsize=10)
     fig.tight_layout()
     plt.show()
 

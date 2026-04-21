@@ -1,5 +1,5 @@
 """
-IBIS on the linear pendulum model.
+IBIS on the linear model.
 """
 
 from __future__ import annotations
@@ -12,19 +12,20 @@ from rsed.inference import effective_sample_size, prepend_tree, systematic_resam
 from rsed.inference.belief import (
     initialize_smc_belief,
     resample_smc_belief,
-    update_smc_belief,
+    smc_belief_update,
 )
-from rsed.inference.rwmh import create_random_walk_kernel, make_cov_proposal
-from rsed.models.linear import create_linear_ssm
-from rsed.policies.recurrent import create_uniform_recurrent_policy
-from rsed.types import BeliefInfo, Kernel, Likelihood, Policy, Prior, PRNGKey, SMCBelief
+from rsed.envs import create_linear_ssm
+from rsed.inference.mala import create_mala_kernel
+from rsed.policy import UniformPolicy
+from rsed.types import BeliefInfo, Kernel, Likelihood, Prior, PRNGKey, SMCBelief
 
 
 def generate_trajectory(
     rng_key: PRNGKey,
     prior: Prior,
     likelihood: Likelihood,
-    policy: Policy,
+    policy: UniformPolicy,
+    init_obs: Array,
     horizon: int,
 ) -> tuple[Array, Array, Array]:
     rng_key, theta_key, scan_key = random.split(rng_key, 3)
@@ -33,11 +34,10 @@ def generate_trajectory(
     def step(carry, step_key):
         prev_obs, prev_design = carry
         policy_key, obs_key = random.split(step_key)
-        _, design, _ = policy.sample(policy_key, {}, None, prev_design, prev_obs)
+        _, design, _ = policy.sample(policy_key, None, prev_obs, prev_design)
         next_obs = likelihood.sample(obs_key, theta_true, prev_obs, design)
         return (next_obs, design), (design, next_obs)
 
-    init_obs = likelihood.init_obs
     init_design = jnp.zeros((policy.dim,))
 
     step_keys = random.split(scan_key, horizon)
@@ -58,17 +58,20 @@ def run_ibis(
     kernel: Kernel,
     observations: Array,
     designs: Array,
+    init_obs: Array,
     horizon: int,
     num_particles: int = 256,
     ess_threshold: float = 0.75,
 ) -> tuple[SMCBelief, BeliefInfo]:
     """Run IBIS. Returns stacked (beliefs, infos) over all horizon steps."""
 
+    all_observations = jnp.vstack([init_obs[None], observations])
+
     def step(belief, args) -> tuple[SMCBelief, tuple[SMCBelief, BeliefInfo]]:
         step_key, observation, prev_observation, design, time_index = args
         resample_key, move_key = random.split(step_key)
 
-        belief = update_smc_belief(
+        belief = smc_belief_update(
             alpha=alpha,
             likelihood=likelihood,
             next_observation=observation,
@@ -80,10 +83,10 @@ def run_ibis(
         ess = effective_sample_size(belief.log_weights)
         should_move = ess < ess_threshold * num_particles
 
-        def true_fn(current: SMCBelief) -> tuple[SMCBelief, Array]:
-            current = resample_smc_belief(
+        def true_fn(current_belief: SMCBelief) -> tuple[SMCBelief, Array]:
+            current_belief = resample_smc_belief(
                 rng_key=resample_key,
-                belief=current,
+                belief=current_belief,
                 resample_fn=systematic_resampling,
             )
             return kernel.apply(
@@ -91,16 +94,21 @@ def run_ibis(
                 alpha=alpha,
                 prior=prior,
                 likelihood=likelihood,
-                belief=current,
-                observations=observations,
+                belief=current_belief,
+                observations=all_observations,
                 designs=designs,
                 time_index=time_index,
             )
 
-        def false_fn(current: SMCBelief) -> tuple[SMCBelief, Array]:
-            return current, jnp.nan
+        def false_fn(current_belief: SMCBelief) -> tuple[SMCBelief, Array]:
+            return current_belief, jnp.nan
 
-        belief, move_acceptance = jax.lax.cond(pred=should_move, true_fun=true_fn, false_fun=false_fn, operand=belief)
+        belief, move_acceptance = jax.lax.cond(
+            pred=should_move,
+            true_fun=true_fn,
+            false_fun=false_fn,
+            operand=belief,
+        )
         info = BeliefInfo(
             ess=ess,
             resampled=should_move,
@@ -108,8 +116,7 @@ def run_ibis(
         )
         return belief, (belief, info)
 
-    init_obs = likelihood.init_obs
-    prev_observations = jnp.vstack([init_obs, observations[:-1]])
+    prev_observations = all_observations[:-1]
 
     rng_key, init_key, scan_key = random.split(rng_key, 3)
     init_belief = initialize_smc_belief(init_key, prior, num_particles)
@@ -120,7 +127,13 @@ def run_ibis(
     _, (belief_history, info_history) = jax.lax.scan(
         f=step,
         init=init_belief,
-        xs=(step_keys, observations, prev_observations, designs, time_indices),
+        xs=(
+            step_keys,
+            observations,
+            prev_observations,
+            designs,
+            time_indices,
+        ),
     )
 
     return prepend_tree(init_belief, belief_history), info_history
@@ -130,28 +143,29 @@ if __name__ == "__main__":
     ssm = create_linear_ssm()
 
     prior = ssm.prior
-    likelihood = ssm.likelihood
+    likelihood = ssm.model
+    init_obs = ssm.init_obs
+    horizon = ssm.horizon
 
-    policy = create_uniform_recurrent_policy(
+    policy = UniformPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )
 
-    proposal = make_cov_proposal(scale=0.5)
-    kernel = create_random_walk_kernel(
-        proposal_fn=proposal,
+    kernel = create_mala_kernel(
+        step_size=0.05,
         num_moves=5,
     )
 
     rng_key = random.PRNGKey(0)
     rng_key, traj_key, ibis_key = random.split(rng_key, 3)
 
-    horizon = ssm.horizon
     theta_true, observations, designs = generate_trajectory(
         rng_key=traj_key,
-        prior=ssm.prior,
-        likelihood=ssm.likelihood,
+        prior=prior,
+        likelihood=likelihood,
         policy=policy,
+        init_obs=init_obs,
         horizon=horizon,
     )
     print(f"theta_true      : {theta_true}")
@@ -166,6 +180,7 @@ if __name__ == "__main__":
         kernel=kernel,
         observations=observations,
         designs=designs,
+        init_obs=init_obs,
         horizon=horizon,
         num_particles=256,
     )

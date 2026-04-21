@@ -2,8 +2,8 @@ from .belief import (
     initialize_gaussian_belief,
     initialize_smc_belief,
     resample_smc_belief,
-    update_gaussian_belief,
-    update_smc_belief,
+    gaussian_belief_update,
+    smc_belief_update,
 )
 from .utils import log_alpha_target, log_path_likelihood
 from .rwmh import create_random_walk_kernel, make_cov_proposal, make_iso_proposal
@@ -43,8 +43,8 @@ __all__ = [
     "resample_smc_belief",
     "info_gain_increment",
     "systematic_resampling",
-    "update_gaussian_belief",
-    "update_smc_belief",
+    "gaussian_belief_update",
+    "smc_belief_update",
     "weighted_mean",
     "weighted_quantiles",
     "weighted_variance",

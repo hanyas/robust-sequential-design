@@ -4,13 +4,13 @@ import jax
 import jax.numpy as jnp
 from jax import random
 
+from rsed.envs import create_linear_ssm
 from rsed.inference.rwmh import create_random_walk_kernel, make_cov_proposal
-from rsed.models.linear import create_linear_ssm
-from rsed.policies.recurrent import create_uniform_recurrent_policy
+from rsed.policy.recurrent import create_uniform_recurrent_policy
 from rsed.inference.belief import (
     initialize_smc_belief,
     resample_smc_belief,
-    update_smc_belief,
+    smc_belief_update,
 )
 from rsed.inference import (
     effective_sample_size,
@@ -23,7 +23,7 @@ from rsed.inference import (
 )
 
 
-def _generate_trajectory(rng_key, prior, likelihood, policy, horizon):
+def _generate_trajectory(rng_key, prior, likelihood, policy, init_obs, horizon):
     rng_key, theta_key, scan_key = random.split(rng_key, 3)
     theta_true = prior.sample(theta_key, sample_shape=())
 
@@ -34,7 +34,6 @@ def _generate_trajectory(rng_key, prior, likelihood, policy, horizon):
         next_obs = likelihood.sample(obs_key, theta_true, prev_obs, design)
         return (next_obs, design), (design, next_obs)
 
-    init_obs = likelihood.init_obs
     init_design = jnp.zeros((policy.dim,))
 
     step_keys = random.split(scan_key, horizon)
@@ -55,6 +54,7 @@ def _run_ibis(
     kernel,
     observations,
     designs,
+    init_obs,
     horizon,
     num_particles=256,
     ess_threshold=0.75,
@@ -63,7 +63,7 @@ def _run_ibis(
         step_key, observation, prev_observation, design, time_index = args
         resample_key, move_key = random.split(step_key)
 
-        belief = update_smc_belief(
+        belief = smc_belief_update(
             alpha=alpha,
             likelihood=likelihood,
             next_observation=observation,
@@ -103,7 +103,6 @@ def _run_ibis(
         )
         return belief, belief
 
-    init_obs = likelihood.init_obs
     prev_observations = jnp.vstack([init_obs, observations[:-1]])
 
     rng_key, init_key, scan_key = random.split(rng_key, 3)
@@ -164,8 +163,9 @@ def test_ibis_nominal_belief_deterministic_reweighting():
     _, observations, designs = _generate_trajectory(
         rng_key=traj_key,
         prior=ssm.prior,
-        likelihood=ssm.likelihood,
+        likelihood=ssm.model,
         policy=policy,
+        init_obs=ssm.init_obs,
         horizon=ssm.horizon,
     )
 
@@ -173,10 +173,11 @@ def test_ibis_nominal_belief_deterministic_reweighting():
         rng_key=belief_key,
         alpha=alpha,
         prior=ssm.prior,
-        likelihood=ssm.likelihood,
+        likelihood=ssm.model,
         kernel=kernel,
         observations=observations,
         designs=designs,
+        init_obs=ssm.init_obs,
         horizon=ssm.horizon,
         num_particles=num_particles,
         ess_threshold=0.75,

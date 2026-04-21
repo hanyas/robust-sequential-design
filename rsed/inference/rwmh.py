@@ -30,12 +30,15 @@ def make_cov_proposal(scale: float = 0.1) -> Callable:
     return proposal
 
 
-def create_random_walk_kernel(
-    proposal_fn: Callable,
-    num_moves: int = 4,
-) -> Kernel:
+class RandomWalkKernel:
+    name = "random_walk_mh"
+
+    def __init__(self, proposal_fn: Callable, num_moves: int):
+        self.proposal_fn = proposal_fn
+        self.num_moves = int(num_moves)
 
     def apply(
+        self,
         rng_key: PRNGKey,
         alpha: float,
         prior: Prior,
@@ -45,6 +48,8 @@ def create_random_walk_kernel(
         designs: Array,
         time_index: int,
     ) -> tuple[SMCBelief, Array]:
+        proposal_fn = self.proposal_fn
+        num_moves = self.num_moves
         num_particles = belief.particles.shape[0]
 
         def body(move_idx: int, carry):
@@ -97,4 +102,9 @@ def create_random_walk_kernel(
         move_acceptance = jnp.mean(accepted) / float(num_moves)
         return new_belief, move_acceptance
 
-    return Kernel(name="random_walk_mh", apply=apply)
+
+def create_random_walk_kernel(
+    proposal_fn: Callable,
+    num_moves: int = 4,
+) -> Kernel:
+    return RandomWalkKernel(proposal_fn=proposal_fn, num_moves=num_moves)
