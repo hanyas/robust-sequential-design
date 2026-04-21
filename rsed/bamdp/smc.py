@@ -9,7 +9,8 @@ from typing import Callable
 
 import jax
 import jax.numpy as jnp
-from flax.training.train_state import TrainState
+import optax
+from flax import nnx
 from jax import Array, random
 
 from rsed.inference.utils import (
@@ -17,18 +18,17 @@ from rsed.inference.utils import (
     normalize_log_weights,
     systematic_resampling,
 )
-from rsed.policies import train_gauss_belief_policy, train_gauss_recurrent_policy
+from rsed.policy import train_gauss_belief_policy, train_gauss_recurrent_policy
 from rsed.types import (
+    BeliefPolicy,
     Cache,
     History,
-    Parameters,
     Particles,
-    Policy,
     PRNGKey,
+    RecurrentPolicy,
     SMCBelief,
 )
 from rsed.utils import append_tree, batch_data, prepend_tree, tree_take
-
 
 
 def resample_history(
@@ -37,7 +37,7 @@ def resample_history(
     resample_fn: Callable,
     ess_threshold: float = 0.75,
 ) -> History:
-    """Adaptively resample history particles.
+    """Adaptively resample history particles when ESS drops below threshold.
 
     Args:
         rng_key: PRNGKey
@@ -47,7 +47,7 @@ def resample_history(
         resample_fn: Callable
             Resampling function.
         ess_threshold: float
-            ESS threshold for history resampling.
+            ESS fraction to trigger resampling.
 
     Returns:
         History
@@ -73,15 +73,13 @@ def resample_history(
     return jax.lax.cond(should_resample, do_resample, no_resample, history)
 
 
-
 def smc_step(
     rng_key: PRNGKey,
     history: History,
     cache: Cache,
     belief: SMCBelief,
     dynamics_fn: Callable,
-    policy: Policy,
-    policy_params: Parameters,
+    policy: RecurrentPolicy | BeliefPolicy,
     update_belief: Callable,
     reward_fn: Callable,
     slew_rate: float,
@@ -90,7 +88,7 @@ def smc_step(
     resample_fn: Callable,
     time_index: int,
 ) -> tuple[History, Cache, SMCBelief]:
-    """A single step of the BA-MDP SMC algorithm.
+    """A single BA-MDP SMC step.
 
     Args:
         rng_key: PRNGKey
@@ -103,10 +101,8 @@ def smc_step(
             Per-history-particle beliefs.
         dynamics_fn: Callable
             (rng_key, belief, observation, design) -> next_observation.
-        policy: Policy
-            Design policy.
-        policy_params: Parameters
-            Frozen policy parameters.
+        policy: RecurrentPolicy
+            Recurrent design policy.
         update_belief: Callable
             IBIS step (reweight, conditionally resample+move).
         reward_fn: Callable
@@ -128,7 +124,6 @@ def smc_step(
     """
     num_history_particles = history.log_weights.shape[0]
 
-    # 1. Resample history particles
     rng_key, sub_key = random.split(rng_key)
     history = resample_history(
         rng_key=sub_key,
@@ -139,47 +134,37 @@ def smc_step(
     particles = history.particles
     ancestors = history.ancestors
 
-    # 2. Resample beliefs and cache using the same ancestor indices
     belief = tree_take(belief, ancestors)
     cache = Cache(
         observations=cache.observations[:, ancestors],
         designs=cache.designs[:, ancestors],
     )
 
-    # 3. Sample designs from policy
     rng_key, sub_key = random.split(rng_key)
-    if policy.kind == "belief":
-        _, designs, _ = policy.sample(
+    if isinstance(policy, RecurrentPolicy):
+        next_carry, designs, _ = policy.sample(
             rng_key=sub_key,
-            params=policy_params,
-            belief=belief,
-            observation=particles.observations,
-        )
-        carry = particles.carry
-    else:
-        carry, designs, _ = policy.sample(
-            rng_key=sub_key,
-            params=policy_params,
             carry=particles.carry,
             observation=particles.observations,
             design=particles.designs,
         )
+    else:
+        _, designs, _ = policy.sample(rng_key=sub_key, belief=belief)
+        next_carry = particles.carry
 
-    # 4. Sample observations from predictive dynamics
     rng_key, sub_key = random.split(rng_key)
     pred_keys = random.split(sub_key, num_history_particles)
     next_observations = jax.vmap(dynamics_fn)(
         rng_key=pred_keys,
         belief=belief,
-        observation=particles.observations,
+        obs=particles.observations,
         design=designs,
     )
 
-    # 5. Compute reward and reweight
     rewards = jax.vmap(reward_fn)(
-        next_observation=next_observations,
+        next_obs=next_observations,
         belief=belief,
-        observation=particles.observations,
+        obs=particles.observations,
         design=designs,
     )
     slew = jax.vmap(jnp.dot)(designs - particles.designs, designs - particles.designs)
@@ -188,13 +173,11 @@ def smc_step(
         history.log_weights + tempering * (rewards - slew_rate * slew),
     )
 
-    # Record observations and designs into the cache
     next_cache = Cache(
         observations=cache.observations.at[time_index].set(next_observations),
         designs=cache.designs.at[time_index - 1].set(designs),
     )
 
-    # 6. Update beliefs via IBIS step
     rng_key, sub_key = random.split(rng_key)
     update_keys = random.split(sub_key, num_history_particles)
 
@@ -210,7 +193,7 @@ def smc_step(
     )
 
     next_particles = Particles(
-        carry=carry,
+        carry=next_carry,
         observations=next_observations,
         designs=designs,
     )
@@ -224,7 +207,6 @@ def smc_step(
     return next_history, next_cache, next_belief
 
 
-
 def smc_for_bamdp(
     rng_key: PRNGKey,
     horizon: int,
@@ -233,15 +215,14 @@ def smc_for_bamdp(
     init_obs: Array,
     init_belief: Callable,
     dynamics_fn: Callable,
-    policy: Policy,
-    policy_params: Parameters,
+    policy: RecurrentPolicy,
     update_belief: Callable,
     reward_fn: Callable,
     slew_rate: float = 0.0,
     tempering: float = 0.1,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
-) -> History:
+) -> tuple[History, SMCBelief]:
     """Run the nested SMC forward sweep for BA-MDP trajectory sampling.
 
     Args:
@@ -255,14 +236,12 @@ def smc_for_bamdp(
             Number of belief particles M.
         init_obs: Array
             Initial observation $x_0$.
-        dynamics_fn: Callable
-            (rng_key, belief, observation, design) -> next_observation.
-        policy: Policy
-            Design policy.
-        policy_params: Parameters
-            Frozen policy parameters.
         init_belief: Callable
             (rng_key, num_particles) -> SMCBelief.
+        dynamics_fn: Callable
+            (rng_key, belief, observation, design) -> next_observation.
+        policy: RecurrentPolicy
+            Recurrent design policy (frozen during the sweep).
         update_belief: Callable
             IBIS step (reweight, conditionally resample+move).
         reward_fn: Callable
@@ -281,12 +260,10 @@ def smc_for_bamdp(
             Time-major history (T+1, N, ...) and decision-time beliefs
             (T, N, ...) at each step before the IBIS update.
     """
-    # initialise beliefs: (N, M, theta_dim) etc.
     rng_key, sub_key = random.split(rng_key)
     belief_keys = random.split(sub_key, num_history_particles)
     init_belief = jax.vmap(init_belief, in_axes=(0, None))(belief_keys, num_belief_particles)
 
-    # initialise history particles
     design_dim = policy.dim
     obs_dim = init_obs.shape[-1]
 
@@ -325,7 +302,6 @@ def smc_for_bamdp(
             belief=belief,
             dynamics_fn=dynamics_fn,
             policy=policy,
-            policy_params=policy_params,
             update_belief=update_belief,
             reward_fn=reward_fn,
             slew_rate=slew_rate,
@@ -347,7 +323,6 @@ def smc_for_bamdp(
 
     history = prepend_tree(init_history, all_history)
     return history, all_beliefs
-
 
 
 def backward_tracing(
@@ -387,12 +362,11 @@ def backward_tracing(
         jax.tree.map(lambda x: x[-1], history.particles),
         ancestor,
     )
-    last_beliefs = tree_take(beliefs[-1], ancestor)
 
     def tracing_fn(idx, args):
         particles, bels, ancestors = args
         a = ancestors[idx]
-        return a, (tree_take(particles, a), tree_take(bels, a))
+        return a, (tree_take(particles, a), tree_take(bels, idx))
 
     _, (traced_particles, traced_beliefs) = jax.lax.scan(
         f=tracing_fn,
@@ -405,59 +379,61 @@ def backward_tracing(
         reverse=True,
     )
     traced_particles = append_tree(traced_particles, last_particles)
-    traced_beliefs = append_tree(traced_beliefs, last_beliefs)
     return traced_particles, traced_beliefs
 
 
 def score_climbing(
     rng_key: PRNGKey,
+    num_epochs: int,
     horizon: int,
     num_history_particles: int,
     num_belief_particles: int,
-    init_obs: Array,
-    dynamics_fn: Callable,
-    policy: Policy,
-    learner: TrainState,
-    num_epochs: int,
     batch_size: int,
+    init_obs: Array,
     init_belief: Callable,
+    dynamics_fn: Callable,
     update_belief: Callable,
     reward_fn: Callable,
+    policy: RecurrentPolicy | BeliefPolicy,
+    learning_rate: float = 3e-4,
     slew_rate: float = 0.0,
     tempering: float = 0.1,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
     callback: Callable | None = None,
-) -> TrainState:
+) -> RecurrentPolicy | BeliefPolicy:
     r"""Score-climbing loop for the BA-MDP: alternate nested SMC (E) and policy gradient (M).
+
+    The policy is mutated in place by the M-step updates; the same module is
+    returned for convenience.
 
     Args:
         rng_key: PRNGKey
             Random key.
+        num_epochs: int
+            Number of E-M iterations.
         horizon: int
             Number of experimental steps T.
         num_history_particles: int
             Number of history particles N.
         num_belief_particles: int
             Number of belief particles M.
-        init_obs: Array
-            Initial observation $x_0$.
-        dynamics_fn: Callable
-            (rng_key, belief, observation, design) -> next_observation.
-        policy: Policy
-            Design policy.
-        learner: TrainState
-            Flax train state wrapping policy params and optimiser.
-        num_epochs: int
-            Number of E-M iterations.
         batch_size: int
             Mini-batch size for M-step gradient updates.
+        init_obs: Array
+            Initial observation $x_0$.
         init_belief: Callable
             (rng_key, num_particles) -> SMCBelief.
+        dynamics_fn: Callable
+            (rng_key, belief, observation, design) -> next_observation.
         update_belief: Callable
             IBIS step (reweight, conditionally resample+move).
         reward_fn: Callable
             (next_observation, belief, observation, design) -> scalar.
+        policy: RecurrentPolicy
+            Recurrent policy, updated in place.
+        learning_rate: float
+            Adam learning rate used for the M-step.
         slew_rate: float
             Penalty on design changes $\|\xi_t - \xi_{t-1}\|^2$.
         tempering: float
@@ -470,24 +446,23 @@ def score_climbing(
             Optional fn(epoch, avg_reward) called each epoch.
 
     Returns:
-        TrainState
-            Updated train state.
+        RecurrentPolicy
+            The updated policy module.
     """
+    optimizer = nnx.Optimizer(policy, optax.adam(learning_rate), wrt=nnx.Param)
 
     for epoch in range(num_epochs):
 
-        # --- E-step: nested SMC forward sweep ---
-        rng_key, sub_key = random.split(rng_key, 2)
+        rng_key, sub_key = random.split(rng_key)
         history, beliefs = smc_for_bamdp(
             rng_key=sub_key,
             horizon=horizon,
             num_history_particles=num_history_particles,
             num_belief_particles=num_belief_particles,
             init_obs=init_obs,
+            init_belief=init_belief,
             dynamics_fn=dynamics_fn,
             policy=policy,
-            policy_params=learner.params,
-            init_belief=init_belief,
             update_belief=update_belief,
             reward_fn=reward_fn,
             slew_rate=slew_rate,
@@ -500,37 +475,34 @@ def score_climbing(
 
         rng_key, sub_key = random.split(rng_key)
         traced_particles, traced_beliefs = backward_tracing(
-            rng_key=sub_key, history=history, beliefs=beliefs, resample_fn=resample_fn,
+            rng_key=sub_key,
+            history=history,
+            beliefs=beliefs,
+            resample_fn=resample_fn,
         )
-
-        # --- M-step: maximise policy log-prob on sampled trajectories ---
-        total_loss = 0.0
 
         rng_key, sub_key = random.split(rng_key)
         batch_indices = batch_data(sub_key, num_history_particles, batch_size)
         for batch_idx in batch_indices:
             designs = jax.tree.map(lambda x: x[:, batch_idx], traced_particles.designs)
-            observations = jax.tree.map(lambda x: x[:, batch_idx], traced_particles.observations)
-
-            if policy.kind == "belief":
-                batch_beliefs = jax.tree.map(lambda x: x[:, batch_idx], traced_beliefs)
-                learner, batch_loss = train_gauss_belief_policy(
-                    learner=learner,
+            if isinstance(policy, RecurrentPolicy):
+                observations = jax.tree.map(lambda x: x[:, batch_idx], traced_particles.observations)
+                train_gauss_recurrent_policy(
                     policy=policy,
-                    designs=designs[1:],
-                    beliefs=batch_beliefs,
-                    observations=observations[:-1],
-                )
-            else:
-                learner, batch_loss = train_gauss_recurrent_policy(
-                    learner=learner,
-                    policy=policy,
+                    optimizer=optimizer,
                     observations=observations,
                     designs=designs,
                 )
-            total_loss += batch_loss
+            else:
+                batch_beliefs = jax.tree.map(lambda x: x[:, batch_idx], traced_beliefs)
+                train_gauss_belief_policy(
+                    policy=policy,
+                    optimizer=optimizer,
+                    designs=designs[1:],
+                    beliefs=batch_beliefs,
+                )
 
         if callback is not None:
             callback(epoch, avg_reward)
 
-    return learner
+    return policy

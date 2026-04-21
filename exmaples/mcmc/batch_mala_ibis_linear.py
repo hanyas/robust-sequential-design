@@ -14,17 +14,18 @@ from rsed.inference.belief import (
     resample_smc_belief,
     update_smc_belief,
 )
+from rsed.envs import create_linear_ssm
 from rsed.inference.mala import create_mala_kernel
-from rsed.models.linear import create_linear_ssm
-from rsed.policies.recurrent import create_uniform_recurrent_policy
-from rsed.types import BeliefInfo, Kernel, Likelihood, Policy, Prior, PRNGKey, SMCBelief
+from rsed.policy import UniformPolicy
+from rsed.types import BeliefInfo, Kernel, Likelihood, Prior, PRNGKey, SMCBelief
 
 
 def generate_trajectory(
     rng_key: PRNGKey,
     prior: Prior,
     likelihood: Likelihood,
-    policy: Policy,
+    policy: UniformPolicy,
+    init_obs: Array,
     horizon: int,
 ) -> tuple[Array, Array, Array]:
     rng_key, theta_key, scan_key = random.split(rng_key, 3)
@@ -33,11 +34,10 @@ def generate_trajectory(
     def step(carry, step_key):
         prev_obs, prev_design = carry
         policy_key, obs_key = random.split(step_key)
-        _, design, _ = policy.sample(policy_key, {}, None, prev_design, prev_obs)
+        _, design, _ = policy.sample(policy_key, None, prev_obs, prev_design)
         next_obs = likelihood.sample(obs_key, theta_true, prev_obs, design)
         return (next_obs, design), (design, next_obs)
 
-    init_obs = likelihood.init_obs
     init_design = jnp.zeros((policy.dim,))
     _, (designs, observations) = jax.lax.scan(
         f=step,
@@ -55,11 +55,14 @@ def run_ibis(
     kernel: Kernel,
     observations: Array,  # (T, obs_dim)
     designs: Array,  # (T, design_dim)
+    init_obs: Array,
     horizon: int,
     num_particles: int = 256,
     ess_threshold: float = 0.75,
 ) -> tuple[SMCBelief, BeliefInfo]:
     """Single-trajectory IBIS — identical to the non-batch version."""
+
+    all_observations = jnp.vstack([init_obs[None], observations])
 
     def step(belief, args) -> tuple[SMCBelief, tuple[SMCBelief, BeliefInfo]]:
         step_key, observation, prev_observation, design, time_index = args
@@ -89,7 +92,7 @@ def run_ibis(
                 prior=prior,
                 likelihood=likelihood,
                 belief=current_belief,
-                observations=observations,
+                observations=all_observations,
                 designs=designs,
                 time_index=time_index,
             )
@@ -101,8 +104,7 @@ def run_ibis(
         info = BeliefInfo(ess=ess, resampled=should_move, move_acceptance=move_acceptance)
         return belief, (belief, info)
 
-    init_obs = likelihood.init_obs
-    prev_observations = jnp.vstack([init_obs, observations[:-1]])
+    prev_observations = all_observations[:-1]
 
     rng_key, init_key, scan_key = random.split(rng_key, 3)
     init_belief = initialize_smc_belief(init_key, prior, num_particles)
@@ -122,12 +124,12 @@ def run_ibis(
 
 batch_generate_trajectory = jax.vmap(
     generate_trajectory,
-    in_axes=(0, None, None, None, None),
+    in_axes=(0, None, None, None, None, None),
 )
 
 batch_run_ibis = jax.vmap(
     run_ibis,
-    in_axes=(0, None, None, None, None, 0, 0, None, None, None),
+    in_axes=(0, None, None, None, None, 0, 0, None, None, None, None),
 )
 
 
@@ -136,10 +138,11 @@ if __name__ == "__main__":
 
     ssm = create_linear_ssm()
     prior = ssm.prior
-    likelihood = ssm.likelihood
+    likelihood = ssm.model
+    init_obs = ssm.init_obs
     horizon = ssm.horizon
 
-    policy = create_uniform_recurrent_policy(
+    policy = UniformPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )
@@ -152,7 +155,9 @@ if __name__ == "__main__":
     rng_key, traj_key, ibis_key = random.split(rng_key, 3)
 
     traj_keys = random.split(traj_key, batch_size)
-    theta_true, observations, designs = batch_generate_trajectory(traj_keys, prior, likelihood, policy, horizon)
+    theta_true, observations, designs = batch_generate_trajectory(
+        traj_keys, prior, likelihood, policy, init_obs, horizon
+    )
     # theta_true:   (B, theta_dim)
     # observations: (B, T, obs_dim)
     # designs:      (B, T, design_dim)
@@ -166,6 +171,7 @@ if __name__ == "__main__":
         kernel,
         observations,
         designs,
+        init_obs,
         horizon,
         256,
         0.75,

@@ -6,7 +6,7 @@ import jax
 import jax.numpy as jnp
 from jax import Array
 
-from rsed.types import ConjugateLikelihood, GaussianBelief, GaussianPrior, Likelihood, Prior, PRNGKey, SMCBelief
+from rsed.types import GaussianBelief, GaussianLikelihood, Likelihood, Prior, PRNGKey, SMCBelief
 from rsed.utils import tree_take
 
 from .utils import effective_sample_size, normalize_log_weights
@@ -115,12 +115,7 @@ def update_smc_belief(
             Updated belief with reweighted particles.
     """
     log_likelihoods = jax.vmap(
-        lambda theta: likelihood.log_prob(
-            next_observation=next_observation,
-            theta=theta,
-            observation=observation,
-            design=design,
-        )
+        lambda theta: likelihood.log_prob(next_observation, theta, observation, design)
     )(belief.particles)
 
     raw_log_weights = belief.log_weights + alpha * log_likelihoods
@@ -133,12 +128,12 @@ def update_smc_belief(
     )
 
 
-def initialize_gaussian_belief(prior: GaussianPrior) -> GaussianBelief:
+def initialize_gaussian_belief(prior) -> GaussianBelief:
     """Initialize a Gaussian belief from a Gaussian prior.
 
     Args:
-        prior: GaussianPrior
-            Gaussian prior distribution.
+        prior
+            Gaussian prior distribution with a ``to_belief`` method.
 
     Returns:
         GaussianBelief
@@ -150,7 +145,7 @@ def initialize_gaussian_belief(prior: GaussianPrior) -> GaussianBelief:
 def update_gaussian_belief(
     alpha: float,
     belief: GaussianBelief,
-    likelihood: ConjugateLikelihood,
+    likelihood: GaussianLikelihood,
     next_observation: Array,
     observation: Array,
     design: Array,
@@ -162,8 +157,9 @@ def update_gaussian_belief(
             Robustness parameter in (0, 1].
         belief: GaussianBelief
             Current Gaussian belief state.
-        likelihood: ConjugateLikelihood
-            Linear-Gaussian likelihood with sufficient statistics.
+        likelihood: GaussianLikelihood
+            Linear-Gaussian likelihood exposing sufficient statistics via
+            a ``statistics(obs, design)`` method returning ``(H, h, R)``.
         next_observation: Array
             New observation $x_{t+1}$.
         observation: Array
@@ -175,7 +171,7 @@ def update_gaussian_belief(
         GaussianBelief
             Updated Gaussian belief after the Kalman update.
     """
-    H, h, R = likelihood.statistics(observation=observation, design=design)
+    H, h, R = likelihood.statistics(observation, design)
 
     prior_prec = jnp.linalg.inv(belief.cov)
     lklhd_prec = jnp.linalg.inv(R)

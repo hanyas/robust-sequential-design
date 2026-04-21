@@ -11,7 +11,7 @@ import jax.numpy as jnp
 from flax import nnx
 from jax import Array
 
-from rsed.mdp.nn import MLP, HistoryEncoder
+from rsed.policy.arch import MLP, HistoryEncoder
 
 
 class QHead(nnx.Module):
@@ -117,7 +117,7 @@ class RecurrentCriticEnsemble(nnx.Module):
             hidden: Array
                 Shared hidden states, shape (T, N, hidden_dim).
             design_batch: Array
-                Designs with a leading batch axis M, shape
+                Designs with a leading batch axis B, shape
                 (M, T, N, design_dim).
 
         Returns:

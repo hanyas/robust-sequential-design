@@ -9,11 +9,15 @@ from rsed.inference.utils import gaussian_log_prob
 from rsed.types import Kernel, Likelihood, Prior, PRNGKey, SMCBelief
 
 
-def create_mala_kernel(
-    step_size: float = 0.05,
-    num_moves: int = 4,
-) -> Kernel:
+class MALAKernel:
+    name = "mala"
+
+    def __init__(self, step_size: float, num_moves: int):
+        self.step_size = float(step_size)
+        self.num_moves = int(num_moves)
+
     def apply(
+        self,
         rng_key: PRNGKey,
         alpha: float,
         prior: Prior,
@@ -23,6 +27,8 @@ def create_mala_kernel(
         designs: Array,
         time_index: int,
     ) -> tuple[SMCBelief, Array]:
+        step_size = self.step_size
+        num_moves = self.num_moves
         num_particles = belief.particles.shape[0]
 
         def target(theta: Array) -> Array:
@@ -95,4 +101,9 @@ def create_mala_kernel(
         move_acceptance = jnp.mean(accepted) / float(num_moves)
         return new_belief, move_acceptance
 
-    return Kernel(name="mala", apply=apply)
+
+def create_mala_kernel(
+    step_size: float = 0.05,
+    num_moves: int = 4,
+) -> Kernel:
+    return MALAKernel(step_size=step_size, num_moves=num_moves)

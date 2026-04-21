@@ -15,10 +15,11 @@ from flax import nnx
 from jax import Array, random
 from jax.scipy.special import logsumexp
 
-from rsed.mdp.buffer import EpisodeBatch, EpisodeReplayBuffer
-from rsed.mdp.critic import RecurrentCriticEnsemble
-from rsed.mdp.policy import RecurrentGaussPolicy, UniformPolicy
-from rsed.types import MDPEnv, PRNGKey
+from rsed.buffer import EpisodeBatch, EpisodeReplayBuffer
+from rsed.critic import RecurrentCriticEnsemble
+from rsed.envs import MDP
+from rsed.policy import RecurrentGaussPolicy, UniformPolicy
+from rsed.types import PRNGKey
 from rsed.utils import prepend_tree
 
 
@@ -505,7 +506,7 @@ def _default_callback(epoch: int, metrics: dict) -> None:
 
 def actor_critic(
     rng_key: PRNGKey,
-    env: MDPEnv,
+    env: MDP,
     policy: RecurrentGaussPolicy,
     init_policy: UniformPolicy,
     critics: RecurrentCriticEnsemble,
@@ -522,7 +523,7 @@ def actor_critic(
     Args:
         rng_key: PRNGKey
             Random key.
-        env: MDPEnv
+        env: MDP
             Environment to train on.
         policy: RecurrentGaussPolicy
             Online policy, mutated in place.
