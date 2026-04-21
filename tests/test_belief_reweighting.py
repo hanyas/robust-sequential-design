@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import jax
 import jax.numpy as jnp
-from jax import random
+from jax import Array, random
 
 from rsed.envs import create_linear_ssm
 from rsed.inference import (
@@ -17,9 +17,17 @@ from rsed.inference import (
 from rsed.inference.belief import initialize_smc_belief, resample_smc_belief, smc_belief_update
 from rsed.inference.rwmh import create_random_walk_kernel, make_cov_proposal
 from rsed.policy.recurrent import create_uniform_recurrent_policy
+from rsed.types import Kernel, Likelihood, Prior, PRNGKey, RecurrentPolicy, SMCBelief
 
 
-def _generate_trajectory(rng_key, prior, likelihood, policy, init_obs, horizon):
+def _generate_trajectory(
+    rng_key: PRNGKey,
+    prior: Prior,
+    likelihood: Likelihood,
+    policy: RecurrentPolicy,
+    init_obs: Array,
+    horizon: int,
+) -> tuple[Array, Array, Array]:
     rng_key, theta_key, scan_key = random.split(rng_key, 3)
     theta_true = prior.sample(theta_key, sample_shape=())
 
@@ -43,18 +51,18 @@ def _generate_trajectory(rng_key, prior, likelihood, policy, init_obs, horizon):
 
 
 def _run_ibis(
-    rng_key,
-    alpha,
-    prior,
-    likelihood,
-    kernel,
-    observations,
-    designs,
-    init_obs,
-    horizon,
-    num_particles=256,
-    ess_threshold=0.75,
-):
+    rng_key: PRNGKey,
+    alpha: float,
+    prior: Prior,
+    likelihood: Likelihood,
+    kernel: Kernel,
+    observations: Array,
+    designs: Array,
+    init_obs: Array,
+    horizon: int,
+    num_particles: int = 256,
+    ess_threshold: float = 0.75,
+) -> SMCBelief:
     def step(belief, args):
         step_key, observation, prev_observation, design, time_index = args
         resample_key, move_key = random.split(step_key)
@@ -122,7 +130,7 @@ def _run_ibis(
     return prepend_tree(init_belief, belief_history)
 
 
-def _belief_summaries(particles, weights):
+def _belief_summaries(particles: Array, weights: Array) -> dict[str, Array]:
     probs = jnp.array([0.1, 0.5, 0.9])
     particles = particles[None, ...]
     weights = weights[None, ...]
@@ -133,12 +141,12 @@ def _belief_summaries(particles, weights):
     }
 
 
-def _direct_nominal_weights(belief, alpha):
+def _direct_nominal_weights(belief: SMCBelief, alpha: float) -> Array:
     raw_weights = belief.weights * jnp.exp((1.0 - alpha) * belief.cumulative_loglik)
     return raw_weights / jnp.sum(raw_weights)
 
 
-def test_ibis_nominal_belief_deterministic_reweighting():
+def test_ibis_nominal_belief_deterministic_reweighting() -> None:
     alpha = 0.35
     num_particles = 1024
 

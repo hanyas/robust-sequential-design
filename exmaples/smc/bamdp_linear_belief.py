@@ -69,7 +69,7 @@ def simulate_policy(
         def step(carry, rng_key_t):
             obs, belief, obs_cache, design_cache, t = carry
             batched_belief = jax.tree.map(lambda x: x[None], belief)
-            design = policy.mean(batched_belief)[0]
+            design = policy.mean(batched_belief, obs[None])[0]
             design_cache = design_cache.at[t].set(design)
 
             dyn_key, upd_key = random.split(rng_key_t)
@@ -95,7 +95,7 @@ def main():
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--horizon", type=int, default=50)
 
-    p.add_argument("--alpha", type=float, default=0.1)
+    p.add_argument("--alpha", type=float, default=0.95)
     p.add_argument("--temperature", type=float, default=1.0)
     p.add_argument("--slew-rate", type=float, default=0.0)
     p.add_argument("--ess-threshold", type=float, default=0.75)
@@ -104,20 +104,18 @@ def main():
     p.add_argument("--mala-num-moves", type=int, default=3)
 
     p.add_argument("--num-epochs", type=int, default=25)
-    p.add_argument("--num-history-particles", type=int, default=256)
-    p.add_argument("--num-belief-particles", type=int, default=32)
-    p.add_argument("--batch-size", type=int, default=32)
+    p.add_argument("--num-history-particles", type=int, default=128)
+    p.add_argument("--num-belief-particles", type=int, default=64)
+    p.add_argument("--batch-size", type=int, default=64)
     p.add_argument("--learning-rate", type=float, default=3e-4)
 
     p.add_argument("--encoder-hidden-dim", type=int, default=128)
     p.add_argument("--encoder-num-heads", type=int, default=4)
-    p.add_argument("--encoder-num-seeds", type=int, default=1)
-    p.add_argument("--encoder-num-blocks", type=int, default=2)
     p.add_argument("--encoder-mlp-hidden", type=int, nargs="+", default=(128, 128))
     p.add_argument("--encoder-out-dim", type=int, default=128)
 
     p.add_argument("--head-hidden", type=int, nargs="+", default=(256, 256))
-    p.add_argument("--init-log-std", type=float, default=jnp.log(3.0).item())
+    p.add_argument("--init-log-std", type=float, default=0.0)
 
     p.add_argument("--num-rollouts", type=int, default=16)
     p.add_argument("--eval-num-belief-particles", type=int, default=128)
@@ -143,14 +141,12 @@ def main():
         particle_dim=env.param_dim,
         hidden_dim=args.encoder_hidden_dim,
         num_heads=args.encoder_num_heads,
-        num_seeds=args.encoder_num_seeds,
-        num_blocks=args.encoder_num_blocks,
         mlp_hidden=args.encoder_mlp_hidden,
         out_dim=args.encoder_out_dim,
         rngs=rngs,
     )
     decoder = GaussDecoder(
-        in_dim=args.encoder_out_dim,
+        in_dim=args.encoder_out_dim + env.obs_dim,
         hidden_sizes=args.head_hidden,
         out_dim=env.design_dim,
         init_log_std=args.init_log_std,

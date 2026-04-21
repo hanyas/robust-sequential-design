@@ -137,7 +137,11 @@ def smc_step(
             design=particles.designs,
         )
     else:
-        _, designs, _ = policy.sample(rng_key=sub_key, belief=belief)
+        _, designs, _ = policy.sample(
+            rng_key=sub_key,
+            belief=belief,
+            observation=particles.observations,
+        )
         next_carry = particles.carry
 
     rng_key, sub_key = random.split(rng_key)
@@ -303,14 +307,15 @@ def smc_for_bamdp(
     keys = random.split(rng_key, horizon)
     time_indices = jnp.arange(1, horizon + 1, dtype=jnp.int32)
 
-    (_, _, _), (all_history, all_beliefs) = jax.lax.scan(
+    (_, _, final_belief), (all_history, all_beliefs) = jax.lax.scan(
         f=smc_loop,
         init=(init_history, init_cache, init_belief),
         xs=(keys, time_indices),
     )
 
     history = prepend_tree(init_history, all_history)
-    return history, all_beliefs
+    beliefs = append_tree(all_beliefs, final_belief)
+    return history, beliefs
 
 
 def backward_tracing(
@@ -328,7 +333,7 @@ def backward_tracing(
         history: History
             Output of smc_for_bamdp (time-major), shape (T+1, N, ...).
         beliefs: SMCBelief
-            Decision-time beliefs from smc_for_bamdp, shape (T, N, ...).
+            Time-major beliefs from smc_for_bamdp, shape (T+1, N, ...).
         resample: bool
             If True, sample final particles proportional to weights.
         resample_fn: Callable
@@ -352,37 +357,76 @@ def backward_tracing(
     )
 
     def tracing_fn(idx, args):
-        particles, bels, ancestors = args
+        particles, ancestors = args
         a = ancestors[idx]
-        return a, (tree_take(particles, a), tree_take(bels, idx))
+        return a, (a, tree_take(particles, a))
 
-    _, (traced_particles, traced_beliefs) = jax.lax.scan(
+    _, (traced_indices, traced_particles) = jax.lax.scan(
         f=tracing_fn,
         init=ancestor,
         xs=(
             jax.tree.map(lambda x: x[:-1], history.particles),
-            beliefs,
             history.ancestors[1:],
         ),
         reverse=True,
     )
+
     traced_particles = append_tree(traced_particles, last_particles)
+    traced_beliefs = jax.vmap(tree_take, in_axes=(0, 0))(
+        jax.tree.map(lambda x: x[:-1], beliefs),
+        traced_indices,
+    )
+
     return traced_particles, traced_beliefs
+
+
+def prepare_belief_data(
+    traced_designs: Array,
+    traced_observations: Array,
+    traced_beliefs: SMCBelief,
+) -> tuple[Array, SMCBelief, Array]:
+    """Flatten decision-time (design, belief, observation) triples for batched training.
+
+    Pairs design at step t with belief used at step t and observation
+    $x_{t-1}$, for t=1..T. The leading (T, N, ...) axes are merged into a
+    single (T*N, ...) axis.
+
+    Args:
+        traced_particles: Particles
+            Traced particle trajectories with leaves of shape (T+1, N, ...).
+        traced_beliefs: SMCBelief
+            Traced beliefs with leaves of shape (T, N, ...).
+
+    Returns:
+        tuple[Array, SMCBelief, Array]
+            (designs, beliefs, observations) with leading axis T*N.
+    """
+    designs = traced_designs[1:]
+    designs = designs.reshape((-1, designs.shape[-1]))
+
+    observations = traced_observations[:-1]
+    observations = observations.reshape((-1, observations.shape[-1]))
+
+    beliefs = jax.tree.map(
+        lambda x: x.reshape((-1,) + x.shape[2:]),
+        traced_beliefs,
+    )
+    return designs, beliefs, observations
 
 
 def score_climbing(
     rng_key: PRNGKey,
-    num_epochs: int,
-    horizon: int,
     num_history_particles: int,
     num_belief_particles: int,
-    batch_size: int,
     init_obs: Array,
     init_belief: Callable,
     dynamics_fn: Callable,
     belief_update: Callable,
     reward_fn: Callable,
     policy: RecurrentPolicy | BeliefPolicy,
+    horizon: int,
+    num_epochs: int,
+    batch_size: int,
     learning_rate: float = 3e-4,
     slew_rate: float = 0.0,
     temperature: float = 0.1,
@@ -470,10 +514,10 @@ def score_climbing(
         )
 
         rng_key, sub_key = random.split(rng_key)
-        batch_indices = batch_data(sub_key, num_history_particles, batch_size)
-        for batch_idx in batch_indices:
-            designs = jax.tree.map(lambda x: x[:, batch_idx], traced_particles.designs)
-            if isinstance(policy, RecurrentPolicy):
+        if isinstance(policy, RecurrentPolicy):
+            batch_indices = batch_data(sub_key, num_history_particles, batch_size)
+            for batch_idx in batch_indices:
+                designs = jax.tree.map(lambda x: x[:, batch_idx], traced_particles.designs)
                 observations = jax.tree.map(lambda x: x[:, batch_idx], traced_particles.observations)
                 train_gauss_recurrent_policy(
                     policy=policy,
@@ -481,13 +525,21 @@ def score_climbing(
                     observations=observations,
                     designs=designs,
                 )
-            else:
-                batch_beliefs = jax.tree.map(lambda x: x[:, batch_idx], traced_beliefs)
+        else:
+            all_designs, all_beliefs, all_observations = prepare_belief_data(
+                traced_designs=traced_particles.designs,
+                traced_observations=traced_particles.observations,
+                traced_beliefs=traced_beliefs,
+            )
+            data_size = all_designs.shape[0]
+            batch_indices = batch_data(sub_key, data_size, batch_size)
+            for batch_idx in batch_indices:
                 train_gauss_belief_policy(
                     policy=policy,
                     optimizer=optimizer,
-                    designs=designs[1:],
-                    beliefs=batch_beliefs,
+                    designs=all_designs[batch_idx],
+                    beliefs=jax.tree.map(lambda x: x[batch_idx], all_beliefs),
+                    observations=all_observations[batch_idx],
                 )
 
         if callback is not None:

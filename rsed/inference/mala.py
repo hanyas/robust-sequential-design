@@ -4,8 +4,7 @@ import jax
 import jax.numpy as jnp
 from jax import Array, random
 
-from rsed.inference import log_alpha_target
-from rsed.inference.utils import gaussian_log_prob
+from rsed.inference.utils import gaussian_log_prob, log_alpha_target
 from rsed.types import Kernel, Likelihood, Prior, PRNGKey, SMCBelief
 
 

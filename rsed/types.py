@@ -327,11 +327,13 @@ class RecurrentPolicy(Protocol):
 
 @runtime_checkable
 class BeliefPolicy(Protocol):
-    r"""Belief-conditioned design policy $\pi_\phi(\xi_t \mid b_t)$.
+    r"""Belief-conditioned design policy $\pi_\phi(\xi_t \mid b_t, x_t)$.
 
-    The belief $b_t$ is assumed to already incorporate the most recent
-    observation, so the policy conditions on the belief alone. Stateless
-    wrt. the policy's internal carry: the belief is the memory.
+    The belief $b_t$ is the particle posterior over $\theta$ after
+    incorporating observations up to $x_t$. Because the BA-MDP transition
+    depends on $x_t$ alongside $\theta$, the policy also conditions on the
+    current observation. Stateless wrt. the policy's internal carry:
+    the belief and the observation are the memory.
     """
 
     dim: int
@@ -342,23 +344,27 @@ class BeliefPolicy(Protocol):
         self,
         rng_key: PRNGKey,
         belief: SMCBelief,
+        observation: Array,
     ) -> tuple[Any, Array, Array]: ...
 
     def log_prob(
         self,
         design: Array,
         belief: SMCBelief,
+        observation: Array,
     ) -> Array: ...
 
     def sample_and_log_prob(
         self,
         rng_key: PRNGKey,
         belief: SMCBelief,
+        observation: Array,
     ) -> tuple[Any, Array, Array, Array]: ...
 
     def mean(
         self,
         belief: SMCBelief,
+        observation: Array,
     ) -> Array: ...
 
 

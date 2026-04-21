@@ -7,6 +7,7 @@ import jax.numpy as jnp
 from jax import Array, random
 
 from rsed.envs import create_linear_ssm
+from rsed.envs.ssm import SSM
 from rsed.inference import effective_sample_size, systematic_resampling
 from rsed.inference.belief import (
     gaussian_belief_update,
@@ -17,10 +18,17 @@ from rsed.inference.belief import (
 )
 from rsed.inference.rwmh import create_random_walk_kernel, make_cov_proposal
 from rsed.policy.recurrent import create_uniform_recurrent_policy
-from rsed.types import GaussianBelief
+from rsed.types import GaussianBelief, Kernel, Likelihood, PRNGKey, Prior, RecurrentPolicy, SMCBelief
 
 
-def _generate_trajectory(rng_key, prior, likelihood, policy, init_obs, horizon):
+def _generate_trajectory(
+    rng_key: PRNGKey,
+    prior: Prior,
+    likelihood: Likelihood,
+    policy: RecurrentPolicy,
+    init_obs: Array,
+    horizon: int,
+) -> tuple[Array, Array, Array]:
     rng_key, theta_key, scan_key = random.split(rng_key, 3)
     theta_true = prior.sample(theta_key, sample_shape=())
 
@@ -40,7 +48,12 @@ def _generate_trajectory(rng_key, prior, likelihood, policy, init_obs, horizon):
     return theta_true, observations, designs
 
 
-def _run_kalman(ssm, observations, designs, alpha=1.0):
+def _run_kalman(
+    ssm: SSM,
+    observations: Array,
+    designs: Array,
+    alpha: float = 1.0,
+) -> GaussianBelief:
     """Sequential Kalman filter over the full trajectory."""
     init_obs = ssm.init_obs
     prior = ssm.prior
@@ -70,15 +83,15 @@ def _run_kalman(ssm, observations, designs, alpha=1.0):
 
 
 def _run_ibis(
-    ssm,
-    observations,
-    designs,
-    horizon,
-    kernel,
-    alpha=1.0,
-    num_particles=2048,
-    ess_threshold=0.75,
-):
+    ssm: SSM,
+    observations: Array,
+    designs: Array,
+    horizon: int,
+    kernel: Kernel,
+    alpha: float = 1.0,
+    num_particles: int = 2048,
+    ess_threshold: float = 0.75,
+) -> SMCBelief:
     """IBIS loop returning the stacked SMC belief history."""
     prior = ssm.prior
     likelihood = ssm.model
@@ -133,7 +146,7 @@ def _run_ibis(
     return belief_history
 
 
-def test_ibis_matches_kalman_posterior():
+def test_ibis_matches_kalman_posterior() -> None:
     alpha = 1.0
     horizon = 10
     num_particles = 4096

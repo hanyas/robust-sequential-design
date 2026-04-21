@@ -9,9 +9,8 @@ from typing import Sequence
 import jax
 import jax.numpy as jnp
 from flax import nnx
-from jax import Array, random
+from jax import Array
 
-from rsed.inference.utils import weighted_mean, weighted_quantiles, weighted_variance
 
 
 class MLP(nnx.Module):
@@ -346,92 +345,36 @@ class SetAttentionBlock(nnx.Module):
         return self.mab(x, x)
 
 
-class PoolingByMultiheadAttention(nnx.Module):
-    """Pooling-by-multihead-attention (PMA): compresses a set to a fixed number of seeds."""
-
-    def __init__(
-        self,
-        hidden_dim: int,
-        num_heads: int,
-        num_seeds: int,
-        mlp_hidden: Sequence[int],
-        *,
-        rngs: nnx.Rngs,
-    ):
-        """Build the seed vectors and the pooling attention block.
-
-        Args:
-            hidden_dim: int
-                Feature dimension.
-            num_heads: int
-                Number of attention heads.
-            num_seeds: int
-                Number of learned seed vectors to pool into.
-            mlp_hidden: Sequence[int]
-                Widths of the residual MLP hidden layers.
-            rngs: nnx.Rngs
-                Parameter RNG keys.
-        """
-        self.num_seeds = num_seeds
-        self.hidden_dim = hidden_dim
-        key = rngs.params()
-        self.seeds = nnx.Param(0.02 * random.normal(key, (num_seeds, hidden_dim)))
-        self.mab = MultiheadAttentionBlock(
-            q_dim=hidden_dim,
-            kv_dim=hidden_dim,
-            hidden_dim=hidden_dim,
-            num_heads=num_heads,
-            mlp_hidden=mlp_hidden,
-            rngs=rngs,
-        )
-
-    def __call__(self, x: Array) -> Array:
-        batch_size = x.shape[0]
-        seeds = jnp.broadcast_to(
-            self.seeds.value[None, ...],
-            (batch_size, self.num_seeds, self.hidden_dim),
-        )
-        return self.mab(seeds, x)
-
-
 class BeliefEncoder(nnx.Module):
-    """Set-transformer encoder for SMC belief states.
+    """Lightweight attention encoder for SMC belief states.
 
-    Projects particle features through a stack of set-attention blocks, then
-    aggregates via a PMA pooling, alpha- and nominal-weighted poolings of the
-    attended features, and a summary of weighted moments and quantiles of the
-    raw particles. The concatenation is passed through a final MLP.
+    Projects particles through a single set-attention block, then aggregates
+    with both alpha-tilted and nominal weighted pools. The concatenated pool
+    is mapped to ``out_dim`` by a single linear projection.
     """
-
-    _NUM_QUANTILES: int = 5
 
     def __init__(
         self,
         particle_dim: int,
         hidden_dim: int,
         num_heads: int,
-        num_seeds: int,
-        num_blocks: int,
         mlp_hidden: Sequence[int],
         out_dim: int,
         *,
         rngs: nnx.Rngs,
     ):
-        """Build the input projection, set-attention trunk, PMA pooling, and output MLP.
+        """Build the input projection, set-attention block, and output projection.
 
         Args:
             particle_dim: int
                 Dimensionality of each particle (theta-dim).
             hidden_dim: int
-                Feature dimension throughout the transformer.
+                Feature dimension of the attention block.
             num_heads: int
                 Number of attention heads.
-            num_seeds: int
-                Number of PMA seed vectors.
-            num_blocks: int
-                Number of set-attention blocks.
             mlp_hidden: Sequence[int]
-                Widths of the residual MLP hidden layers and the output MLP.
+                Widths of the residual MLP hidden layers inside the
+                set-attention block.
             out_dim: int
                 Dimensionality of the output encoding.
             rngs: nnx.Rngs
@@ -439,43 +382,16 @@ class BeliefEncoder(nnx.Module):
         """
         self.particle_dim = particle_dim
         self.hidden_dim = hidden_dim
-        self.num_seeds = num_seeds
         self.out_dim = out_dim
 
         self.in_proj = nnx.Linear(particle_dim, hidden_dim, rngs=rngs)
-
-        blocks = [
-            SetAttentionBlock(
-                hidden_dim=hidden_dim,
-                num_heads=num_heads,
-                mlp_hidden=mlp_hidden,
-                rngs=rngs,
-            )
-            for _ in range(num_blocks)
-        ]
-        self.blocks = nnx.List(blocks)
-
-        self.pma = PoolingByMultiheadAttention(
+        self.block = SetAttentionBlock(
             hidden_dim=hidden_dim,
             num_heads=num_heads,
-            num_seeds=num_seeds,
             mlp_hidden=mlp_hidden,
             rngs=rngs,
         )
-
-        # Per-sample summary layout (see __call__):
-        #   alpha_mean, nominal_mean        -> 2 * particle_dim
-        #   alpha_var,  nominal_var         -> 2 * particle_dim
-        #   alpha_q,    nominal_q  (5 each) -> 2 * _NUM_QUANTILES * particle_dim
-        summary_dim = (4 + 2 * self._NUM_QUANTILES) * particle_dim
-        encoding_dim = (2 + num_seeds) * hidden_dim + summary_dim
-
-        self.out_mlp = MLP(
-            in_dim=encoding_dim,
-            hidden_sizes=mlp_hidden,
-            out_dim=out_dim,
-            rngs=rngs,
-        )
+        self.out_proj = nnx.Linear(2 * hidden_dim, out_dim, rngs=rngs)
 
     def __call__(
         self,
@@ -498,36 +414,13 @@ class BeliefEncoder(nnx.Module):
                 Encodings, shape (B, out_dim).
         """
         x = self.in_proj(particles)
-        for block in self.blocks:
-            x = block(x)
+        x = self.block(x)
 
-        pooled = self.pma(x).reshape((x.shape[0], -1))
         alpha_pool = jnp.einsum("bmd,bm->bd", x, alpha_weights)
         nominal_pool = jnp.einsum("bmd,bm->bd", x, nominal_weights)
 
-        alpha_mean = weighted_mean(particles, alpha_weights)
-        nominal_mean = weighted_mean(particles, nominal_weights)
-        alpha_var = weighted_variance(particles, alpha_weights)
-        nominal_var = weighted_variance(particles, nominal_weights)
-
-        quantiles = jnp.array([0.1, 0.25, 0.5, 0.75, 0.95])
-        alpha_q = weighted_quantiles(particles, alpha_weights, quantiles)
-        nominal_q = weighted_quantiles(particles, nominal_weights, quantiles)
-
-        summary = jnp.concatenate(
-            [
-                alpha_mean,
-                nominal_mean,
-                alpha_var,
-                nominal_var,
-                alpha_q.reshape((alpha_q.shape[0], -1)),
-                nominal_q.reshape((nominal_q.shape[0], -1)),
-            ],
-            axis=-1,
-        )
-
-        encoding = jnp.concatenate([alpha_pool, nominal_pool, pooled, summary], axis=-1)
-        return self.out_mlp(encoding)
+        encoding = jnp.concatenate([alpha_pool, nominal_pool], axis=-1)
+        return self.out_proj(encoding)
 
     @property
     def dim(self) -> int:

@@ -4,7 +4,6 @@ NNX belief-conditioned Gaussian policy.
 
 from __future__ import annotations
 
-import jax
 import jax.numpy as jnp
 from distrax import Bijector, MultivariateNormalDiag, Transformed
 from flax import nnx
@@ -16,10 +15,12 @@ from rsed.types import PRNGKey, SMCBelief
 
 
 class BeliefGaussPolicy(nnx.Module):
-    """Belief-conditioned Gaussian policy: encoder(belief) -> decoder.
+    """Belief- and observation-conditioned Gaussian policy.
 
-    The belief is assumed to already absorb the most recent observation,
-    so the policy conditions on the belief alone.
+    The belief encodes the posterior over $\\theta$ up to $x_t$. The policy
+    additionally conditions on $x_t$ because the BA-MDP transition depends
+    on $x_t$ alongside $\\theta$, so the belief alone is not a sufficient
+    statistic for the next design.
     """
 
     def __init__(
@@ -35,9 +36,9 @@ class BeliefGaussPolicy(nnx.Module):
             encoder: BeliefEncoder
                 Set-transformer encoder over the particle cloud.
             decoder: GaussDecoder
-                Maps the belief hidden state to (mean, log_std) of the base
-                Gaussian. Its ``in_dim`` must match ``encoder``'s hidden
-                output dimension.
+                Maps the concatenation of the belief encoding and the current
+                observation to (mean, log_std) of the base Gaussian. Its
+                ``in_dim`` must equal ``encoder.out_dim + obs_dim``.
             bijector: Bijector
                 Invertible map applied to the base Gaussian (e.g. Tanh
                 squash) to produce the sampling distribution.
@@ -67,9 +68,10 @@ class BeliefGaussPolicy(nnx.Module):
         """
         return None
 
-    def _hidden(self, belief: SMCBelief) -> Array:
+    def _hidden(self, belief: SMCBelief, observation: Array) -> Array:
         _, nominal_weights = nominal_log_weights_from_alpha(belief, self.alpha)
-        return self.encoder(belief.particles, belief.weights, nominal_weights)
+        belief_hidden = self.encoder(belief.particles, belief.weights, nominal_weights)
+        return jnp.concatenate([belief_hidden, observation], axis=-1)
 
     def _dist(self, hidden: Array) -> tuple[Transformed, Array]:
         mean, log_std = self.decoder(hidden)
@@ -80,14 +82,17 @@ class BeliefGaussPolicy(nnx.Module):
         self,
         rng_key: PRNGKey,
         belief: SMCBelief,
+        observation: Array,
     ) -> tuple[None, Array, Array]:
-        """Sample a design from the belief-conditioned policy.
+        """Sample a design from the belief- and observation-conditioned policy.
 
         Args:
             rng_key: PRNGKey
                 Random key for the sample.
             belief: SMCBelief
                 Current particle approximation of the posterior.
+            observation: Array
+                Current observation $x_t$, shape (..., obs_dim).
 
         Returns:
             tuple[None, Array, Array]
@@ -95,7 +100,7 @@ class BeliefGaussPolicy(nnx.Module):
                 deterministic mean is the bijector applied to the Gaussian
                 mean.
         """
-        hidden = self._hidden(belief)
+        hidden = self._hidden(belief, observation)
         dist, mean = self._dist(hidden)
         design = dist.sample(seed=rng_key)
         return None, design, self.bijector.forward(mean)
@@ -104,20 +109,23 @@ class BeliefGaussPolicy(nnx.Module):
         self,
         design: Array,
         belief: SMCBelief,
+        observation: Array,
     ) -> Array:
-        """Score a design under the policy at a given belief.
+        """Score a design under the policy at a given belief and observation.
 
         Args:
             design: Array
                 Design to score, shape (..., design_dim).
             belief: SMCBelief
                 Current particle approximation of the posterior.
+            observation: Array
+                Current observation $x_t$, shape (..., obs_dim).
 
         Returns:
             Array
                 Log-probability of ``design``, shape (...,).
         """
-        hidden = self._hidden(belief)
+        hidden = self._hidden(belief, observation)
         dist, _ = self._dist(hidden)
         return dist.log_prob(design)
 
@@ -125,6 +133,7 @@ class BeliefGaussPolicy(nnx.Module):
         self,
         rng_key: PRNGKey,
         belief: SMCBelief,
+        observation: Array,
     ) -> tuple[None, Array, Array, Array]:
         """Sample a design and return its log-prob.
 
@@ -133,12 +142,14 @@ class BeliefGaussPolicy(nnx.Module):
                 Random key for the sample.
             belief: SMCBelief
                 Current particle approximation of the posterior.
+            observation: Array
+                Current observation $x_t$, shape (..., obs_dim).
 
         Returns:
             tuple[None, Array, Array, Array]
                 (None, sampled_design, log_prob, deterministic_mean_design).
         """
-        hidden = self._hidden(belief)
+        hidden = self._hidden(belief, observation)
         dist, mean = self._dist(hidden)
         design, log_prob = dist.sample_and_log_prob(seed=rng_key)
         return None, design, log_prob, self.bijector.forward(mean)
@@ -146,18 +157,21 @@ class BeliefGaussPolicy(nnx.Module):
     def mean(
         self,
         belief: SMCBelief,
+        observation: Array,
     ) -> Array:
-        """Return the deterministic mean design for a given belief.
+        """Return the deterministic mean design for a given belief and observation.
 
         Args:
             belief: SMCBelief
                 Current particle approximation of the posterior.
+            observation: Array
+                Current observation $x_t$, shape (..., obs_dim).
 
         Returns:
             Array
                 ``bijector(mean)``, shape (..., design_dim).
         """
-        hidden = self._hidden(belief)
+        hidden = self._hidden(belief, observation)
         m, _ = self.decoder(hidden)
         return self.bijector.forward(m)
 
@@ -204,6 +218,7 @@ class UniformBeliefPolicy(nnx.Module):
         self,
         rng_key: PRNGKey,
         belief: SMCBelief,
+        observation: Array,
         sample_shape: tuple[int, ...] = (),
     ) -> tuple[None, Array, Array]:
         """Draw an independent uniform design.
@@ -213,6 +228,8 @@ class UniformBeliefPolicy(nnx.Module):
                 Random key for the sample.
             belief: SMCBelief
                 Ignored.
+            observation: Array
+                Ignored. Kept for interface compatibility.
             sample_shape: tuple[int, ...]
                 Extra leading shape for batched sampling.
 
@@ -235,6 +252,7 @@ def train_gauss_belief_policy(
     optimizer: nnx.Optimizer,
     designs: Array,
     beliefs: SMCBelief,
+    observations: Array,
 ) -> Array:
     """Maximise the log-probability of sampled designs via a single Adam step.
 
@@ -246,21 +264,20 @@ def train_gauss_belief_policy(
         optimizer: nnx.Optimizer
             Optimiser wrapping ``policy``.
         designs: Array
-            Designs drawn per belief, shape (T, N, design_dim).
+            Flat batch of designs, shape (B, design_dim).
         beliefs: SMCBelief
-            Per-step belief states (leading axes ``(T, N, ...)``).
+            Flat batch of belief states (leading axis ``(B, ...)``).
+        observations: Array
+            Flat batch of observations $x_t$, shape (B, obs_dim).
 
     Returns:
         Array
-            Scalar M-step loss (negative mean summed log-prob).
+            Scalar M-step loss (negative mean log-prob over the batch).
     """
 
     def loss_fn(p: BeliefGaussPolicy) -> Array:
-        log_probs = jax.vmap(
-            lambda d, b: p.log_prob(d, b),
-            in_axes=(0, 0),
-        )(designs, beliefs)
-        return -jnp.mean(jnp.sum(log_probs, axis=0))
+        log_probs = p.log_prob(designs, beliefs, observations)
+        return -jnp.mean(log_probs)
 
     loss, grads = nnx.value_and_grad(loss_fn)(policy)
     optimizer.update(policy, grads)

@@ -4,7 +4,6 @@ from rsed.policy.arch import (
     GaussDecoder,
     HistoryEncoder,
     MultiheadAttentionBlock,
-    PoolingByMultiheadAttention,
     SetAttentionBlock,
 )
 from rsed.policy.belief import (
@@ -26,7 +25,6 @@ __all__ = [
     "HistoryEncoder",
     "MLP",
     "MultiheadAttentionBlock",
-    "PoolingByMultiheadAttention",
     "RecurrentGaussPolicy",
     "SetAttentionBlock",
     "Tanh",
