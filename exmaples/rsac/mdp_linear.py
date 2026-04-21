@@ -63,7 +63,7 @@ def main():
     p.add_argument("--num-episodes", type=int, default=32)
     p.add_argument("--num-init-episodes", type=int, default=100)
     p.add_argument("--num-gradient-steps", type=int, default=400)
-    p.add_argument("-M", "--num-action-samples", type=int, default=4)
+    p.add_argument("--num-action-samples", type=int, default=4)
     p.add_argument("--batch-size", type=int, default=64)
     p.add_argument("--buffer-size", type=int, default=1000)
 
