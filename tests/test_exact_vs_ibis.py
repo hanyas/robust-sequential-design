@@ -13,8 +13,8 @@ from rsed.inference.belief import (
     initialize_gaussian_belief,
     initialize_smc_belief,
     resample_smc_belief,
-    update_gaussian_belief,
-    update_smc_belief,
+    gaussian_belief_update,
+    smc_belief_update,
 )
 from rsed.types import GaussianBelief
 from rsed.inference import effective_sample_size, systematic_resampling
@@ -50,7 +50,7 @@ def _run_kalman(ssm, observations, designs, alpha=1.0):
 
     def step(belief: GaussianBelief, xs) -> tuple[GaussianBelief, GaussianBelief]:
         next_observation, observation, design = xs
-        belief = update_gaussian_belief(
+        belief = gaussian_belief_update(
             alpha=alpha,
             belief=belief,
             likelihood=likelihood,
@@ -93,7 +93,7 @@ def _run_ibis(
         step_key, next_observation, observation, design, time_index = args
         resample_key, move_key = random.split(step_key)
 
-        belief = update_smc_belief(
+        belief = smc_belief_update(
             alpha=alpha,
             likelihood=likelihood,
             next_observation=next_observation,

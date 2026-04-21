@@ -10,7 +10,7 @@ from rsed.policy.recurrent import create_uniform_recurrent_policy
 from rsed.inference.belief import (
     initialize_smc_belief,
     resample_smc_belief,
-    update_smc_belief,
+    smc_belief_update,
 )
 from rsed.inference import (
     effective_sample_size,
@@ -63,7 +63,7 @@ def _run_ibis(
         step_key, observation, prev_observation, design, time_index = args
         resample_key, move_key = random.split(step_key)
 
-        belief = update_smc_belief(
+        belief = smc_belief_update(
             alpha=alpha,
             likelihood=likelihood,
             next_observation=observation,

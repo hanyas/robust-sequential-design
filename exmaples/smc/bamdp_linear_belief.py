@@ -55,7 +55,7 @@ def simulate_policy(
     init_obs,
     dynamics_fn,
     init_belief,
-    update_belief,
+    belief_update,
     horizon,
     num_rollouts,
     num_belief_particles,
@@ -80,7 +80,7 @@ def simulate_policy(
             dyn_key, upd_key = random.split(rng_key_t)
             next_obs = dynamics_fn(dyn_key, obs, design)
             obs_cache = obs_cache.at[t + 1].set(next_obs)
-            next_belief = update_belief(upd_key, belief, obs_cache, design_cache, t + 1)
+            next_belief = belief_update(upd_key, belief, obs_cache, design_cache, t + 1)
             return (next_obs, next_belief, obs_cache, design_cache, t + 1), (obs, design)
 
         keys = random.split(rng_key, horizon)
@@ -183,7 +183,7 @@ def main():
         init_obs=env.init_obs,
         init_belief=env.init_belief,
         dynamics_fn=env.dynamics_fn,
-        update_belief=env.update_belief,
+        belief_update=env.belief_update,
         reward_fn=env.reward_fn,
         policy=policy,
         learning_rate=args.learning_rate,
@@ -205,7 +205,7 @@ def main():
         init_obs=mdp.init_obs,
         dynamics_fn=mdp.dynamics_fn,
         init_belief=env.init_belief,
-        update_belief=env.update_belief,
+        belief_update=env.belief_update,
         horizon=mdp.horizon,
         num_rollouts=args.num_rollouts,
         num_belief_particles=args.eval_num_belief_particles,

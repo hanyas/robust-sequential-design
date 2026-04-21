@@ -22,8 +22,8 @@ from rsed.inference import (
     nominal_log_weights_from_alpha,
     prepend_tree,
     resample_smc_belief,
-    update_gaussian_belief,
-    update_smc_belief,
+    gaussian_belief_update,
+    smc_belief_update,
 )
 from rsed.policy import (
     BeliefEncoder,
@@ -107,6 +107,6 @@ __all__ = [
     "resample_smc_belief",
     "train_gauss_belief_policy",
     "train_gauss_recurrent_policy",
-    "update_gaussian_belief",
-    "update_smc_belief",
+    "gaussian_belief_update",
+    "smc_belief_update",
 ]

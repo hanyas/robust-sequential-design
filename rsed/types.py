@@ -59,7 +59,7 @@ class GaussianLikelihood(Likelihood, Protocol):
 
     Exposing ``statistics`` lets the conjugate (Kalman) filter do closed-form
     updates instead of SMC. Any likelihood that admits this decomposition
-    satisfies this Protocol and can be consumed by ``update_gaussian_belief``.
+    satisfies this Protocol and can be consumed by ``gaussian_belief_update``.
     """
 
     def statistics(

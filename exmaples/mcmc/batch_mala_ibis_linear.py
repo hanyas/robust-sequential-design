@@ -12,7 +12,7 @@ from rsed.inference import effective_sample_size, prepend_tree, systematic_resam
 from rsed.inference.belief import (
     initialize_smc_belief,
     resample_smc_belief,
-    update_smc_belief,
+    smc_belief_update,
 )
 from rsed.envs import create_linear_ssm
 from rsed.inference.mala import create_mala_kernel
@@ -68,7 +68,7 @@ def run_ibis(
         step_key, observation, prev_observation, design, time_index = args
         resample_key, move_key = random.split(step_key)
 
-        belief = update_smc_belief(
+        belief = smc_belief_update(
             alpha=alpha,
             likelihood=likelihood,
             next_observation=observation,

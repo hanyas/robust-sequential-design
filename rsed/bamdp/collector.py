@@ -53,7 +53,7 @@ def collect_episode(
     rng_key, sub_key = random.split(rng_key)
     belief = env.init_belief(sub_key, num_belief_particles)
 
-    # Pre-allocate caches for update_belief (needs full history)
+    # Pre-allocate caches for belief_update (needs full history)
     obs_cache = jnp.zeros((horizon + 1, obs_dim))
     obs_cache = obs_cache.at[0].set(env.init_obs)
     design_cache = jnp.zeros((horizon, design_dim))
@@ -90,7 +90,7 @@ def collect_episode(
 
         # 5. Update belief via IBIS step
         rng_key, sub_key = random.split(rng_key)
-        next_bel = env.update_belief(sub_key, bel, o_cache, d_cache, time_index)
+        next_bel = env.belief_update(sub_key, bel, o_cache, d_cache, time_index)
 
         new_carry = (
             rng_key, next_p_carry, next_bel,

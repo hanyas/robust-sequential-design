@@ -8,7 +8,7 @@ import jax
 import jax.numpy as jnp
 from jax import Array, random
 
-from rsed.inference.belief import initialize_smc_belief, resample_smc_belief, update_smc_belief
+from rsed.inference.belief import initialize_smc_belief, resample_smc_belief, smc_belief_update
 from rsed.inference.utils import effective_sample_size, nominal_log_weights_from_alpha, systematic_resampling
 from rsed.types import Kernel, Likelihood, Prior, PRNGKey, SMCBelief
 from rsed.utils import robust_info_gain_increment
@@ -65,7 +65,7 @@ class BAMDP(NamedTuple):
     def init_belief(self, rng_key: PRNGKey, num_particles: int) -> SMCBelief:
         return initialize_smc_belief(rng_key, self.prior, num_particles)
 
-    def update_belief(
+    def belief_update(
         self,
         rng_key: PRNGKey,
         belief: SMCBelief,
@@ -77,7 +77,7 @@ class BAMDP(NamedTuple):
         obs = observations[time_index - 1]
         design = designs[time_index - 1]
 
-        belief = update_smc_belief(
+        belief = smc_belief_update(
             alpha=self.alpha,
             likelihood=self.model,
             next_observation=next_obs,

@@ -86,7 +86,7 @@ def resample_smc_belief(
     return jax.lax.cond(should_resample, do_resample, no_resample, belief)
 
 
-def update_smc_belief(
+def smc_belief_update(
     alpha: float,
     likelihood: Likelihood,
     next_observation: Array,
@@ -142,7 +142,7 @@ def initialize_gaussian_belief(prior) -> GaussianBelief:
     return prior.to_belief()
 
 
-def update_gaussian_belief(
+def gaussian_belief_update(
     alpha: float,
     belief: GaussianBelief,
     likelihood: GaussianLikelihood,

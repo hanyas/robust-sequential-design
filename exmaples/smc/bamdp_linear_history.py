@@ -151,7 +151,7 @@ def main():
         init_obs=env.init_obs,
         init_belief=env.init_belief,
         dynamics_fn=env.dynamics_fn,
-        update_belief=env.update_belief,
+        belief_update=env.belief_update,
         reward_fn=env.reward_fn,
         policy=policy,
         learning_rate=args.learning_rate,
