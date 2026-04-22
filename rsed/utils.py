@@ -267,7 +267,7 @@ def policy_evaluation_for_bamdp(
     dynamics_fn: Callable,
     reward_fn: Callable,
     init_belief: Callable,
-    belief_update: Callable,
+    belief_fn: Callable,
     num_time_steps: int,
     num_rollouts: int,
     num_belief_particles: int,
@@ -278,7 +278,7 @@ def policy_evaluation_for_bamdp(
     Dispatches on the policy type: a ``RecurrentGaussPolicy`` is rolled out
     by carrying its GRU state, while a ``BeliefGaussPolicy`` is rolled out
     by conditioning on the per-rollout SMC belief. In both cases an SMC
-    belief is tracked per rollout via ``init_belief`` and ``belief_update``
+    belief is tracked per rollout via ``init_belief`` and ``belief_fn``
     so that the BA-MDP ``reward_fn`` (which depends on the belief) can be
     evaluated along the trajectory. ``dynamics_fn`` is evaluated on the true
     system and must broadcast over the leading rollout axis.
@@ -298,7 +298,7 @@ def policy_evaluation_for_bamdp(
             single rollout; batched internally via ``vmap``.
         init_belief: Callable
             ``(rng_key, num_particles) -> SMCBelief``.
-        belief_update: Callable
+        belief_fn: Callable
             ``(rng_key, belief, observations, designs, time_index) -> belief``.
         num_time_steps: int
             Trajectory length T.
@@ -321,6 +321,7 @@ def policy_evaluation_for_bamdp(
 
     obs_dim = init_obs.shape[-1]
     design_dim = policy.dim
+
     init_obs_batch = jnp.broadcast_to(init_obs, (num_rollouts, *init_obs.shape))
 
     rng_key, init_key = random.split(rng_key)
@@ -330,9 +331,6 @@ def policy_evaluation_for_bamdp(
     obs_cache = jnp.zeros((num_rollouts, num_time_steps + 1, obs_dim)).at[:, 0].set(init_obs_batch)
     design_cache = jnp.zeros((num_rollouts, num_time_steps, design_dim))
 
-    batched_reward_fn = jax.vmap(reward_fn)
-    batched_belief_update = jax.vmap(belief_update, in_axes=(0, 0, 0, 0, None))
-
     init_carry = policy.reset(num_rollouts) if is_recurrent else None
     init_design = jnp.zeros((num_rollouts, design_dim))
 
@@ -341,9 +339,7 @@ def policy_evaluation_for_bamdp(
 
         policy_key, dyn_key, upd_key = random.split(step_key, 3)
         if is_recurrent:
-            next_carry, design_sample, design_mean = policy.sample(
-                policy_key, policy_carry, obs, prev_design
-            )
+            next_carry, design_sample, design_mean = policy.sample(policy_key, policy_carry, obs, prev_design)
         else:
             _, design_sample, design_mean = policy.sample(policy_key, beliefs, obs)
             next_carry = None
@@ -352,13 +348,13 @@ def policy_evaluation_for_bamdp(
         dyn_keys = random.split(dyn_key, num_rollouts)
         next_obs = dynamics_fn(dyn_keys, obs, design)
 
-        reward = batched_reward_fn(next_obs, beliefs, obs, design)
+        reward = reward_fn(next_obs, beliefs, obs, design)
 
         obs_cache = obs_cache.at[:, t + 1].set(next_obs)
         design_cache = design_cache.at[:, t].set(design)
 
         upd_keys = random.split(upd_key, num_rollouts)
-        next_beliefs = batched_belief_update(upd_keys, beliefs, obs_cache, design_cache, t + 1)
+        next_beliefs = belief_fn(upd_keys, beliefs, obs_cache, design_cache, t + 1)
         return (next_obs, next_carry, design, next_beliefs, obs_cache, design_cache, t + 1), reward
 
     step_keys = random.split(rng_key, num_time_steps)

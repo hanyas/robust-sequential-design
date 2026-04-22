@@ -51,8 +51,8 @@ def main():
     p.add_argument("--num-rollouts", type=int, default=1024)
 
     p.add_argument("--alpha", type=float, default=0.0)
-    p.add_argument("--temperature", type=float, default=0.2)
     p.add_argument("--discount", type=float, default=0.99)
+    p.add_argument("--entropy-mult", type=float, default=0.2)
 
     p.add_argument("--num-epochs", type=int, default=25)
     p.add_argument("--num-episodes", type=int, default=32)
@@ -143,7 +143,7 @@ def main():
         init_policy=uniform_policy,
         target_critics=target_critics,
         alpha=args.alpha,
-        temperature=args.temperature,
+        entropy_mult=args.entropy_mult,
         num_epochs=args.num_epochs,
         num_episodes=args.num_episodes,
         num_init_episodes=args.num_init_episodes,

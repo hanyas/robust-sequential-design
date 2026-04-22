@@ -16,9 +16,9 @@ from jax import Array, random
 from jax.scipy.special import logsumexp
 
 from rsed.buffer import EpisodeBatch, EpisodeReplayBuffer
-from rsed.critic import RecurrentCriticEnsemble
+from rsed.critic import Critic
 from rsed.envs import MDP
-from rsed.policy import RecurrentGaussPolicy, UniformPolicy
+from rsed.policy import Policy
 from rsed.types import PRNGKey
 from rsed.utils import prepend_tree
 
@@ -60,10 +60,13 @@ def soft_value(Y: Array, alpha: float) -> Array:
     return (logsumexp(alpha * Y, axis=0) - jnp.log(M)) / alpha
 
 
-def rollout_policy(
+def policy_execute(
     rng_key: PRNGKey,
-    env: MDP,
-    policy: RecurrentGaussPolicy | UniformPolicy,
+    policy: Policy,
+    init_obs: Array,
+    dynamics_fn: Callable,
+    reward_fn: Callable,
+    num_time_steps: int,
     num_episodes: int,
 ) -> dict:
     """Roll out ``num_episodes`` parallel episodes under ``policy``.
@@ -71,13 +74,18 @@ def rollout_policy(
     Args:
         rng_key: PRNGKey
             Random key.
-        env: MDP
-            Environment providing ``init_obs``, ``dynamics_fn``, ``reward_fn``,
-            and ``num_time_steps``.
-        policy: RecurrentGaussPolicy | UniformPolicy
+        init_obs: Array
+            Initial observations.
+        dynamics_fn: Callable
+            Function to compute next observations.
+        reward_fn: Callable
+            Function to compute rewards.
+        policy: Policy
             Sampler used at every step.
         num_episodes: int
             Number of parallel episodes (N).
+        num_time_steps: int
+            Number of time steps per episode.
 
     Returns:
         dict
@@ -93,15 +101,15 @@ def rollout_policy(
         next_carry, design, _ = policy.sample(sub_key, policy_carry, obs, prev_design)
 
         sub_keys = random.split(key, num_episodes)
-        next_obs = jax.vmap(env.dynamics_fn)(sub_keys, obs, design)
-        reward = jax.vmap(env.reward_fn)(obs, design)
+        next_obs = dynamics_fn(sub_keys, obs, design)
+        reward = reward_fn(obs, design)
         return (next_carry, next_obs, design), (next_obs, design, reward)
 
+    init_obs_batch = jnp.broadcast_to(init_obs, (num_episodes, *init_obs.shape))
     policy_carry = policy.reset(num_episodes)
-    init_obs_batch = jnp.tile(env.init_obs, (num_episodes, 1))
     init_design = jnp.zeros((num_episodes, policy.dim))
 
-    step_keys = random.split(rng_key, env.num_time_steps)
+    step_keys = random.split(rng_key, num_time_steps)
     _, (all_obs, all_designs, all_rewards) = jax.lax.scan(
         f=step_fn,
         init=(policy_carry, init_obs_batch, init_design),
@@ -142,16 +150,16 @@ def _masked_mean(x: Array, mask: Array) -> Array:
 
 @partial(
     nnx.jit,
-    static_argnames=("discount", "num_action_samples", "alpha", "temperature"),
+    static_argnames=("discount", "num_action_samples", "alpha", "entropy_mult"),
 )
-def compute_targets(
+def target_values(
     rng_key: PRNGKey,
-    policy: RecurrentGaussPolicy,
-    target_critics: RecurrentCriticEnsemble,
+    policy: Policy,
+    target_critics: Critic,
     batch: EpisodeBatch,
     *,
     alpha: float,
-    temperature: float,
+    entropy_mult: float,
     discount: float,
     num_action_samples: int,
 ) -> Array:
@@ -160,9 +168,9 @@ def compute_targets(
     Args:
         rng_key: PRNGKey
             Random key for action sampling.
-        policy: RecurrentGaussPolicy
+        policy: Policy
             Current policy, used to sample next-state actions.
-        target_critics: RecurrentCriticEnsemble
+        target_critics: Critic
             Target critic ensemble providing the bootstrap Q-values.
         batch: EpisodeBatch
             Sampled window.
@@ -172,7 +180,7 @@ def compute_targets(
             Number of fresh samples per state (M).
         alpha: float
             Risk sensitivity.
-        temperature: float
+        entropy_mult: float
             SAC entropy coefficient.
 
     Returns:
@@ -194,7 +202,7 @@ def compute_targets(
     q_all_next = target_critics.evaluate_ensemble_batched(h_target_next, u_next)  # (K, B, T, N)
     q_min_next = jnp.min(q_all_next, axis=0)  # (B, T, N)
 
-    Y_next = q_min_next - temperature * log_pi_next  # (B, T, N)
+    Y_next = q_min_next - entropy_mult * log_pi_next  # (B, T, N)
     V_next = soft_value(Y_next, alpha)  # (T, N)
 
     td = batch.rewards + discount * batch.continuation * V_next
@@ -202,7 +210,7 @@ def compute_targets(
 
 
 def critic_loss(
-    critics: RecurrentCriticEnsemble,
+    critics: Critic,
     batch: EpisodeBatch,
     targets: Array,
     alpha: float,
@@ -210,7 +218,7 @@ def critic_loss(
     """MSE in ``exp_transform``-space between per-head Q and shared targets.
 
     Args:
-        critics: RecurrentCriticEnsemble
+        critics: Critic
             Online critic ensemble.
         batch: EpisodeBatch
             Sampled window.
@@ -238,13 +246,13 @@ def critic_loss(
 
 def actor_loss(
     rng_key: PRNGKey,
-    policy: RecurrentGaussPolicy,
-    critics: RecurrentCriticEnsemble,
+    policy: Policy,
+    critics: Critic,
     batch: EpisodeBatch,
     hidden: Array,
     *,
     alpha: float,
-    temperature: float,
+    entropy_mult: float,
     num_action_samples: int,
 ) -> Array:
     """Risk-sensitive SAC actor loss.
@@ -252,7 +260,7 @@ def actor_loss(
     Args:
         rng_key: PRNGKey
             Random key for action sampling.
-        policy: RecurrentGaussPolicy
+        policy: Policy
             Policy whose parameters receive the gradient.
         critics: RecurrentCriticEnsemble
             Online critic ensemble (evaluated, not updated here).
@@ -264,7 +272,7 @@ def actor_loss(
             Number of samples per state (M).
         alpha: float
             Risk sensitivity.
-        temperature: float
+        entropy_mult: float
             SAC entropy coefficient.
 
     Returns:
@@ -282,14 +290,14 @@ def actor_loss(
     q_all_cur = critics.evaluate_ensemble_batched(hidden, u_cur)  # (K, M, T, N)
     q_min_cur = jnp.min(q_all_cur, axis=0)  # (M, T, N)
 
-    Y_cur = q_min_cur - temperature * log_pi_cur  # (M, T, N)
+    Y_cur = q_min_cur - entropy_mult * log_pi_cur  # (M, T, N)
     return -_masked_mean(exp_transform(Y_cur, alpha), batch.loss_mask)
 
 
 @partial(nnx.jit, static_argnames=("step",))
 def polyak_update(
-    target: RecurrentCriticEnsemble,
-    online: RecurrentCriticEnsemble,
+    target: Critic,
+    online: Critic,
     step: float,
 ) -> None:
     """In-place Polyak averaging of the target critic.
@@ -315,7 +323,7 @@ def polyak_update(
 def initialize_buffer(
     rng_key: PRNGKey,
     env: MDP,
-    init_policy: UniformPolicy,
+    init_policy: Policy,
     *,
     buffer_size: int,
     num_episodes: int,
@@ -330,7 +338,7 @@ def initialize_buffer(
             numpy generator used by the buffer's sampling.
         env: MDP
             Environment to roll out in.
-        init_policy: UniformPolicy
+        init_policy: Policy
             Sampler used for the warm-start rollout.
         buffer_size: int
             Replay-buffer capacity in episodes.
@@ -359,10 +367,13 @@ def initialize_buffer(
     rng_key, np_sub = random.split(rng_key)
     np_rng = np.random.default_rng(int(random.randint(np_sub, (), 0, 2**31 - 1)))
 
-    init_episodes = rollout_policy(
+    init_episodes = policy_execute(
         rng_key=rng_key,
-        env=env,
         policy=init_policy,
+        init_obs=env.init_obs,
+        dynamics_fn=env.dynamics_fn,
+        reward_fn=env.reward_fn,
+        num_time_steps=env.num_time_steps,
         num_episodes=num_episodes,
     )
     buffer.push(init_episodes)
@@ -370,8 +381,8 @@ def initialize_buffer(
 
 
 @partial(nnx.jit, static_argnames=("alpha",))
-def update_critic(
-    critics: RecurrentCriticEnsemble,
+def critic_update(
+    critics: Critic,
     critic_opt: nnx.Optimizer,
     batch: EpisodeBatch,
     targets: Array,
@@ -407,17 +418,17 @@ def update_critic(
     return loss, hidden
 
 
-@partial(nnx.jit, static_argnames=("num_action_samples", "alpha", "temperature"))
-def update_policy(
+@partial(nnx.jit, static_argnames=("num_action_samples", "alpha", "entropy_mult"))
+def policy_update(
     rng_key: PRNGKey,
-    policy: RecurrentGaussPolicy,
+    policy: Policy,
     actor_opt: nnx.Optimizer,
-    critics: RecurrentCriticEnsemble,
+    critics: Critic,
     batch: EpisodeBatch,
     hidden: Array,
     *,
     alpha: float,
-    temperature: float,
+    entropy_mult: float,
     num_action_samples: int,
 ) -> Array:
     """One actor gradient step.
@@ -425,11 +436,11 @@ def update_policy(
     Args:
         rng_key: PRNGKey
             Random key for action sampling.
-        policy: RecurrentGaussPolicy
+        policy: Policy
             Online policy, mutated in place.
         actor_opt: nnx.Optimizer
             Optimiser wrapping ``policy``.
-        critics: RecurrentCriticEnsemble
+        critics: Critic
             Online critic ensemble (evaluated, not updated here).
         batch: EpisodeBatch
             Sampled window.
@@ -439,7 +450,7 @@ def update_policy(
             Number of samples per state (M).
         alpha: float
             Risk sensitivity.
-        temperature: float
+        entropy_mult: float
             SAC entropy coefficient.
 
     Returns:
@@ -455,7 +466,7 @@ def update_policy(
             batch=batch,
             hidden=hidden,
             alpha=alpha,
-            temperature=temperature,
+            entropy_mult=entropy_mult,
             num_action_samples=num_action_samples,
         )
 
@@ -467,13 +478,13 @@ def update_policy(
 def actor_critic(
     rng_key: PRNGKey,
     env: MDP,
-    policy: RecurrentGaussPolicy,
-    critics: RecurrentCriticEnsemble,
-    init_policy: UniformPolicy,
-    target_critics: RecurrentCriticEnsemble,
+    policy: Policy,
+    critics: Critic,
+    init_policy: Policy,
+    target_critics: Critic,
     *,
     alpha: float,
-    temperature: float,
+    entropy_mult: float,
     num_epochs: int,
     num_episodes: int,
     num_init_episodes: int,
@@ -488,7 +499,7 @@ def actor_critic(
     window_length: int = 0,
     burn_in_length: int = 0,
     callback: Callable | None = None,
-) -> tuple[RecurrentGaussPolicy, RecurrentCriticEnsemble, RecurrentCriticEnsemble]:
+) -> tuple[Policy, Critic, Critic]:
     """Full MDP SAC training loop.
 
     The body reads linearly:
@@ -534,7 +545,7 @@ def actor_critic(
             Windows per gradient step (N).
         alpha: float
             Risk sensitivity. 0 is risk-neutral; negative is risk-averse.
-        temperature: float
+        entropy_mult: float
             SAC entropy coefficient.
         discount: float
             Reward discount factor gamma.
@@ -553,7 +564,7 @@ def actor_critic(
             Optional ``fn(epoch)`` callback invoked at the end of each epoch.
 
     Returns:
-        tuple[RecurrentGaussPolicy, RecurrentCriticEnsemble, RecurrentCriticEnsemble]
+        tuple[Policy, Critic, Critic]
             ``(policy, critics, target_critics)`` after training.
     """
     actor_opt = nnx.Optimizer(policy, optax.adam(actor_lr), wrt=nnx.Param)
@@ -576,11 +587,14 @@ def actor_critic(
             callback(epoch)
 
         rng_key, sub_key = random.split(rng_key)
-        episodes = rollout_policy(
+        episodes = policy_execute(
             rng_key=sub_key,
-            env=env,
             policy=policy,
+            init_obs=env.init_obs,
+            dynamics_fn=env.dynamics_fn,
+            reward_fn=env.reward_fn,
             num_episodes=num_episodes,
+            num_time_steps=env.num_time_steps,
         )
         buffer.push(episodes)
 
@@ -588,24 +602,24 @@ def actor_critic(
             rng_key, target_key, actor_key = random.split(rng_key, 3)
             batch = buffer.sample(batch_size, np_rng)
 
-            targets = compute_targets(
+            targets = target_values(
                 rng_key=target_key,
                 policy=policy,
                 target_critics=target_critics,
                 batch=batch,
                 alpha=alpha,
-                temperature=temperature,
+                entropy_mult=entropy_mult,
                 discount=discount,
                 num_action_samples=num_action_samples,
             )
-            _, hidden = update_critic(
+            _, hidden = critic_update(
                 critics=critics,
                 critic_opt=critic_opt,
                 batch=batch,
                 targets=targets,
                 alpha=alpha,
             )
-            update_policy(
+            policy_update(
                 rng_key=actor_key,
                 policy=policy,
                 actor_opt=actor_opt,
@@ -613,7 +627,7 @@ def actor_critic(
                 batch=batch,
                 hidden=hidden,
                 alpha=alpha,
-                temperature=temperature,
+                entropy_mult=entropy_mult,
                 num_action_samples=num_action_samples,
             )
             polyak_update(target_critics, critics, polyak_lr)

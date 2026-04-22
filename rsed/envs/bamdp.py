@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Callable, NamedTuple
 
 import jax
@@ -36,6 +37,7 @@ class BAMDP(NamedTuple):
     def param_dim(self) -> int:
         return self.model.param_dim
 
+    @partial(jax.vmap, in_axes=(None, 0, 0, 0, 0))
     def dynamics_fn(
         self,
         rng_key: PRNGKey,
@@ -49,6 +51,7 @@ class BAMDP(NamedTuple):
         idx = random.choice(theta_key, num_particles, p=nominal_weights)
         return self.model.sample(obs_key, belief.particles[idx], observation, design)
 
+    @partial(jax.vmap, in_axes=(None, 0, 0, 0, 0))
     def reward_fn(
         self,
         next_observation: Array,
@@ -65,7 +68,8 @@ class BAMDP(NamedTuple):
     def init_belief(self, rng_key: PRNGKey, num_particles: int) -> SMCBelief:
         return initialize_smc_belief(rng_key, self.prior, num_particles)
 
-    def belief_update(
+    @partial(jax.vmap, in_axes=(None, 0, 0, 0, 0, None))
+    def belief_fn(
         self,
         rng_key: PRNGKey,
         belief: SMCBelief,

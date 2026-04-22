@@ -5,3 +5,5 @@ __all__ = [
     "RecurrentCriticEnsemble",
     "create_critic_ensemble",
 ]
+
+Critic = RecurrentCriticEnsemble
