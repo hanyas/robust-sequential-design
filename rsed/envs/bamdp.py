@@ -40,23 +40,25 @@ class BAMDP(NamedTuple):
         self,
         rng_key: PRNGKey,
         belief: SMCBelief,
-        obs: Array,
+        observation: Array,
         design: Array,
     ) -> Array:
         num_particles = belief.particles.shape[0]
         theta_key, obs_key = random.split(rng_key)
         _, nominal_weights = nominal_log_weights_from_alpha(belief, self.alpha)
         idx = random.choice(theta_key, num_particles, p=nominal_weights)
-        return self.model.sample(obs_key, belief.particles[idx], obs, design)
+        return self.model.sample(obs_key, belief.particles[idx], observation, design)
 
     def reward_fn(
         self,
-        next_obs: Array,
+        next_observation: Array,
         belief: SMCBelief,
-        obs: Array,
+        observation: Array,
         design: Array,
     ) -> Array:
-        log_liks = jax.vmap(self.model.log_prob, in_axes=(None, 0, None, None))(next_obs, belief.particles, obs, design)
+        log_liks = jax.vmap(self.model.log_prob, in_axes=(None, 0, None, None))(
+            next_observation, belief.particles, observation, design
+        )
         _, log_potential = robust_info_gain_increment(self.alpha, belief, log_liks)
         return log_potential
 

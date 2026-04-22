@@ -464,10 +464,6 @@ def update_policy(
     return loss
 
 
-def _default_callback(epoch: int, metrics: dict) -> None:
-    print(f"epoch {epoch + 1:3d} | return={float(metrics['episode_return']):+.2f}")
-
-
 def actor_critic(
     rng_key: PRNGKey,
     env: MDP,
@@ -554,8 +550,7 @@ def actor_critic(
         burn_in_length: int
             W, size of the encoder warm-up prefix (R2D2-style).
         callback: Callable | None
-            Optional ``(epoch, metrics)`` callback. Defaults to a simple
-            print.
+            Optional ``fn(epoch)`` callback invoked at the end of each epoch.
 
     Returns:
         tuple[RecurrentGaussPolicy, RecurrentCriticEnsemble, RecurrentCriticEnsemble]
@@ -575,9 +570,11 @@ def actor_critic(
         burn_in_length=burn_in_length,
     )
 
-    cb = callback if callback is not None else _default_callback
-
     for epoch in range(num_epochs):
+
+        if callback is not None:
+            callback(epoch)
+
         rng_key, sub_key = random.split(rng_key)
         episodes = rollout_policy(
             rng_key=sub_key,
@@ -586,7 +583,6 @@ def actor_critic(
             num_episodes=num_episodes,
         )
         buffer.push(episodes)
-        episode_return = float(jnp.mean(jnp.sum(episodes["rewards"], axis=1)))
 
         for _ in range(num_gradient_steps):
             rng_key, target_key, actor_key = random.split(rng_key, 3)
@@ -622,6 +618,7 @@ def actor_critic(
             )
             polyak_update(target_critics, critics, polyak_lr)
 
-        cb(epoch, {"episode_return": episode_return})
+    if callback is not None:
+        callback(epoch)
 
     return policy, critics, target_critics

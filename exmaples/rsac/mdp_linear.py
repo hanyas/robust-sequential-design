@@ -12,13 +12,14 @@ from jax import random
 
 from rsed.critic import QHead, create_critic_ensemble
 from rsed.envs import create_linear_mdp
-from rsed.mdp import actor_critic, rollout_policy
+from rsed.mdp import actor_critic
 from rsed.policy import MLP, GaussDecoder, HistoryEncoder, RecurrentGaussPolicy, Tanh, UniformPolicy
+from rsed.utils import policy_evaluation_for_mdp
 
 TRUE_THETA = jnp.array([14.7, 0.0, 3.0])
 
 
-def plot_trajectories(observations, designs, alpha):
+def plot_trajectories(observations, designs):
     obs_dim = observations.shape[2]
     design_dim = designs.shape[2]
     n_rows = obs_dim + design_dim
@@ -38,7 +39,7 @@ def plot_trajectories(observations, designs, alpha):
         axes[obs_dim + i].grid(True)
 
     axes[-1].set_xlabel("time step")
-    fig.suptitle(f"MDP RSAC policy (alpha={alpha}, theta={TRUE_THETA})", fontsize=10)
+    fig.suptitle(f"MDP RSAC policy", fontsize=10)
     fig.tight_layout()
     plt.show()
 
@@ -46,7 +47,8 @@ def plot_trajectories(observations, designs, alpha):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--seed", type=int, default=42)
-    p.add_argument("--num-time-steps", type=int, default=50)
+    p.add_argument("--num-time-steps", type=int, default=100)
+    p.add_argument("--num-rollouts", type=int, default=1024)
 
     p.add_argument("--alpha", type=float, default=0.0)
     p.add_argument("--temperature", type=float, default=0.2)
@@ -58,7 +60,7 @@ def main():
     p.add_argument("--num-gradient-steps", type=int, default=400)
     p.add_argument("--num-action-samples", type=int, default=4)
     p.add_argument("--batch-size", type=int, default=64)
-    p.add_argument("--buffer-size", type=int, default=1000)
+    p.add_argument("--buffer-size", type=int, default=500)
 
     p.add_argument("--actor-lr", type=float, default=3e-4)
     p.add_argument("--critic-lr", type=float, default=3e-4)
@@ -71,8 +73,6 @@ def main():
     p.add_argument("--head-hidden", type=int, nargs="+", default=(256, 256))
     p.add_argument("--num-heads", type=int, default=2)
 
-    p.add_argument("--num-rollouts", type=int, default=16)
-    p.add_argument("--no-plot", action="store_true")
     args = p.parse_args()
 
     mdp = create_linear_mdp(theta=TRUE_THETA, num_time_steps=args.num_time_steps)
@@ -120,6 +120,20 @@ def main():
     )
 
     rng_key = random.PRNGKey(args.seed)
+
+    def callback(epoch):
+        returns, _, _ = policy_evaluation_for_mdp(
+            rng_key=random.fold_in(rng_key, epoch),
+            policy=policy,
+            init_obs=mdp.init_obs,
+            dynamics_fn=mdp.dynamics_fn,
+            reward_fn=mdp.reward_fn,
+            num_time_steps=mdp.num_time_steps,
+            num_rollouts=args.num_rollouts,
+        )
+        avg_return = jnp.mean(returns)
+        print(f"Epoch {epoch + 1:3d} | AvgReturn={float(avg_return):.4f}")
+
     rng_key, sub_key = random.split(rng_key)
     policy, _, _ = actor_critic(
         rng_key=sub_key,
@@ -128,6 +142,8 @@ def main():
         critics=critics,
         init_policy=uniform_policy,
         target_critics=target_critics,
+        alpha=args.alpha,
+        temperature=args.temperature,
         num_epochs=args.num_epochs,
         num_episodes=args.num_episodes,
         num_init_episodes=args.num_init_episodes,
@@ -135,30 +151,27 @@ def main():
         num_action_samples=args.num_action_samples,
         buffer_size=args.buffer_size,
         batch_size=args.batch_size,
-        alpha=args.alpha,
-        temperature=args.temperature,
         discount=args.discount,
         actor_lr=args.actor_lr,
         critic_lr=args.critic_lr,
         polyak_lr=args.polyak_lr,
         window_length=args.window_length,
         burn_in_length=args.burn_in_length,
+        callback=callback,
     )
-
     print("\nTraining complete.")
 
-    if args.no_plot:
-        return
-
     rng_key, sub_key = random.split(rng_key)
-    episodes = rollout_policy(
+    _, observations, designs = policy_evaluation_for_mdp(
         rng_key=sub_key,
-        env=mdp,
         policy=policy,
-        num_episodes=args.num_rollouts,
+        init_obs=mdp.init_obs,
+        dynamics_fn=mdp.dynamics_fn,
+        reward_fn=mdp.reward_fn,
+        num_time_steps=mdp.num_time_steps,
+        num_rollouts=args.num_rollouts,
     )
-    # designs[:, 0] is the zero placeholder — drop it for plotting.
-    plot_trajectories(episodes["observations"], episodes["designs"][:, 1:], args.alpha)
+    plot_trajectories(observations, designs)
 
 
 if __name__ == "__main__":

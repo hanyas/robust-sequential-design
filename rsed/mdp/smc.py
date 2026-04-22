@@ -64,8 +64,8 @@ def smc_step(
     rng_key: PRNGKey,
     history: History,
     dynamics_fn: Callable,
-    policy: RecurrentGaussPolicy,
     reward_fn: Callable,
+    policy: RecurrentGaussPolicy,
     temperature: float,
     ess_threshold: float,
     resample_fn: Callable,
@@ -146,8 +146,8 @@ def smc_for_mdp(
     num_particles: int,
     init_obs: Array,
     dynamics_fn: Callable,
-    policy: RecurrentGaussPolicy,
     reward_fn: Callable,
+    policy: RecurrentGaussPolicy,
     temperature: float = 0.1,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
@@ -328,9 +328,12 @@ def score_climbing(
         RecurrentGaussPolicy
             The updated policy module.
     """
-    optimizer = nnx.Optimizer(policy, optax.adam(learning_rate), wrt=nnx.Param)
+    optimizer = nnx.Optimizer(policy, optax.adamw(learning_rate), wrt=nnx.Param)
 
     for epoch in range(num_epochs):
+
+        if callback is not None:
+            callback(epoch, avg_reward)
 
         # --- E-step: SMC forward sweep ---
         rng_key, sub_key = random.split(rng_key, 2)
@@ -340,8 +343,8 @@ def score_climbing(
             num_particles=num_particles,
             init_obs=init_obs,
             dynamics_fn=dynamics_fn,
-            policy=policy,
             reward_fn=reward_fn,
+            policy=policy,
             temperature=temperature,
             ess_threshold=ess_threshold,
             resample_fn=resample_fn,
@@ -366,7 +369,7 @@ def score_climbing(
                 designs=designs,
             )
 
-        if callback is not None:
-            callback(epoch, avg_reward)
+    if callback is not None:
+        callback(epoch, avg_reward)
 
     return policy

@@ -6,10 +6,6 @@ from jax import Array, random
 
 from rsed.types import Likelihood, Prior, PRNGKey, SMCBelief
 
-# ---------------------------------------------------------------------------
-# MCMC targets
-# ---------------------------------------------------------------------------
-
 
 def log_path_likelihood(
     likelihood: Likelihood,
@@ -87,11 +83,6 @@ def gaussian_log_prob(x: Array, mean: Array, step_size: float) -> Array:
     return -0.5 * (quadratic + dim * jnp.log(2.0 * jnp.pi * variance))
 
 
-# ---------------------------------------------------------------------------
-# SMC weights
-# ---------------------------------------------------------------------------
-
-
 def normalize_log_weights(log_weights: Array) -> tuple[Array, Array]:
     log_norm = jax.nn.logsumexp(log_weights, axis=-1, keepdims=True)
     normalized = log_weights - log_norm
@@ -111,11 +102,6 @@ def nominal_log_weights_from_alpha(
     return normalize_log_weights(raw_log_weights)
 
 
-# ---------------------------------------------------------------------------
-# Resampling
-# ---------------------------------------------------------------------------
-
-
 def systematic_resampling(rng_key: PRNGKey, weights: Array) -> Array:
     num_particles = weights.shape[0]
     u = random.uniform(rng_key, ())
@@ -133,11 +119,6 @@ def multinomial_resampling(rng_key: PRNGKey, weights: Array) -> Array:
         shape=(num_particles,),
         p=weights,
     )
-
-
-# ---------------------------------------------------------------------------
-# Weighted statistics
-# ---------------------------------------------------------------------------
 
 
 def weighted_mean(values: Array, weights: Array) -> Array:
@@ -171,11 +152,6 @@ def weighted_quantiles(values: Array, weights: Array, probs: Array) -> Array:
 
     flat_quantiles = jax.vmap(per_batch)(flat_values, flat_weights)
     return flat_quantiles.reshape(batch_shape + (num_dims, probs.shape[0]))
-
-
-# ---------------------------------------------------------------------------
-# Particle expectations
-# ---------------------------------------------------------------------------
 
 
 def _particle_expectation(weights: Array, values: Array) -> Array:

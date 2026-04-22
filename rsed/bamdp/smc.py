@@ -416,6 +416,7 @@ def prepare_belief_data(
 
 def score_climbing(
     rng_key: PRNGKey,
+    num_time_steps: int,
     num_history_particles: int,
     num_belief_particles: int,
     init_obs: Array,
@@ -423,13 +424,12 @@ def score_climbing(
     dynamics_fn: Callable,
     belief_update: Callable,
     reward_fn: Callable,
+    slew_rate: float,
     policy: RecurrentPolicy | BeliefPolicy,
-    num_time_steps: int,
+    temperature: float,
     num_epochs: int,
     batch_size: int,
     learning_rate: float = 3e-4,
-    slew_rate: float = 0.0,
-    temperature: float = 0.1,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
     callback: Callable | None = None,
@@ -475,7 +475,7 @@ def score_climbing(
         resample_fn: Callable
             Resampling function.
         callback: Callable | None
-            Optional fn(epoch, avg_reward) called each epoch.
+            Optional fn(epoch) called each epoch.
 
     Returns:
         RecurrentPolicy
@@ -484,6 +484,9 @@ def score_climbing(
     optimizer = nnx.Optimizer(policy, optax.adam(learning_rate), wrt=nnx.Param)
 
     for epoch in range(num_epochs):
+
+        if callback is not None:
+            callback(epoch)
 
         rng_key, sub_key = random.split(rng_key)
         history, beliefs = smc_for_bamdp(
@@ -502,8 +505,6 @@ def score_climbing(
             ess_threshold=ess_threshold,
             resample_fn=resample_fn,
         )
-
-        avg_reward = jnp.mean(jnp.sum(history.rewards, axis=0))
 
         rng_key, sub_key = random.split(rng_key)
         traced_particles, traced_beliefs = backward_tracing(
@@ -542,7 +543,7 @@ def score_climbing(
                     observations=all_observations[batch_idx],
                 )
 
-        if callback is not None:
-            callback(epoch, avg_reward)
+    if callback is not None:
+        callback(epoch)
 
     return policy

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 from functools import partial
-from typing import Any, TypeVar
+from typing import Any, Callable, TypeVar
 
 import jax
 import jax.numpy as jnp
@@ -185,3 +185,187 @@ def robust_info_gain_increment(
     log_potential = log_E_alpha_f_alpha / alpha - log_E_nom_f
 
     return log_increment, log_potential
+
+
+def policy_evaluation_for_mdp(
+    rng_key: PRNGKey,
+    policy: Any,
+    init_obs: Array,
+    dynamics_fn: Callable,
+    reward_fn: Callable,
+    num_time_steps: int,
+    num_rollouts: int,
+    stochastic: bool = False,
+) -> tuple[Array, Array, Array]:
+    """Roll out ``num_rollouts`` parallel trajectories under a recurrent policy.
+
+    The rollouts are batched directly: the initial carry, design, and
+    observation are broadcast along a leading axis and the scan advances all
+    trajectories in lockstep. ``dynamics_fn`` and ``reward_fn`` are expected
+    to broadcast over that axis.
+
+    Args:
+        rng_key: PRNGKey
+            Random key.
+        policy: Any
+            Recurrent policy exposing
+            ``mean(carry, observation, design) -> (next_carry, design)`` and
+            ``sample(rng_key, carry, observation, design) -> (next_carry, design, _)``.
+        init_obs: Array
+            Initial observation, shape ``(obs_dim,)``.
+        dynamics_fn: Callable
+            ``(rng_keys, observations, designs) -> next_observations``, batched
+            over the leading axis.
+        reward_fn: Callable
+            ``(observations, designs) -> rewards``, batched over the leading axis.
+        num_time_steps: int
+            Trajectory length T.
+        num_rollouts: int
+            Number of parallel trajectories.
+        stochastic: bool
+            If True, sample designs from the policy; otherwise use its mean.
+
+    Returns:
+        tuple[Array, Array, Array]
+            (returns, observations, designs) with shapes
+            ``(num_rollouts,)``, ``(num_rollouts, T+1, obs_dim)``,
+            ``(num_rollouts, T, design_dim)``.
+    """
+    init_carry = policy.reset(num_rollouts)
+    init_design = jnp.zeros((num_rollouts, policy.dim))
+    init_obs_batch = jnp.broadcast_to(init_obs, (num_rollouts, *init_obs.shape))
+
+    def step(carry, step_key):
+        obs, policy_carry, prev_design = carry
+
+        policy_key, dyn_key = random.split(step_key)
+        next_carry, design_sample, design_mean = policy.sample(policy_key, policy_carry, obs, prev_design)
+        design = jax.lax.select(stochastic, design_sample, design_mean)
+
+        reward = reward_fn(obs, design)
+        dyn_keys = random.split(dyn_key, num_rollouts)
+        next_obs = dynamics_fn(dyn_keys, obs, design)
+        return (next_obs, next_carry, design), (obs, design, reward)
+
+    step_keys = random.split(rng_key, num_time_steps)
+    (last_obs, _, _), (all_obs, all_designs, all_rewards) = jax.lax.scan(
+        f=step,
+        init=(init_obs_batch, init_carry, init_design),
+        xs=step_keys,
+    )
+
+    returns = jnp.sum(all_rewards, axis=0)
+    observations = jnp.swapaxes(append_tree(all_obs, last_obs), 0, 1)
+    designs = jnp.swapaxes(all_designs, 0, 1)
+    return returns, observations, designs
+
+
+def policy_evaluation_for_bamdp(
+    rng_key: PRNGKey,
+    policy: Any,
+    init_obs: Array,
+    dynamics_fn: Callable,
+    reward_fn: Callable,
+    init_belief: Callable,
+    belief_update: Callable,
+    num_time_steps: int,
+    num_rollouts: int,
+    num_belief_particles: int,
+    stochastic: bool = False,
+) -> tuple[Array, Array, Array]:
+    """Roll out ``num_rollouts`` parallel trajectories under a POMDP policy.
+
+    Dispatches on the policy type: a ``RecurrentGaussPolicy`` is rolled out
+    by carrying its GRU state, while a ``BeliefGaussPolicy`` is rolled out
+    by conditioning on the per-rollout SMC belief. In both cases an SMC
+    belief is tracked per rollout via ``init_belief`` and ``belief_update``
+    so that the BA-MDP ``reward_fn`` (which depends on the belief) can be
+    evaluated along the trajectory. ``dynamics_fn`` is evaluated on the true
+    system and must broadcast over the leading rollout axis.
+
+    Args:
+        rng_key: PRNGKey
+            Random key.
+        policy: Any
+            Either a ``RecurrentGaussPolicy`` or a ``BeliefGaussPolicy``.
+        init_obs: Array
+            Initial observation, shape ``(obs_dim,)``.
+        dynamics_fn: Callable
+            ``(rng_keys, observations, designs) -> next_observations``, batched
+            over the leading rollout axis.
+        reward_fn: Callable
+            ``(next_obs, belief, obs, design) -> reward``, evaluated on a
+            single rollout; batched internally via ``vmap``.
+        init_belief: Callable
+            ``(rng_key, num_particles) -> SMCBelief``.
+        belief_update: Callable
+            ``(rng_key, belief, observations, designs, time_index) -> belief``.
+        num_time_steps: int
+            Trajectory length T.
+        num_rollouts: int
+            Number of parallel trajectories.
+        num_belief_particles: int
+            Number of particles per rollout's belief.
+        stochastic: bool
+            If True, sample designs from the policy; otherwise use its mean.
+
+    Returns:
+        tuple[Array, Array, Array]
+            (returns, observations, designs) with shapes
+            ``(num_rollouts,)``, ``(num_rollouts, T+1, obs_dim)``, and
+            ``(num_rollouts, T, design_dim)``.
+    """
+    from rsed.policy import RecurrentGaussPolicy
+
+    is_recurrent = isinstance(policy, RecurrentGaussPolicy)
+
+    obs_dim = init_obs.shape[-1]
+    design_dim = policy.dim
+    init_obs_batch = jnp.broadcast_to(init_obs, (num_rollouts, *init_obs.shape))
+
+    rng_key, init_key = random.split(rng_key)
+    init_keys = random.split(init_key, num_rollouts)
+    beliefs = jax.vmap(init_belief, in_axes=(0, None))(init_keys, num_belief_particles)
+
+    obs_cache = jnp.zeros((num_rollouts, num_time_steps + 1, obs_dim)).at[:, 0].set(init_obs_batch)
+    design_cache = jnp.zeros((num_rollouts, num_time_steps, design_dim))
+
+    batched_reward_fn = jax.vmap(reward_fn)
+    batched_belief_update = jax.vmap(belief_update, in_axes=(0, 0, 0, 0, None))
+
+    init_carry = policy.reset(num_rollouts) if is_recurrent else None
+    init_design = jnp.zeros((num_rollouts, design_dim))
+
+    def step(carry, step_key):
+        obs, policy_carry, prev_design, beliefs, obs_cache, design_cache, t = carry
+
+        policy_key, dyn_key, upd_key = random.split(step_key, 3)
+        if is_recurrent:
+            next_carry, design_sample, design_mean = policy.sample(
+                policy_key, policy_carry, obs, prev_design
+            )
+        else:
+            _, design_sample, design_mean = policy.sample(policy_key, beliefs, obs)
+            next_carry = None
+        design = jax.lax.select(stochastic, design_sample, design_mean)
+
+        dyn_keys = random.split(dyn_key, num_rollouts)
+        next_obs = dynamics_fn(dyn_keys, obs, design)
+
+        reward = batched_reward_fn(next_obs, beliefs, obs, design)
+
+        obs_cache = obs_cache.at[:, t + 1].set(next_obs)
+        design_cache = design_cache.at[:, t].set(design)
+
+        upd_keys = random.split(upd_key, num_rollouts)
+        next_beliefs = batched_belief_update(upd_keys, beliefs, obs_cache, design_cache, t + 1)
+        return (next_obs, next_carry, design, next_beliefs, obs_cache, design_cache, t + 1), reward
+
+    step_keys = random.split(rng_key, num_time_steps)
+    (_, _, _, _, obs_cache, design_cache, _), all_rewards = jax.lax.scan(
+        f=step,
+        init=(init_obs_batch, init_carry, init_design, beliefs, obs_cache, design_cache, 0),
+        xs=step_keys,
+    )
+    returns = jnp.sum(all_rewards, axis=0)
+    return returns, obs_cache, design_cache
