@@ -68,7 +68,7 @@ def smc_step(
     belief: SMCBelief,
     dynamics_fn: Callable,
     policy: RecurrentPolicy | BeliefPolicy,
-    belief_update: Callable,
+    belief_fn: Callable,
     reward_fn: Callable,
     slew_rate: float,
     temperature: float,
@@ -91,7 +91,7 @@ def smc_step(
             (rng_key, belief, observation, design) -> next_observation.
         policy: RecurrentPolicy
             Recurrent design policy.
-        belief_update: Callable
+        belief_fn: Callable
             IBIS step (reweight, conditionally resample+move).
         reward_fn: Callable
             (next_observation, belief, observation, design) -> scalar.
@@ -146,18 +146,18 @@ def smc_step(
 
     rng_key, sub_key = random.split(rng_key)
     pred_keys = random.split(sub_key, num_history_particles)
-    next_observations = jax.vmap(dynamics_fn)(
-        rng_key=pred_keys,
-        belief=belief,
-        obs=particles.observations,
-        design=designs,
+    next_observations = dynamics_fn(
+        pred_keys,
+        belief,
+        particles.observations,
+        designs,
     )
 
-    rewards = jax.vmap(reward_fn)(
-        next_obs=next_observations,
-        belief=belief,
-        obs=particles.observations,
-        design=designs,
+    rewards = reward_fn(
+        next_observations,
+        belief,
+        particles.observations,
+        designs,
     )
     slew = jax.vmap(jnp.dot)(designs - particles.designs, designs - particles.designs)
 
@@ -176,7 +176,7 @@ def smc_step(
     per_particle_obs = jnp.transpose(next_cache.observations, (1, 0, 2))
     per_particle_designs = jnp.transpose(next_cache.designs, (1, 0, 2))
 
-    next_belief = jax.vmap(belief_update, in_axes=(0, 0, 0, 0, None))(
+    next_belief = belief_fn(
         update_keys,
         belief,
         per_particle_obs,
@@ -208,7 +208,7 @@ def smc_for_bamdp(
     init_belief: Callable,
     dynamics_fn: Callable,
     policy: RecurrentPolicy,
-    belief_update: Callable,
+    belief_fn: Callable,
     reward_fn: Callable,
     slew_rate: float = 0.0,
     temperature: float = 0.1,
@@ -234,7 +234,7 @@ def smc_for_bamdp(
             (rng_key, belief, observation, design) -> next_observation.
         policy: RecurrentPolicy
             Recurrent design policy (frozen during the sweep).
-        belief_update: Callable
+        belief_fn: Callable
             IBIS step (reweight, conditionally resample+move).
         reward_fn: Callable
             (next_observation, belief, observation, design) -> scalar.
@@ -294,7 +294,7 @@ def smc_for_bamdp(
             belief=belief,
             dynamics_fn=dynamics_fn,
             policy=policy,
-            belief_update=belief_update,
+            belief_fn=belief_fn,
             reward_fn=reward_fn,
             slew_rate=slew_rate,
             temperature=temperature,
@@ -422,7 +422,7 @@ def score_climbing(
     init_obs: Array,
     init_belief: Callable,
     dynamics_fn: Callable,
-    belief_update: Callable,
+    belief_fn: Callable,
     reward_fn: Callable,
     slew_rate: float,
     policy: RecurrentPolicy | BeliefPolicy,
@@ -458,7 +458,7 @@ def score_climbing(
             (rng_key, num_particles) -> SMCBelief.
         dynamics_fn: Callable
             (rng_key, belief, observation, design) -> next_observation.
-        belief_update: Callable
+        belief_fn: Callable
             IBIS step (reweight, conditionally resample+move).
         reward_fn: Callable
             (next_observation, belief, observation, design) -> scalar.
@@ -498,7 +498,7 @@ def score_climbing(
             init_belief=init_belief,
             dynamics_fn=dynamics_fn,
             policy=policy,
-            belief_update=belief_update,
+            belief_fn=belief_fn,
             reward_fn=reward_fn,
             slew_rate=slew_rate,
             temperature=temperature,
