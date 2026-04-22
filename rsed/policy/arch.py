@@ -12,7 +12,6 @@ from flax import nnx
 from jax import Array
 
 
-
 class MLP(nnx.Module):
     """Feed-forward network with ReLU activations."""
 
@@ -255,100 +254,54 @@ class HistoryEncoder(nnx.Module):
         return self.cell_sizes[-1]
 
 
-class MultiheadAttentionBlock(nnx.Module):
-    """Single cross-attention block with a residual MLP and layer normalisation."""
+class SetAttentionBlock(nnx.Module):
+    """Pre-norm self-attention block over a set of feature vectors.
+
+    Applies layer-normalised multihead self-attention with a residual connection,
+    followed by a layer-normalised row-wise feedforward with another residual.
+    The feedforward is a single ``Linear + ReLU``, matching the ``rFF`` used in
+    the Set Transformer reference implementation (Lee et al., 2019).
+    """
 
     def __init__(
         self,
-        q_dim: int,
-        kv_dim: int,
         hidden_dim: int,
         num_heads: int,
-        mlp_hidden: Sequence[int],
         *,
         rngs: nnx.Rngs,
     ):
-        """Build the attention, layer norms, and residual MLP.
+        """Build the self-attention, layer norms, and row-wise feedforward.
 
         Args:
-            q_dim: int
-                Query feature dimensionality.
-            kv_dim: int
-                Key/value feature dimensionality.
             hidden_dim: int
                 Feature dimension for queries, keys, values, and the output.
             num_heads: int
                 Number of attention heads.
-            mlp_hidden: Sequence[int]
-                Widths of the residual MLP hidden layers.
             rngs: nnx.Rngs
                 Parameter RNG keys.
         """
+        self.norm1 = nnx.LayerNorm(hidden_dim, rngs=rngs)
         self.attention = nnx.MultiHeadAttention(
             num_heads=num_heads,
-            in_features=q_dim,
-            in_kv_features=kv_dim,
+            in_features=hidden_dim,
             qkv_features=hidden_dim,
             out_features=hidden_dim,
             decode=False,
             rngs=rngs,
         )
-        self.norm1 = nnx.LayerNorm(hidden_dim, rngs=rngs)
-        self.mlp = MLP(
-            in_dim=hidden_dim,
-            hidden_sizes=mlp_hidden,
-            out_dim=hidden_dim,
-            rngs=rngs,
-        )
         self.norm2 = nnx.LayerNorm(hidden_dim, rngs=rngs)
-
-    def __call__(self, query: Array, key_value: Array) -> Array:
-        att = self.attention(inputs_q=query, inputs_k=key_value, inputs_v=key_value)
-        x = self.norm1(query + att)
-        y = self.mlp(x)
-        return self.norm2(x + y)
-
-
-class SetAttentionBlock(nnx.Module):
-    """Self-attention block over a set of feature vectors."""
-
-    def __init__(
-        self,
-        hidden_dim: int,
-        num_heads: int,
-        mlp_hidden: Sequence[int],
-        *,
-        rngs: nnx.Rngs,
-    ):
-        """Build the self-attention block.
-
-        Args:
-            hidden_dim: int
-                Feature dimension.
-            num_heads: int
-                Number of attention heads.
-            mlp_hidden: Sequence[int]
-                Widths of the residual MLP hidden layers.
-            rngs: nnx.Rngs
-                Parameter RNG keys.
-        """
-        self.mab = MultiheadAttentionBlock(
-            q_dim=hidden_dim,
-            kv_dim=hidden_dim,
-            hidden_dim=hidden_dim,
-            num_heads=num_heads,
-            mlp_hidden=mlp_hidden,
-            rngs=rngs,
-        )
+        self.ff = nnx.Linear(hidden_dim, hidden_dim, rngs=rngs)
 
     def __call__(self, x: Array) -> Array:
-        return self.mab(x, x)
+        x = x + self.attention(self.norm1(x))
+        x = x + nnx.relu(self.ff(self.norm2(x)))
+        return x
 
 
 class BeliefEncoder(nnx.Module):
-    """Lightweight attention encoder for SMC belief states.
+    """Set-Transformer encoder for SMC belief states.
 
-    Projects particles through a single set-attention block, then aggregates
+    Projects particles through a stack of set-attention blocks, then aggregates
     with both alpha-tilted and nominal weighted pools. The concatenated pool
     is mapped to ``out_dim`` by a single linear projection.
     """
@@ -358,23 +311,22 @@ class BeliefEncoder(nnx.Module):
         particle_dim: int,
         hidden_dim: int,
         num_heads: int,
-        mlp_hidden: Sequence[int],
+        num_blocks: int,
         out_dim: int,
         *,
         rngs: nnx.Rngs,
     ):
-        """Build the input projection, set-attention block, and output projection.
+        """Build the input projection, set-attention stack, and output projection.
 
         Args:
             particle_dim: int
                 Dimensionality of each particle (theta-dim).
             hidden_dim: int
-                Feature dimension of the attention block.
+                Feature dimension of the attention blocks.
             num_heads: int
                 Number of attention heads.
-            mlp_hidden: Sequence[int]
-                Widths of the residual MLP hidden layers inside the
-                set-attention block.
+            num_blocks: int
+                Number of stacked set-attention blocks.
             out_dim: int
                 Dimensionality of the output encoding.
             rngs: nnx.Rngs
@@ -385,12 +337,18 @@ class BeliefEncoder(nnx.Module):
         self.out_dim = out_dim
 
         self.in_proj = nnx.Linear(particle_dim, hidden_dim, rngs=rngs)
-        self.block = SetAttentionBlock(
-            hidden_dim=hidden_dim,
-            num_heads=num_heads,
-            mlp_hidden=mlp_hidden,
-            rngs=rngs,
-        )
+
+        blocks = [
+            SetAttentionBlock(
+                hidden_dim=hidden_dim,
+                num_heads=num_heads,
+                rngs=rngs,
+            )
+            for _ in range(num_blocks)
+        ]
+        self.blocks = nnx.List(blocks)
+        self.final_norm = nnx.LayerNorm(hidden_dim, rngs=rngs)
+
         self.out_proj = nnx.Linear(2 * hidden_dim, out_dim, rngs=rngs)
 
     def __call__(
@@ -414,7 +372,9 @@ class BeliefEncoder(nnx.Module):
                 Encodings, shape (B, out_dim).
         """
         x = self.in_proj(particles)
-        x = self.block(x)
+        for block in self.blocks:
+            x = block(x)
+        x = self.final_norm(x)
 
         alpha_pool = jnp.einsum("bmd,bm->bd", x, alpha_weights)
         nominal_pool = jnp.einsum("bmd,bm->bd", x, nominal_weights)
