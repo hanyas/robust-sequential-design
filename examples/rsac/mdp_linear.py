@@ -48,25 +48,26 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--num-time-steps", type=int, default=100)
-    p.add_argument("--num-rollouts", type=int, default=1024)
 
-    p.add_argument("--alpha", type=float, default=0.0)
+    p.add_argument("--alpha", type=float, default=0.1)
     p.add_argument("--discount", type=float, default=0.99)
     p.add_argument("--entropy-mult", type=float, default=0.2)
 
-    p.add_argument("--num-epochs", type=int, default=25)
-    p.add_argument("--num-episodes", type=int, default=32)
+    p.add_argument("--num-epochs", type=int, default=100)
+    p.add_argument("--num-episodes", type=int, default=16)
     p.add_argument("--num-init-episodes", type=int, default=100)
-    p.add_argument("--num-gradient-steps", type=int, default=400)
+    p.add_argument("--num-gradient-steps", type=int, default=32)
     p.add_argument("--num-action-samples", type=int, default=4)
     p.add_argument("--batch-size", type=int, default=64)
     p.add_argument("--buffer-size", type=int, default=500)
+    p.add_argument("--eval-every", type=int, default=10)
+    p.add_argument("--num-rollouts", type=int, default=1024)
 
     p.add_argument("--actor-lr", type=float, default=3e-4)
-    p.add_argument("--critic-lr", type=float, default=3e-4)
+    p.add_argument("--critic-lr", type=float, default=1e-3)
     p.add_argument("--polyak-lr", type=float, default=0.005)
     p.add_argument("--window-length", type=int, default=25)
-    p.add_argument("--burn-in-length", type=int, default=0)
+    p.add_argument("--burn-in-length", type=int, default=10)
 
     p.add_argument("--encoder-hidden", type=int, nargs="+", default=(256, 256))
     p.add_argument("--cell-sizes", type=int, nargs="+", default=(64, 64))
@@ -122,6 +123,8 @@ def main():
     rng_key = random.PRNGKey(args.seed)
 
     def callback(epoch):
+        if epoch % args.eval_every != 0:
+            return
         returns, _, _ = policy_evaluation_for_mdp(
             rng_key=random.fold_in(rng_key, epoch),
             policy=policy,
@@ -135,7 +138,7 @@ def main():
         print(f"Epoch {epoch + 1:3d} | AvgReturn={float(avg_return):.4f}")
 
     rng_key, sub_key = random.split(rng_key)
-    policy, _, _ = actor_critic(
+    policy = actor_critic(
         rng_key=sub_key,
         env=mdp,
         policy=policy,
