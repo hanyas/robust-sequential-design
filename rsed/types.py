@@ -38,15 +38,15 @@ class Likelihood(Protocol):
         self,
         rng_key: PRNGKey,
         theta: Array,
-        obs: Array,
+        observations: Array,
         design: Array,
     ) -> Array: ...
 
     def log_prob(
         self,
-        next_obs: Array,
+        next_observations: Array,
         theta: Array,
-        obs: Array,
+        observations: Array,
         design: Array,
     ) -> Array: ...
 
@@ -64,7 +64,7 @@ class GaussianLikelihood(Likelihood, Protocol):
 
     def statistics(
         self,
-        obs: Array,
+        observations: Array,
         design: Array,
     ) -> tuple[Array, Array, Array]: ...
 
@@ -73,7 +73,7 @@ class GaussianLikelihood(Likelihood, Protocol):
 class Task(Protocol):
     r"""Reward/objective over (obs, design)."""
 
-    def reward_fn(self, obs: Array, design: Array) -> Array: ...
+    def reward_fn(self, observations: Array, design: Array) -> Array: ...
 
 
 class SMCBelief(NamedTuple):
