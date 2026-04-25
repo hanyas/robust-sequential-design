@@ -17,38 +17,37 @@ from jax.scipy.special import logsumexp
 
 from rsed.buffer import EpisodeBatch, EpisodeReplayBuffer
 from rsed.critic import Critic
-from rsed.envs import BAMDP
 from rsed.policy import Policy
-from rsed.types import PRNGKey
+from rsed.types import BAMDPReward, BeliefDynamics, PRNGKey
 from rsed.utils import prepend_tree
 
 
-def exp_transform(v: Array, eta_alpha: float) -> Array:
+def exp_transform(v: Array, risk_param: float) -> Array:
     """Apply the exponential utility transform T_eta.
 
     Args:
         v: Array
             Input values.
-        eta_alpha: float
-            Risk parameter (eta_alpha = (alpha - 1) / alpha). 0 returns
+        risk_param: float
+            Risk parameter (risk_param = (alpha - 1) / alpha). 0 returns
             ``v`` unchanged.
 
     Returns:
         Array
             Transformed values, same shape as ``v``.
     """
-    if eta_alpha == 0.0:
+    if risk_param == 0.0:
         return v
-    return jnp.expm1(eta_alpha * v) / eta_alpha
+    return jnp.expm1(risk_param * v) / risk_param
 
 
-def soft_value(Y: Array, eta_alpha: float) -> Array:
+def soft_value(Y: Array, risk_param: float) -> Array:
     """Sample estimate of the soft value ``V(h)`` from per-sample surrogates.
 
     Args:
         Y: Array
             Per-sample surrogate values, shape (M, ...).
-        eta_alpha: float
+        risk_param: float
             Risk parameter.
 
     Returns:
@@ -56,34 +55,30 @@ def soft_value(Y: Array, eta_alpha: float) -> Array:
             Soft value estimate, shape (...).
     """
     M = Y.shape[0]
-    if eta_alpha == 0.0:
+    if risk_param == 0.0:
         return jnp.mean(Y, axis=0)
-    return (logsumexp(eta_alpha * Y, axis=0) - jnp.log(M)) / eta_alpha
+    return (logsumexp(risk_param * Y, axis=0) - jnp.log(M)) / risk_param
 
 
 @partial(
     nnx.jit,
     static_argnames=(
-        "init_belief",
-        "dynamics_fn",
-        "belief_fn",
         "reward_fn",
         "num_time_steps",
-        "num_belief_particles",
         "num_episodes",
+        "stochastic",
     ),
 )
-def policy_execute(
+def execute_policy(
     rng_key: PRNGKey,
     policy: Policy,
     init_obs: Array,
-    init_belief: Callable,
-    dynamics_fn: Callable,
-    belief_fn: Callable,
-    reward_fn: Callable,
+    dynamics: BeliefDynamics,
+    reward_fn: BAMDPReward,
+    alpha: float,
     num_time_steps: int,
-    num_belief_particles: int,
     num_episodes: int,
+    stochastic: bool = True,
 ) -> dict:
     """Roll out ``num_episodes`` parallel BA-MDP episodes under ``policy``.
 
@@ -97,21 +92,18 @@ def policy_execute(
         policy: Policy
             Sampler used at every step.
         init_obs: Array
-            Initial observation.
-        init_belief: Callable
-            Function to construct the initial belief cloud.
-        dynamics_fn: Callable
-            Function to compute next observations.
-        reward_fn: Callable
-            Function to compute per-step log-potentials.
-        belief_fn: Callable
-            Function to advance the belief cloud.
+            Initial observation, shape ``(obs_dim,)``.
+        dynamics: BeliefDynamics
+            Belief-conditioned transition providing ``sample`` /
+            ``init_belief`` / ``update_belief``.
+        reward_fn: BAMDPReward
+            ``reward_fn(next_obs, alpha, belief, obs, design) -> reward``.
+        alpha: float
+            Robustness parameter threaded into ``dynamics`` and ``reward_fn``.
         num_time_steps: int
             Number of time steps per episode.
         num_episodes: int
             Number of parallel episodes (N).
-        num_belief_particles: int
-            Number of inner belief particles per episode (M).
 
     Returns:
         dict
@@ -126,18 +118,19 @@ def policy_execute(
 
         policy_key, dynamics_key, belief_key = random.split(step_key, 3)
 
-        next_policy_carry, design, _ = policy.sample(policy_key, policy_carry, obs, prev_design)
+        next_policy_carry, design_sample, design_mean = policy.sample(policy_key, policy_carry, obs, prev_design)
+        design = jnp.where(stochastic, design_sample, design_mean)
 
         dyn_keys = random.split(dynamics_key, num_episodes)
-        next_obs = dynamics_fn(dyn_keys, belief, obs, design)
-        reward = reward_fn(next_obs, belief, obs, design)
+        next_obs = dynamics.sample(dyn_keys, alpha, belief, obs, design)
+        reward = reward_fn(next_obs, alpha, belief, obs, design)
 
         time_index = t + 1
         next_obs_cache = obs_cache.at[:, time_index].set(next_obs)
         next_design_cache = design_cache.at[:, t].set(design)
 
         belief_keys = random.split(belief_key, num_episodes)
-        next_belief = belief_fn(belief_keys, belief, next_obs_cache, next_design_cache, time_index)
+        next_belief = dynamics.update_belief(belief_keys, alpha, belief, next_obs_cache, next_design_cache, time_index)
 
         next_carry = (
             next_policy_carry,
@@ -154,7 +147,7 @@ def policy_execute(
 
     rng_key, init_key = random.split(rng_key)
     belief_keys = random.split(init_key, num_episodes)
-    beliefs = jax.vmap(init_belief, in_axes=(0, None))(belief_keys, num_belief_particles)
+    beliefs = jax.vmap(dynamics.init_belief)(belief_keys)
 
     init_obs_batch = jnp.broadcast_to(init_obs, (num_episodes, obs_dim))
     init_design = jnp.zeros((num_episodes, design_dim))
@@ -230,7 +223,7 @@ def target_values(
         target_critics: Critic
             Target critic ensemble providing the bootstrap Q-values.
         batch: EpisodeBatch
-            Sampled window. ``batch.rewards`` holds per-step log-potentials.
+            Sampled window. ``batch.rewards`` holds per-step robust info-gain increments g_t^alpha.
         discount: float
             Reward discount factor gamma.
         num_action_samples: int
@@ -374,12 +367,15 @@ def polyak_update(
 
 def initialize_buffer(
     rng_key: PRNGKey,
-    env: BAMDP,
     init_policy: Policy,
+    init_obs: Array,
+    dynamics: BeliefDynamics,
+    reward_fn: BAMDPReward,
+    alpha: float,
+    num_time_steps: int,
     *,
     buffer_size: int,
     num_episodes: int,
-    num_belief_particles: int,
     window_length: int = 0,
     burn_in_length: int = 0,
 ) -> tuple[EpisodeReplayBuffer, np.random.Generator]:
@@ -389,16 +385,20 @@ def initialize_buffer(
         rng_key: PRNGKey
             Random key. Consumed for both the warm-start rollout and the
             numpy generator used by the buffer's sampling.
-        env: BAMDP
-            Environment to roll out in.
         init_policy: Policy
             Sampler used for the warm-start rollout.
+        init_obs: Array
+            Initial observation, shape ``(obs_dim,)``.
+        dynamics: BeliefDynamics
+            Belief-conditioned transition object.
+        reward_fn: BAMDPReward
+            ``reward_fn(next_obs, belief, obs, design) -> reward``.
+        num_time_steps: int
+            Trajectory length T.
         buffer_size: int
             Replay-buffer capacity in episodes.
         num_episodes: int
             Parallel episodes collected before training.
-        num_belief_particles: int
-            Inner belief particles per episode (M).
         window_length: int
             L, size of the loss-contributing tail of each sample. Pass 0 or
             ``num_time_steps`` for full-episode training.
@@ -412,9 +412,9 @@ def initialize_buffer(
     """
     buffer = EpisodeReplayBuffer(
         capacity=buffer_size,
-        num_time_steps=env.num_time_steps,
-        obs_dim=env.obs_dim,
-        design_dim=env.design_dim,
+        num_time_steps=num_time_steps,
+        obs_dim=dynamics.obs_dim,
+        design_dim=dynamics.design_dim,
         window_length=window_length,
         burn_in_length=burn_in_length,
     )
@@ -422,24 +422,22 @@ def initialize_buffer(
     rng_key, np_sub = random.split(rng_key)
     np_rng = np.random.default_rng(int(random.randint(np_sub, (), 0, 2**31 - 1)))
 
-    init_episodes = policy_execute(
+    init_episodes = execute_policy(
         rng_key=rng_key,
         policy=init_policy,
-        init_obs=env.init_obs,
-        init_belief=env.init_belief,
-        dynamics_fn=env.dynamics_fn,
-        reward_fn=env.reward_fn,
-        belief_fn=env.belief_fn,
-        num_time_steps=env.num_time_steps,
+        init_obs=init_obs,
+        dynamics=dynamics,
+        reward_fn=reward_fn,
+        alpha=alpha,
+        num_time_steps=num_time_steps,
         num_episodes=num_episodes,
-        num_belief_particles=num_belief_particles,
     )
     buffer.push(init_episodes)
     return buffer, np_rng
 
 
 @partial(nnx.jit, static_argnames=("eta_alpha",))
-def critic_update(
+def update_critic(
     critics: Critic,
     critic_opt: nnx.Optimizer,
     batch: EpisodeBatch,
@@ -474,8 +472,8 @@ def critic_update(
     return loss, hidden
 
 
-@partial(nnx.jit, static_argnames=("num_action_samples", "eta_alpha", "entropy_mult"))
-def policy_update(
+@partial(nnx.jit, static_argnames=("num_action_samples", "risk_param", "entropy_mult"))
+def update_policy(
     rng_key: PRNGKey,
     policy: Policy,
     actor_opt: nnx.Optimizer,
@@ -483,7 +481,7 @@ def policy_update(
     batch: EpisodeBatch,
     hidden: Array,
     *,
-    eta_alpha: float,
+    risk_param: float,
     entropy_mult: float,
     num_action_samples: int,
 ) -> Array:
@@ -501,7 +499,7 @@ def policy_update(
         batch: EpisodeBatch
             Sampled window.
         hidden: Array
-            Stop-gradient'd critic hidden states from ``critic_update``.
+            Stop-gradient'd critic hidden states from ``update_critic``.
         num_action_samples: int
             Number of samples per state (M).
         eta_alpha: float
@@ -521,7 +519,7 @@ def policy_update(
             critics=c,
             batch=batch,
             hidden=hidden,
-            eta_alpha=eta_alpha,
+            risk_param=risk_param,
             entropy_mult=entropy_mult,
             num_action_samples=num_action_samples,
         )
@@ -550,7 +548,7 @@ def _combined_loss(
     batch: EpisodeBatch,
     target_key: PRNGKey,
     actor_key: PRNGKey,
-    eta_alpha: float,
+    risk_param: float,
     entropy_mult: float,
     discount: float,
     num_action_samples: int,
@@ -575,36 +573,32 @@ def _combined_loss(
 
     h_actor_next_sg = jax.lax.stop_gradient(h_actor_all[1:])
     dist_next, _ = policy._dist(h_actor_next_sg)
-    u_next, log_pi_next = dist_next.sample_and_log_prob(
-        seed=target_key, sample_shape=(num_action_samples,)
-    )
+    u_next, log_pi_next = dist_next.sample_and_log_prob(seed=target_key, sample_shape=(num_action_samples,))
     u_next_sg = jax.lax.stop_gradient(u_next)
     log_pi_next_sg = jax.lax.stop_gradient(log_pi_next)
     q_all_next = target_critics.evaluate_ensemble_batched(h_target_all[1:], u_next_sg)
     q_min_next = jnp.min(q_all_next, axis=0)
     Y_next = q_min_next - entropy_mult * log_pi_next_sg
-    V_next = soft_value(Y_next, eta_alpha)
+    V_next = soft_value(Y_next, risk_param)
     td = batch.rewards + discount * batch.continuation * V_next
-    targets = jax.lax.stop_gradient(exp_transform(td, eta_alpha))
+    targets = jax.lax.stop_gradient(exp_transform(td, risk_param))
 
     h_curr = h_crit_all[:-1]
     designs_curr = batch.designs[1:]
     q_all = critics.evaluate_ensemble(h_curr, designs_curr)
-    pred = exp_transform(q_all, eta_alpha)
+    pred = exp_transform(q_all, risk_param)
     sq = (pred - targets[None, :, :]) ** 2
     critic_loss_val = _masked_mean(sq, batch.loss_mask)
 
     critics_det = _detach_module(critics)
     h_actor = h_actor_all[:-1]
     dist, _ = policy._dist(h_actor)
-    u_cur, log_pi_cur = dist.sample_and_log_prob(
-        seed=actor_key, sample_shape=(num_action_samples,)
-    )
+    u_cur, log_pi_cur = dist.sample_and_log_prob(seed=actor_key, sample_shape=(num_action_samples,))
     h_crit_sg = jax.lax.stop_gradient(h_crit_all[:-1])
     q_all_cur = critics_det.evaluate_ensemble_batched(h_crit_sg, u_cur)
     q_min_cur = jnp.min(q_all_cur, axis=0)
     Y_cur = q_min_cur - entropy_mult * log_pi_cur
-    actor_loss_val = -_masked_mean(exp_transform(Y_cur, eta_alpha), batch.loss_mask)
+    actor_loss_val = -_masked_mean(exp_transform(Y_cur, risk_param), batch.loss_mask)
 
     total = critic_loss_val + actor_loss_val
     return total, (critic_loss_val, actor_loss_val)
@@ -612,7 +606,7 @@ def _combined_loss(
 
 @partial(
     nnx.jit,
-    static_argnames=("eta_alpha", "entropy_mult", "discount", "num_action_samples", "polyak_lr"),
+    static_argnames=("risk_param", "entropy_mult", "discount", "num_action_samples", "polyak_lr"),
 )
 def actor_critic_step_combined(
     rng_key: PRNGKey,
@@ -623,7 +617,7 @@ def actor_critic_step_combined(
     critic_opt: nnx.Optimizer,
     batch: EpisodeBatch,
     *,
-    eta_alpha: float,
+    risk_param: float,
     entropy_mult: float,
     discount: float,
     num_action_samples: int,
@@ -647,15 +641,15 @@ def actor_critic_step_combined(
             batch=batch,
             target_key=target_key,
             actor_key=actor_key,
-            eta_alpha=eta_alpha,
+            risk_param=risk_param,
             entropy_mult=entropy_mult,
             discount=discount,
             num_action_samples=num_action_samples,
         )
 
-    (_, _), (policy_grads, critic_grads) = nnx.value_and_grad(
-        _loss, argnums=(0, 1), has_aux=True
-    )(policy, critics, target_critics)
+    (_, _), (policy_grads, critic_grads) = nnx.value_and_grad(_loss, argnums=(0, 1), has_aux=True)(
+        policy, critics, target_critics
+    )
 
     critic_opt.update(critics, critic_grads)
     actor_opt.update(policy, policy_grads)
@@ -672,7 +666,10 @@ def actor_critic_step_combined(
 
 def actor_critic(
     rng_key: PRNGKey,
-    env: BAMDP,
+    num_time_steps: int,
+    init_obs: Array,
+    dynamics: BeliefDynamics,
+    reward_fn: BAMDPReward,
     policy: Policy,
     critics: Critic,
     init_policy: Policy,
@@ -681,10 +678,9 @@ def actor_critic(
     alpha: float,
     entropy_mult: float,
     num_epochs: int,
-    num_episodes: int,
+    num_episodes_per_epoch: int,
+    num_steps_per_epoch: int,
     num_init_episodes: int,
-    num_belief_particles: int,
-    num_gradient_steps: int,
     num_action_samples: int,
     buffer_size: int,
     batch_size: int,
@@ -702,7 +698,7 @@ def actor_critic(
     combined-grad single step (``actor_critic_step_combined``) in a Python
     loop. See ``_combined_loss`` for the actor-vs-pre-update-critic caveat.
     """
-    eta_alpha = (alpha - 1.0) / alpha
+    risk_param = (alpha - 1.0) / alpha
 
     actor_opt = nnx.Optimizer(policy, optax.adam(actor_lr), wrt=nnx.Param)
     critic_opt = nnx.Optimizer(critics, optax.adam(critic_lr), wrt=nnx.Param)
@@ -710,10 +706,13 @@ def actor_critic(
     rng_key, sub_key = random.split(rng_key)
     buffer, np_rng = initialize_buffer(
         rng_key=sub_key,
-        env=env,
         init_policy=init_policy,
+        init_obs=init_obs,
+        dynamics=dynamics,
+        reward_fn=reward_fn,
+        alpha=alpha,
+        num_time_steps=num_time_steps,
         num_episodes=num_init_episodes,
-        num_belief_particles=num_belief_particles,
         buffer_size=buffer_size,
         window_length=window_length,
         burn_in_length=burn_in_length,
@@ -725,21 +724,19 @@ def actor_critic(
             callback(epoch)
 
         rng_key, sub_key = random.split(rng_key)
-        episodes = policy_execute(
+        episodes = execute_policy(
             rng_key=sub_key,
             policy=policy,
-            init_obs=env.init_obs,
-            init_belief=env.init_belief,
-            dynamics_fn=env.dynamics_fn,
-            reward_fn=env.reward_fn,
-            belief_fn=env.belief_fn,
-            num_time_steps=env.num_time_steps,
-            num_belief_particles=num_belief_particles,
-            num_episodes=num_episodes,
+            init_obs=init_obs,
+            dynamics=dynamics,
+            reward_fn=reward_fn,
+            alpha=alpha,
+            num_time_steps=num_time_steps,
+            num_episodes=num_episodes_per_epoch,
         )
         buffer.push(episodes)
 
-        for _ in range(num_gradient_steps):
+        for _ in range(num_steps_per_epoch):
             rng_key, step_key = random.split(rng_key)
             batch = buffer.sample(batch_size, np_rng)
             actor_critic_step_combined(
@@ -750,7 +747,7 @@ def actor_critic(
                 actor_opt=actor_opt,
                 critic_opt=critic_opt,
                 batch=batch,
-                eta_alpha=eta_alpha,
+                risk_param=risk_param,
                 entropy_mult=entropy_mult,
                 discount=discount,
                 num_action_samples=num_action_samples,
@@ -765,7 +762,10 @@ def actor_critic(
 
 def _actor_critic(
     rng_key: PRNGKey,
-    env: BAMDP,
+    num_time_steps: int,
+    init_obs: Array,
+    dynamics: BeliefDynamics,
+    reward_fn: BAMDPReward,
     policy: Policy,
     critics: Critic,
     init_policy: Policy,
@@ -774,10 +774,9 @@ def _actor_critic(
     alpha: float,
     entropy_mult: float,
     num_epochs: int,
-    num_episodes: int,
+    num_episodes_per_epoch: int,
+    num_steps_per_epoch: int,
     num_init_episodes: int,
-    num_belief_particles: int,
-    num_gradient_steps: int,
     num_action_samples: int,
     buffer_size: int,
     batch_size: int,
@@ -797,7 +796,7 @@ def _actor_critic(
       ``init_policy`` rollouts, each carrying its own inner SMC belief.
     - Each epoch: roll out under the current ``policy`` (with inner belief
       propagation), push into the buffer, then for each gradient step do
-      ``target_values`` → ``critic_update`` → ``policy_update`` →
+      ``target_values`` → ``update_critic`` → ``update_policy`` →
       ``polyak_update``.
 
     Policy and critics must be pre-constructed by the caller;
@@ -825,14 +824,12 @@ def _actor_critic(
             SAC entropy coefficient.
         num_epochs: int
             Number of outer iterations (collect + train).
-        num_episodes: int
+        num_episodes_per_epoch: int
             Parallel episodes rolled out per epoch.
         num_init_episodes: int
             Parallel episodes collected with ``init_policy`` before
             training.
-        num_belief_particles: int
-            Inner belief particles per episode (M).
-        num_gradient_steps: int
+        num_steps_per_epoch: int
             Gradient updates performed per epoch.
         num_action_samples: int
             Designs drawn per state in the V-estimate and actor loss (M).
@@ -862,7 +859,7 @@ def _actor_critic(
         Policy
             The trained online policy.
     """
-    eta_alpha = (alpha - 1.0) / alpha
+    risk_param = (alpha - 1.0) / alpha
 
     actor_opt = nnx.Optimizer(policy, optax.adam(actor_lr), wrt=nnx.Param)
     critic_opt = nnx.Optimizer(critics, optax.adam(critic_lr), wrt=nnx.Param)
@@ -870,10 +867,13 @@ def _actor_critic(
     rng_key, sub_key = random.split(rng_key)
     buffer, np_rng = initialize_buffer(
         rng_key=sub_key,
-        env=env,
         init_policy=init_policy,
+        init_obs=init_obs,
+        dynamics=dynamics,
+        reward_fn=reward_fn,
+        alpha=alpha,
+        num_time_steps=num_time_steps,
         num_episodes=num_init_episodes,
-        num_belief_particles=num_belief_particles,
         buffer_size=buffer_size,
         window_length=window_length,
         burn_in_length=burn_in_length,
@@ -882,24 +882,22 @@ def _actor_critic(
     for epoch in range(num_epochs):
 
         if callback is not None:
-            callback(epoch)
+            callback(epoch - 1)
 
         rng_key, sub_key = random.split(rng_key)
-        episodes = policy_execute(
+        episodes = execute_policy(
             rng_key=sub_key,
             policy=policy,
-            init_obs=env.init_obs,
-            init_belief=env.init_belief,
-            dynamics_fn=env.dynamics_fn,
-            reward_fn=env.reward_fn,
-            belief_fn=env.belief_fn,
-            num_time_steps=env.num_time_steps,
-            num_belief_particles=num_belief_particles,
-            num_episodes=num_episodes,
+            init_obs=init_obs,
+            dynamics=dynamics,
+            reward_fn=reward_fn,
+            alpha=alpha,
+            num_time_steps=num_time_steps,
+            num_episodes=num_episodes_per_epoch,
         )
         buffer.push(episodes)
 
-        for _ in range(num_gradient_steps):
+        for _ in range(num_steps_per_epoch):
             rng_key, target_key, actor_key = random.split(rng_key, 3)
             batch = buffer.sample(batch_size, np_rng)
 
@@ -908,32 +906,32 @@ def _actor_critic(
                 policy=policy,
                 target_critics=target_critics,
                 batch=batch,
-                eta_alpha=eta_alpha,
+                risk_param=risk_param,
                 entropy_mult=entropy_mult,
                 discount=discount,
                 num_action_samples=num_action_samples,
             )
-            _, hidden = critic_update(
+            _, hidden = update_critic(
                 critics=critics,
                 critic_opt=critic_opt,
                 batch=batch,
                 targets=targets,
-                eta_alpha=eta_alpha,
+                risk_param=risk_param,
             )
-            policy_update(
+            update_policy(
                 rng_key=actor_key,
                 policy=policy,
                 actor_opt=actor_opt,
                 critics=critics,
                 batch=batch,
                 hidden=hidden,
-                eta_alpha=eta_alpha,
+                risk_param=risk_param,
                 entropy_mult=entropy_mult,
                 num_action_samples=num_action_samples,
             )
             polyak_update(target_critics, critics, polyak_lr)
 
     if callback is not None:
-        callback(epoch)
+        callback(num_epochs)
 
     return policy

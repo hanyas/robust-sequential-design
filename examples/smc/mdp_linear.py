@@ -59,6 +59,7 @@ def main():
     p.add_argument("--learning-rate", type=float, default=1e-3)
 
     p.add_argument("--num-eval-rollouts", type=int, default=1024)
+    p.add_argument("--no-plot", action="store_true")
 
     args = p.parse_args()
 
@@ -105,7 +106,7 @@ def main():
         returns = jnp.sum(history.rewards, axis=0)
         base_entropy = policy.entropy()
         print(
-            f"Epoch {epoch + 1:3d} | "
+            f"Epoch {epoch:3d} | "
             f"mean_R={float(jnp.mean(returns)):.3f} | "
             f"min_R={float(jnp.min(returns)):.3f} | "
             f"max_R={float(jnp.max(returns)):.3f} | "
@@ -129,6 +130,9 @@ def main():
         callback=callback,
     )
     print("\nTraining complete.")
+
+    if args.no_plot:
+        return
 
     rng_key, sub_key = random.split(rng_key)
     history = smc_for_mdp(

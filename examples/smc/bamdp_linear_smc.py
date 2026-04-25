@@ -129,7 +129,7 @@ def main():
         returns = jnp.sum(history.rewards, axis=0)
         base_entropy = policy.entropy()
         print(
-            f"Epoch {epoch + 1:3d} | J_alpha={float(J_alpha):.4f} | "
+            f"Epoch {epoch:3d} | J_alpha={float(J_alpha):.4f} | "
             f"mean_R={float(jnp.mean(returns)):.3f} | "
             f"min_R={float(jnp.min(returns)):.3f} | "
             f"max_R={float(jnp.max(returns)):.3f} | "
@@ -154,6 +154,9 @@ def main():
         callback=callback,
     )
     print("\nTraining complete.")
+
+    if args.no_plot:
+        return
 
     TRUE_THETA = jnp.array([14.7, 0.0, 3.0])
     mdp = create_linear_mdp(theta=TRUE_THETA, num_time_steps=ssm.num_time_steps)

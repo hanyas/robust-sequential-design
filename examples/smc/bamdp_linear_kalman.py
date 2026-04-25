@@ -18,7 +18,8 @@ from jax import random
 from rsed.bamdp.smc import score_climbing, smc_for_bamdp
 from rsed.envs import create_linear_kalman_bamdp, create_linear_mdp, create_linear_ssm
 from rsed.policy import GaussDecoder, HistoryEncoder, RecurrentGaussPolicy, Tanh
-from rsed.utils import policy_evaluation_for_bamdp
+
+# from rsed.utils import policy_evaluation_for_bamdp
 
 
 def plot_trajectories(observations, designs):
@@ -67,6 +68,7 @@ def main():
     p.add_argument("--learning-rate", type=float, default=1e-3)
 
     p.add_argument("--num-eval-episodes", type=int, default=1024)
+    p.add_argument("--no-plot", action="store_true")
 
     args = p.parse_args()
 
@@ -116,7 +118,7 @@ def main():
         returns = jnp.sum(history.rewards, axis=0)
         base_entropy = policy.entropy()
         print(
-            f"Epoch {epoch + 1:3d} | J_alpha={float(J_alpha):.4f} | "
+            f"Epoch {epoch:3d} | J_alpha={float(J_alpha):.4f} | "
             f"mean_R={float(jnp.mean(returns)):.3f} | "
             f"min_R={float(jnp.min(returns)):.3f} | "
             f"max_R={float(jnp.max(returns)):.3f} | "
@@ -142,23 +144,27 @@ def main():
     )
     print("\nTraining complete.")
 
-    TRUE_THETA = jnp.array([14.7, 0.0, 3.0])
-    mdp = create_linear_mdp(theta=TRUE_THETA, num_time_steps=ssm.num_time_steps)
+    if args.no_plot:
+        return
 
-    rng_key, sub_key = random.split(rng_key)
-    _, observations, designs = policy_evaluation_for_bamdp(
-        rng_key=sub_key,
-        alpha=args.alpha,
-        policy=policy,
-        init_obs=mdp.init_obs,
-        true_dynamics=mdp.dynamics,
-        belief_dynamics=env.dynamics,
-        reward_fn=env.reward_fn,
-        num_time_steps=mdp.num_time_steps,
-        num_rollouts=args.num_eval_episodes,
-    )
-    plot_trajectories(observations, designs)
+    # TRUE_THETA = jnp.array([14.7, 0.0, 3.0])
+    # mdp = create_linear_mdp(theta=TRUE_THETA, num_time_steps=ssm.num_time_steps)
+
+    # rng_key, sub_key = random.split(rng_key)
+    # _, observations, designs = policy_evaluation_for_bamdp(
+    #     rng_key=sub_key,
+    #     alpha=args.alpha,
+    #     policy=policy,
+    #     init_obs=mdp.init_obs,
+    #     true_dynamics=mdp.dynamics,
+    #     belief_dynamics=env.dynamics,
+    #     reward_fn=env.reward_fn,
+    #     num_time_steps=mdp.num_time_steps,
+    #     num_rollouts=args.num_eval_episodes,
+    # )
+    # plot_trajectories(observations, designs)
 
 
 if __name__ == "__main__":
+    main()
     main()

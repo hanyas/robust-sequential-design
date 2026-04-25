@@ -17,9 +17,8 @@ from jax.scipy.special import logsumexp
 
 from rsed.buffer import EpisodeBatch, EpisodeReplayBuffer
 from rsed.critic import Critic
-from rsed.envs import MDP
 from rsed.policy import Policy
-from rsed.types import PRNGKey
+from rsed.types import Dynamics, MDPReward, PRNGKey
 from rsed.utils import prepend_tree
 
 
@@ -60,32 +59,31 @@ def soft_value(Y: Array, alpha: float) -> Array:
     return (logsumexp(alpha * Y, axis=0) - jnp.log(M)) / alpha
 
 
-@partial(
-    nnx.jit,
-    static_argnames=("dynamics_fn", "reward_fn", "num_time_steps", "num_episodes"),
-)
-def policy_execute(
+@partial(nnx.jit, static_argnames=("reward_fn", "num_time_steps", "num_episodes", "stochastic"))
+def execute_policy(
     rng_key: PRNGKey,
     policy: Policy,
     init_obs: Array,
-    dynamics_fn: Callable,
-    reward_fn: Callable,
+    dynamics: Dynamics,
+    reward_fn: MDPReward,
     num_time_steps: int,
     num_episodes: int,
+    stochastic: bool = True,
 ) -> dict:
     """Roll out ``num_episodes`` parallel episodes under ``policy``.
 
     Args:
         rng_key: PRNGKey
             Random key.
-        init_obs: Array
-            Initial observations.
-        dynamics_fn: Callable
-            Function to compute next observations.
-        reward_fn: Callable
-            Function to compute rewards.
         policy: Policy
             Sampler used at every step.
+        init_obs: Array
+            Initial observation, shape ``(obs_dim,)``.
+        dynamics: Dynamics
+            Sample-able transition; ``dynamics.sample(keys, obs, design)``
+            advances the state batched over the leading axis.
+        reward_fn: MDPReward
+            ``reward_fn(obs, design) -> reward`` batched over the leading axis.
         num_episodes: int
             Number of parallel episodes (N).
         num_time_steps: int
@@ -102,10 +100,11 @@ def policy_execute(
         policy_carry, obs, prev_design = carry
 
         key, sub_key = random.split(key)
-        next_carry, design, _ = policy.sample(sub_key, policy_carry, obs, prev_design)
+        next_carry, design_sample, design_mean = policy.sample(sub_key, policy_carry, obs, prev_design)
+        design = jnp.where(stochastic, design_sample, design_mean)
 
         sub_keys = random.split(key, num_episodes)
-        next_obs = dynamics_fn(sub_keys, obs, design)
+        next_obs = dynamics.sample(sub_keys, obs, design)
         reward = reward_fn(obs, design)
         return (next_carry, next_obs, design), (next_obs, design, reward)
 
@@ -326,8 +325,11 @@ def polyak_update(
 
 def initialize_buffer(
     rng_key: PRNGKey,
-    env: MDP,
     init_policy: Policy,
+    init_obs: Array,
+    dynamics: Dynamics,
+    reward_fn: MDPReward,
+    num_time_steps: int,
     *,
     buffer_size: int,
     num_episodes: int,
@@ -340,10 +342,16 @@ def initialize_buffer(
         rng_key: PRNGKey
             Random key. Consumed for both the warm-start rollout and the
             numpy generator used by the buffer's sampling.
-        env: MDP
-            Environment to roll out in.
         init_policy: Policy
             Sampler used for the warm-start rollout.
+        init_obs: Array
+            Initial observation, shape ``(obs_dim,)``.
+        dynamics: Dynamics
+            Sample-able transition.
+        reward_fn: MDPReward
+            ``reward_fn(obs, design) -> reward``.
+        num_time_steps: int
+            Trajectory length T.
         buffer_size: int
             Replay-buffer capacity in episodes.
         num_episodes: int
@@ -361,9 +369,9 @@ def initialize_buffer(
     """
     buffer = EpisodeReplayBuffer(
         capacity=buffer_size,
-        num_time_steps=env.num_time_steps,
-        obs_dim=env.obs_dim,
-        design_dim=env.design_dim,
+        num_time_steps=num_time_steps,
+        obs_dim=dynamics.obs_dim,
+        design_dim=dynamics.design_dim,
         window_length=window_length,
         burn_in_length=burn_in_length,
     )
@@ -371,13 +379,13 @@ def initialize_buffer(
     rng_key, np_sub = random.split(rng_key)
     np_rng = np.random.default_rng(int(random.randint(np_sub, (), 0, 2**31 - 1)))
 
-    init_episodes = policy_execute(
+    init_episodes = execute_policy(
         rng_key=rng_key,
         policy=init_policy,
-        init_obs=env.init_obs,
-        dynamics_fn=env.dynamics_fn,
-        reward_fn=env.reward_fn,
-        num_time_steps=env.num_time_steps,
+        init_obs=init_obs,
+        dynamics=dynamics,
+        reward_fn=reward_fn,
+        num_time_steps=num_time_steps,
         num_episodes=num_episodes,
     )
     buffer.push(init_episodes)
@@ -385,7 +393,7 @@ def initialize_buffer(
 
 
 @partial(nnx.jit, static_argnames=("alpha",))
-def critic_update(
+def update_critic(
     critics: Critic,
     critic_opt: nnx.Optimizer,
     batch: EpisodeBatch,
@@ -423,7 +431,7 @@ def critic_update(
 
 
 @partial(nnx.jit, static_argnames=("num_action_samples", "alpha", "entropy_mult"))
-def policy_update(
+def update_policy(
     rng_key: PRNGKey,
     policy: Policy,
     actor_opt: nnx.Optimizer,
@@ -483,8 +491,7 @@ def _detach_module(m):
     """Return a copy of ``m`` whose ``Param`` leaves are ``stop_gradient``'d.
 
     Used to block gradients from flowing into a module's parameters while
-    keeping grads through any traced tensors passed in as arguments
-    (notably reparameterised policy samples).
+    keeping grads through any traced tensors passed in as arguments.
     """
     graphdef, state = nnx.split(m, nnx.Param)
     state = jax.tree.map(jax.lax.stop_gradient, state)
@@ -616,7 +623,10 @@ def actor_critic_step_combined(
 
 def actor_critic(
     rng_key: PRNGKey,
-    env: MDP,
+    num_time_steps: int,
+    init_obs: Array,
+    dynamics: Dynamics,
+    reward_fn: MDPReward,
     policy: Policy,
     critics: Critic,
     init_policy: Policy,
@@ -625,9 +635,9 @@ def actor_critic(
     alpha: float,
     entropy_mult: float,
     num_epochs: int,
-    num_episodes: int,
+    num_episodes_per_epoch: int,
+    num_steps_per_epoch: int,
     num_init_episodes: int,
-    num_gradient_steps: int,
     num_action_samples: int,
     buffer_size: int,
     batch_size: int,
@@ -651,8 +661,11 @@ def actor_critic(
     rng_key, sub_key = random.split(rng_key)
     buffer, np_rng = initialize_buffer(
         rng_key=sub_key,
-        env=env,
         init_policy=init_policy,
+        init_obs=init_obs,
+        dynamics=dynamics,
+        reward_fn=reward_fn,
+        num_time_steps=num_time_steps,
         num_episodes=num_init_episodes,
         buffer_size=buffer_size,
         window_length=window_length,
@@ -665,18 +678,18 @@ def actor_critic(
             callback(epoch)
 
         rng_key, sub_key = random.split(rng_key)
-        episodes = policy_execute(
+        episodes = execute_policy(
             rng_key=sub_key,
             policy=policy,
-            init_obs=env.init_obs,
-            dynamics_fn=env.dynamics_fn,
-            reward_fn=env.reward_fn,
-            num_episodes=num_episodes,
-            num_time_steps=env.num_time_steps,
+            init_obs=init_obs,
+            dynamics=dynamics,
+            reward_fn=reward_fn,
+            num_episodes=num_episodes_per_epoch,
+            num_time_steps=num_time_steps,
         )
         buffer.push(episodes)
 
-        for _ in range(num_gradient_steps):
+        for _ in range(num_steps_per_epoch):
             rng_key, step_key = random.split(rng_key)
             batch = buffer.sample(batch_size, np_rng)
             actor_critic_step_combined(
@@ -702,7 +715,10 @@ def actor_critic(
 
 def _actor_critic(
     rng_key: PRNGKey,
-    env: MDP,
+    num_time_steps: int,
+    init_obs: Array,
+    dynamics: Dynamics,
+    reward_fn: MDPReward,
     policy: Policy,
     critics: Critic,
     init_policy: Policy,
@@ -711,10 +727,10 @@ def _actor_critic(
     alpha: float,
     entropy_mult: float,
     num_epochs: int,
-    num_episodes: int,
-    num_init_episodes: int,
-    num_gradient_steps: int,
+    num_episodes_per_epoch: int,
+    num_steps_per_epoch: int,
     num_action_samples: int,
+    num_init_episodes: int,
     buffer_size: int,
     batch_size: int,
     discount: float = 0.99,
@@ -743,8 +759,6 @@ def _actor_critic(
     Args:
         rng_key: PRNGKey
             Random key.
-        env: MDP
-            Environment to train on.
         init_policy: UniformPolicy
             Warm-start sampler used before any learned episodes are added.
         policy: RecurrentGaussPolicy
@@ -755,12 +769,12 @@ def _actor_critic(
             Target critic ensemble, Polyak-averaged from ``critics``.
         num_epochs: int
             Number of outer iterations (collect + train).
-        num_episodes: int
+        num_episodes_per_epoch: int
             Parallel episodes rolled out per epoch.
         num_init_episodes: int
             Parallel episodes collected with ``init_policy`` before
             training.
-        num_gradient_steps: int
+        num_steps_per_epoch: int
             Gradient updates performed per epoch.
         num_action_samples: int
             Designs drawn per state in the V-estimate and actor loss (M).
@@ -800,8 +814,11 @@ def _actor_critic(
     rng_key, sub_key = random.split(rng_key)
     buffer, np_rng = initialize_buffer(
         rng_key=sub_key,
-        env=env,
         init_policy=init_policy,
+        init_obs=init_obs,
+        dynamics=dynamics,
+        reward_fn=reward_fn,
+        num_time_steps=num_time_steps,
         num_episodes=num_init_episodes,
         buffer_size=buffer_size,
         window_length=window_length,
@@ -811,21 +828,21 @@ def _actor_critic(
     for epoch in range(num_epochs):
 
         if callback is not None:
-            callback(epoch)
+            callback(epoch - 1)
 
         rng_key, sub_key = random.split(rng_key)
-        episodes = policy_execute(
+        episodes = execute_policy(
             rng_key=sub_key,
             policy=policy,
-            init_obs=env.init_obs,
-            dynamics_fn=env.dynamics_fn,
-            reward_fn=env.reward_fn,
-            num_episodes=num_episodes,
-            num_time_steps=env.num_time_steps,
+            init_obs=init_obs,
+            dynamics=dynamics,
+            reward_fn=reward_fn,
+            num_episodes=num_episodes_per_epoch,
+            num_time_steps=num_time_steps,
         )
         buffer.push(episodes)
 
-        for _ in range(num_gradient_steps):
+        for _ in range(num_steps_per_epoch):
             rng_key, target_key, actor_key = random.split(rng_key, 3)
             batch = buffer.sample(batch_size, np_rng)
 
@@ -839,14 +856,14 @@ def _actor_critic(
                 discount=discount,
                 num_action_samples=num_action_samples,
             )
-            _, hidden = critic_update(
+            _, hidden = update_critic(
                 critics=critics,
                 critic_opt=critic_opt,
                 batch=batch,
                 targets=targets,
                 alpha=alpha,
             )
-            policy_update(
+            update_policy(
                 rng_key=actor_key,
                 policy=policy,
                 actor_opt=actor_opt,
@@ -860,6 +877,6 @@ def _actor_critic(
             polyak_update(target_critics, critics, polyak_lr)
 
     if callback is not None:
-        callback(epoch)
+        callback(num_epochs)
 
     return policy
