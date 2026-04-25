@@ -7,7 +7,7 @@ from rsed.envs.models.linear import (
     create_linear_mdp,
     create_linear_ssm,
 )
-from rsed.envs.rewards import kalman_info_gain_reward, quadratic_reward, robust_info_gain_reward
+from rsed.envs.rewards import kalman_robust_info_gain_reward, quadratic_reward, robust_info_gain_reward
 from rsed.envs.types import BAMDP, MDP, SSM
 from rsed.types import BeliefDynamics, Dynamics, GaussianLikelihood, Likelihood, Prior
 
@@ -29,7 +29,7 @@ __all__ = [
     "create_linear_kalman_bamdp",
     "create_linear_mdp",
     "create_linear_ssm",
-    "kalman_info_gain_reward",
+    "kalman_robust_info_gain_reward",
     "quadratic_reward",
     "robust_info_gain_reward",
 ]

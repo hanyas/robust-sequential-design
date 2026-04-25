@@ -11,7 +11,7 @@ from jax import Array
 
 from rsed.inference.belief import nominal_kalman_belief
 from rsed.inference.utils import nominal_log_weights_from_alpha
-from rsed.types import BAMDPReward, GaussianLikelihood, KalmanBelief, Likelihood, MDPReward, SMCBelief
+from rsed.types import BAMDPReward, GaussianLikelihood, GaussianPrior, KalmanBelief, Likelihood, MDPReward, SMCBelief
 
 
 def info_gain_increment(
@@ -121,28 +121,60 @@ def robust_info_gain_reward(likelihood: Likelihood) -> BAMDPReward:
     return reward_fn
 
 
-def kalman_info_gain_reward(
+def kalman_info_gain_increment(
     likelihood: GaussianLikelihood,
-    prior,
-) -> BAMDPReward:
-    r"""Closed-form robust one-step info-gain increment $g_t^\alpha$ for the
+    belief: KalmanBelief,
+    next_observation: Array,
+    observation: Array,
+    design: Array,
+) -> Array:
+    r"""Closed-form risk-neutral one-step info gain $g_t$ for the
     linear-Gaussian case.
 
-    Both expectations in
-    $g_t^\alpha = \frac{1}{\alpha-1} \log \frac{\mathbb{E}_{b_t^\alpha}[f^\alpha]}
-    {(\mathbb{E}_{b_t^{\text{nom}}}[f])^\alpha}$
-    have closed forms when $b_t$ is Gaussian and $f$ is linear-Gaussian.
-    The nominal posterior is recovered from the alpha-tilted belief via
-    :func:`rsed.inference.belief.nominal_kalman_belief`.
+    $g_t = \mathbb{E}_{b_t}[\log f(x_{t+1} \mid x_t, \xi_t, \theta)]
+         - \log \mathbb{E}_{b_t}[f(x_{t+1} \mid x_t, \xi_t, \theta)]$
 
-    Requires $\alpha \neq 1$ (denominator carries a $1/(\alpha-1)$ factor).
-    ``alpha`` is supplied at call time.
+    with $b_t = \mathcal{N}(\mu, \Sigma)$ (assumed to be the nominal posterior)
+    and $f = \mathcal{N}(\cdot; H\theta + h, R)$.
 
     Args:
         likelihood: GaussianLikelihood
-            Linear-Gaussian likelihood exposing ``statistics(obs, design)``.
-        prior
-            Gaussian prior with ``mean`` and ``cov`` attributes.
+            Linear-Gaussian likelihood exposing
+            ``statistics(observation, design) -> (H, h, R)``.
+        belief: KalmanBelief
+            Gaussian posterior over $\theta$.
+        next_observation: Array
+            New observation $x_{t+1}$.
+        observation: Array
+            Previous observation $x_t$.
+        design: Array
+            Design $\xi_t$ applied at the current step.
+    """
+    H, h, R = likelihood.statistics(observation, design)
+    d = next_observation.shape[-1]
+
+    # fmt: off
+    pred_mean = H @ belief.mean + h
+    pred_cov = R + H @ belief.cov @ H.T
+    log_E_f = distrax.MultivariateNormalFullCovariance(
+        loc=pred_mean, covariance_matrix=pred_cov
+    ).log_prob(next_observation)
+    # fmt: on
+
+    R_inv = jnp.linalg.inv(R)
+    diff = next_observation - pred_mean
+    quad = diff @ R_inv @ diff + jnp.trace(R_inv @ H @ belief.cov @ H.T)
+    E_log_f = -0.5 * d * jnp.log(2.0 * jnp.pi) - 0.5 * jnp.linalg.slogdet(R)[1] - 0.5 * quad
+
+    return E_log_f - log_E_f
+
+
+def kalman_info_gain_reward(likelihood: GaussianLikelihood) -> BAMDPReward:
+    r"""Risk-neutral closed-form one-step info gain $g_t$ for the
+    linear-Gaussian case.
+
+    The ``alpha`` argument required by the :data:`BAMDPReward` signature is
+    ignored; the belief is assumed to be the nominal Gaussian posterior.
     """
 
     @partial(jax.vmap, in_axes=(0, None, 0, 0, 0))
@@ -153,32 +185,104 @@ def kalman_info_gain_reward(
         observation: Array,
         design: Array,
     ) -> Array:
-        H, h, R = likelihood.statistics(observation, design)
-        d = next_observation.shape[-1]
+        del alpha
+        return kalman_info_gain_increment(likelihood, belief, next_observation, observation, design)
 
-        nominal = nominal_kalman_belief(belief, prior, alpha)
+    return reward_fn
 
-        pred_mean_nom = H @ nominal.mean + h
-        pred_cov_nom = R + H @ nominal.cov @ H.T
-        log_pdf_nom = distrax.MultivariateNormalFullCovariance(
-            loc=pred_mean_nom, covariance_matrix=pred_cov_nom
-        ).log_prob(next_observation)
 
-        pred_mean_alpha = H @ belief.mean + h
-        pred_cov_alpha = R / alpha + H @ belief.cov @ H.T
-        log_pdf_alpha = distrax.MultivariateNormalFullCovariance(
-            loc=pred_mean_alpha, covariance_matrix=pred_cov_alpha
-        ).log_prob(next_observation)
+def kalman_robust_info_gain_increment(
+    alpha: float,
+    likelihood: GaussianLikelihood,
+    prior: GaussianPrior,
+    belief: KalmanBelief,
+    next_observation: Array,
+    observation: Array,
+    design: Array,
+) -> Array:
+    r"""Closed-form robust one-step info-gain increment $g_t^\alpha$ for the
+    linear-Gaussian case.
 
-        # Constant from rewriting N(.; ., R)^alpha as a scaled N(.; ., R/alpha).
-        log_C = (
-            -(alpha - 1.0) * d / 2.0 * jnp.log(2.0 * jnp.pi)
-            - (alpha - 1.0) / 2.0 * jnp.linalg.slogdet(R)[1]
-            - d / 2.0 * jnp.log(alpha)
+    $g_t^\alpha = \frac{1}{\alpha-1}
+        \log \frac{\mathbb{E}_{b_t^\alpha}[f^\alpha]}
+                  {(\mathbb{E}_{b_t^{\text{nom}}}[f])^\alpha}$
+
+    Both expectations have closed forms when $b_t^\alpha$ is the alpha-tilted
+    Gaussian posterior and $f = \mathcal{N}(\cdot; H\theta + h, R)$ is
+    linear-Gaussian. The nominal posterior is recovered from the alpha-tilted
+    belief via :func:`rsed.inference.belief.nominal_kalman_belief`. Requires
+    $\alpha \neq 1$.
+
+    Args:
+        alpha: float
+            Robustness parameter.
+        likelihood: GaussianLikelihood
+            Linear-Gaussian likelihood exposing
+            ``statistics(observation, design) -> (H, h, R)``.
+        prior: KalmanBelief
+            Gaussian prior with ``mean`` and ``cov`` attributes.
+        belief: KalmanBelief
+            Alpha-tilted Gaussian posterior.
+        next_observation: Array
+            New observation $x_{t+1}$.
+        observation: Array
+            Previous observation $x_t$.
+        design: Array
+            Design $\xi_t$ applied at the current step.
+    """
+    H, h, R = likelihood.statistics(observation, design)
+    d = next_observation.shape[-1]
+
+    nominal = nominal_kalman_belief(belief, prior, alpha)
+
+    # fmt: off
+    pred_mean_nom = H @ nominal.mean + h
+    pred_cov_nom = R + H @ nominal.cov @ H.T
+    log_E_nom_f = distrax.MultivariateNormalFullCovariance(
+        loc=pred_mean_nom, covariance_matrix=pred_cov_nom
+    ).log_prob(next_observation)
+
+    pred_mean_alpha = H @ belief.mean + h
+    pred_cov_alpha = R / alpha + H @ belief.cov @ H.T
+    log_pdf_alpha = distrax.MultivariateNormalFullCovariance(
+        loc=pred_mean_alpha, covariance_matrix=pred_cov_alpha
+    ).log_prob(next_observation)
+    # fmt: on
+
+    # Constant from rewriting N(.; ., R)^alpha as a scaled N(.; ., R/alpha).
+    log_C = (
+        -(alpha - 1.0) * d / 2.0 * jnp.log(2.0 * jnp.pi)
+        - (alpha - 1.0) / 2.0 * jnp.linalg.slogdet(R)[1]
+        - d / 2.0 * jnp.log(alpha)
+    )
+    log_E_alpha_f_alpha = log_C + log_pdf_alpha
+
+    return (log_E_alpha_f_alpha - alpha * log_E_nom_f) / (alpha - 1.0)
+
+
+def kalman_robust_info_gain_reward(
+    likelihood: GaussianLikelihood,
+    prior: GaussianPrior,
+) -> BAMDPReward:
+    r"""Robust closed-form one-step info-gain increment $g_t^\alpha$ for the
+    linear-Gaussian case. ``alpha`` is supplied at call time."""
+
+    @partial(jax.vmap, in_axes=(0, None, 0, 0, 0))
+    def reward_fn(
+        next_observation: Array,
+        alpha: float,
+        belief: KalmanBelief,
+        observation: Array,
+        design: Array,
+    ) -> Array:
+        return kalman_robust_info_gain_increment(
+            alpha=alpha,
+            likelihood=likelihood,
+            prior=prior,
+            belief=belief,
+            next_observation=next_observation,
+            observation=observation,
+            design=design,
         )
-
-        log_E_alpha_f_alpha = log_C + log_pdf_alpha
-        log_E_nom_f = log_pdf_nom
-        return (log_E_alpha_f_alpha - alpha * log_E_nom_f) / (alpha - 1.0)
 
     return reward_fn

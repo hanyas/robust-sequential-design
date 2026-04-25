@@ -163,7 +163,7 @@ def create_linear_bamdp(
 
 def create_linear_kalman_bamdp(num_time_steps: int = 50):
     from rsed.envs.dynamics import KalmanBeliefDynamics
-    from rsed.envs.rewards import kalman_info_gain_reward
+    from rsed.envs.rewards import kalman_robust_info_gain_reward
     from rsed.envs.types import BAMDP
 
     likelihood = LinearGaussianLikelihood(design_scale=1.0)
@@ -172,7 +172,7 @@ def create_linear_kalman_bamdp(num_time_steps: int = 50):
         cov=jnp.diag(_DEFAULT_PRIOR_SCALE**2),
     )
     dynamics = KalmanBeliefDynamics(prior=prior, likelihood=likelihood)
-    reward_fn = kalman_info_gain_reward(likelihood=likelihood, prior=prior)
+    reward_fn = kalman_robust_info_gain_reward(likelihood=likelihood, prior=prior)
 
     return BAMDP(
         dynamics=dynamics,
