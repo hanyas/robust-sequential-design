@@ -11,11 +11,8 @@ from flax import nnx
 from jax import random
 
 from rsed.envs import create_linear_mdp
-from rsed.mdp.smc import score_climbing
+from rsed.mdp.smc import score_climbing, smc_for_mdp
 from rsed.policy import GaussDecoder, HistoryEncoder, RecurrentGaussPolicy, Tanh
-from rsed.utils import policy_evaluation_for_mdp
-
-TRUE_THETA = jnp.array([14.7, 0.0, 3.0])
 
 
 def plot_trajectories(observations, designs):
@@ -48,13 +45,12 @@ def main():
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--num-time-steps", type=int, default=100)
     p.add_argument("--num-particles", type=int, default=256)
-    p.add_argument("--num-rollouts", type=int, default=1024)
 
     p.add_argument("--temperature", type=float, default=0.1)
     p.add_argument("--ess-threshold", type=float, default=0.5)
 
     p.add_argument("--encoder-hidden", type=int, nargs="+", default=(256, 256))
-    p.add_argument("--cell-sizes", type=int, nargs="+", default=(32, 32))
+    p.add_argument("--encoder-cells", type=int, nargs="+", default=(32, 32))
     p.add_argument("--head-hidden", type=int, nargs="+", default=(256, 256))
     p.add_argument("--init-log-std", type=float, default=0.0)
 
@@ -62,22 +58,26 @@ def main():
     p.add_argument("--batch-size", type=int, default=32)
     p.add_argument("--learning-rate", type=float, default=1e-3)
 
+    p.add_argument("--num-eval-rollouts", type=int, default=1024)
+
     args = p.parse_args()
 
+    TRUE_THETA = jnp.array([14.7, 0.0, 3.0])
     mdp = create_linear_mdp(theta=TRUE_THETA, num_time_steps=args.num_time_steps)
+
     rngs = nnx.Rngs(args.seed)
 
     encoder = HistoryEncoder(
         obs_dim=mdp.obs_dim,
         design_dim=mdp.design_dim,
         hidden_sizes=args.encoder_hidden,
-        cell_sizes=args.cell_sizes,
+        cell_sizes=args.encoder_cells,
         rngs=rngs,
     )
     decoder = GaussDecoder(
-        in_dim=args.cell_sizes[-1],
+        input_dim=args.encoder_cells[-1],
         hidden_sizes=args.head_hidden,
-        out_dim=mdp.design_dim,
+        output_dim=mdp.design_dim,
         init_log_std=args.init_log_std,
         rngs=rngs,
     )
@@ -89,28 +89,38 @@ def main():
 
     rng_key = random.PRNGKey(args.seed)
 
-    def callback(epoch, _):
-        returns, _, _ = policy_evaluation_for_mdp(
+    def callback(epoch):
+        history = smc_for_mdp(
             rng_key=random.fold_in(rng_key, epoch),
+            num_time_steps=mdp.num_time_steps,
+            num_particles=args.num_eval_rollouts,
             policy=policy,
             init_obs=mdp.init_obs,
-            dynamics_fn=mdp.dynamics_fn,
+            dynamics=mdp.dynamics,
             reward_fn=mdp.reward_fn,
-            num_time_steps=mdp.num_time_steps,
-            num_rollouts=args.num_rollouts,
+            temperature=args.temperature,
+            ess_threshold=0.0,
+            stochastic=False,
         )
-        avg_return = jnp.mean(returns)
-        print(f"Epoch {epoch + 1:3d} | AvgReturn={float(avg_return):.4f}")
+        returns = jnp.sum(history.rewards, axis=0)
+        base_entropy = policy.entropy()
+        print(
+            f"Epoch {epoch + 1:3d} | "
+            f"mean_R={float(jnp.mean(returns)):.3f} | "
+            f"min_R={float(jnp.min(returns)):.3f} | "
+            f"max_R={float(jnp.max(returns)):.3f} | "
+            f"base_H={float(base_entropy):.3f}"
+        )
 
     rng_key, sub_key = random.split(rng_key)
     policy = score_climbing(
         rng_key=sub_key,
         num_time_steps=mdp.num_time_steps,
         num_particles=args.num_particles,
-        init_obs=mdp.init_obs,
-        dynamics_fn=mdp.dynamics_fn,
-        reward_fn=mdp.reward_fn,
         policy=policy,
+        init_obs=mdp.init_obs,
+        dynamics=mdp.dynamics,
+        reward_fn=mdp.reward_fn,
         temperature=args.temperature,
         num_epochs=args.num_epochs,
         batch_size=args.batch_size,
@@ -121,15 +131,20 @@ def main():
     print("\nTraining complete.")
 
     rng_key, sub_key = random.split(rng_key)
-    _, observations, designs = policy_evaluation_for_mdp(
+    history = smc_for_mdp(
         rng_key=sub_key,
+        num_time_steps=mdp.num_time_steps,
+        num_particles=args.num_eval_rollouts,
         policy=policy,
         init_obs=mdp.init_obs,
-        dynamics_fn=mdp.dynamics_fn,
+        dynamics=mdp.dynamics,
         reward_fn=mdp.reward_fn,
-        num_time_steps=mdp.num_time_steps,
-        num_rollouts=args.num_rollouts,
+        temperature=args.temperature,
+        ess_threshold=0.0,
+        stochastic=False,
     )
+    observations = jnp.swapaxes(history.particles.observations, 0, 1)
+    designs = jnp.swapaxes(history.particles.designs, 0, 1)
     plot_trajectories(observations, designs)
 
 

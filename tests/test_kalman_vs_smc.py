@@ -7,25 +7,25 @@ import jax.numpy as jnp
 from jax import Array, random
 
 from rsed.envs import create_linear_ssm
-from rsed.envs.ssm import SSM
+from rsed.envs.types import SSM
 from rsed.inference import effective_sample_size, systematic_resampling
 from rsed.inference.belief import (
-    gaussian_belief_update,
-    initialize_gaussian_belief,
+    initialize_kalman_belief,
     initialize_smc_belief,
     resample_smc_belief,
-    smc_belief_update,
+    update_kalman_belief,
+    update_smc_belief,
 )
 from rsed.inference.rwmh import create_random_walk_kernel, make_cov_proposal
-from rsed.policy.recurrent import create_uniform_recurrent_policy
-from rsed.types import GaussianBelief, Kernel, Likelihood, PRNGKey, Prior, RecurrentPolicy, SMCBelief
+from rsed.policy import UniformPolicy
+from rsed.types import KalmanBelief, Kernel, Likelihood, PRNGKey, Prior, SMCBelief
 
 
 def _generate_trajectory(
     rng_key: PRNGKey,
     prior: Prior,
     likelihood: Likelihood,
-    policy: RecurrentPolicy,
+    policy: UniformPolicy,
     init_obs: Array,
     num_time_steps: int,
 ) -> tuple[Array, Array, Array]:
@@ -35,7 +35,7 @@ def _generate_trajectory(
     def step(carry, step_key):
         prev_obs, prev_design = carry
         policy_key, obs_key = random.split(step_key)
-        _, design, _ = policy.sample(policy_key, {}, None, prev_design, prev_obs)
+        _, design, _ = policy.sample(policy_key, None, prev_obs, prev_design)
         next_obs = likelihood.sample(obs_key, theta_true, prev_obs, design)
         return (next_obs, design), (design, next_obs)
 
@@ -53,17 +53,17 @@ def _run_kalman(
     observations: Array,
     designs: Array,
     alpha: float = 1.0,
-) -> GaussianBelief:
+) -> KalmanBelief:
     """Sequential Kalman filter over the full trajectory."""
     init_obs = ssm.init_obs
     prior = ssm.prior
-    likelihood = ssm.model
+    likelihood = ssm.likelihood
 
     prev_observations = jnp.vstack([init_obs, observations[:-1]])
 
-    def step(belief: GaussianBelief, xs) -> tuple[GaussianBelief, GaussianBelief]:
+    def step(belief: KalmanBelief, xs) -> tuple[KalmanBelief, KalmanBelief]:
         next_observation, observation, design = xs
-        belief = gaussian_belief_update(
+        belief = update_kalman_belief(
             alpha=alpha,
             belief=belief,
             likelihood=likelihood,
@@ -73,7 +73,7 @@ def _run_kalman(
         )
         return belief, belief
 
-    init_belief = initialize_gaussian_belief(prior)
+    init_belief = initialize_kalman_belief(prior)
     _, belief_history = jax.lax.scan(
         f=step,
         init=init_belief,
@@ -94,9 +94,10 @@ def _run_ibis(
 ) -> SMCBelief:
     """IBIS loop returning the stacked SMC belief history."""
     prior = ssm.prior
-    likelihood = ssm.model
+    likelihood = ssm.likelihood
     init_obs = ssm.init_obs
-    prev_observations = jnp.vstack([init_obs, observations[:-1]])
+    all_observations = jnp.vstack([init_obs[None], observations])
+    prev_observations = all_observations[:-1]
 
     rng_key = random.PRNGKey(1)
     rng_key, init_key, scan_key = random.split(rng_key, 3)
@@ -106,7 +107,7 @@ def _run_ibis(
         step_key, next_observation, observation, design, time_index = args
         resample_key, move_key = random.split(step_key)
 
-        belief = smc_belief_update(
+        belief = update_smc_belief(
             alpha=alpha,
             likelihood=likelihood,
             next_observation=next_observation,
@@ -126,7 +127,7 @@ def _run_ibis(
                 prior=prior,
                 likelihood=likelihood,
                 belief=b,
-                observations=observations,
+                observations=all_observations,
                 designs=designs,
                 time_index=time_index,
             )
@@ -153,7 +154,7 @@ def test_ibis_matches_kalman_posterior() -> None:
 
     ssm = create_linear_ssm(num_time_steps=num_time_steps)
 
-    policy = create_uniform_recurrent_policy(
+    policy = UniformPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )
@@ -166,7 +167,7 @@ def test_ibis_matches_kalman_posterior() -> None:
     _, observations, designs = _generate_trajectory(
         rng_key=rng_key,
         prior=ssm.prior,
-        likelihood=ssm.model,
+        likelihood=ssm.likelihood,
         policy=policy,
         init_obs=ssm.init_obs,
         num_time_steps=num_time_steps,

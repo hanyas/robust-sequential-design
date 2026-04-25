@@ -1,17 +1,19 @@
 from .rsac import (
+    _actor_critic,
     actor_critic,
-    critic_update,
+    execute_policy,
     exp_transform,
     initialize_buffer,
-    policy_execute,
-    policy_update,
     polyak_update,
     soft_value,
     target_values,
+    update_critic,
+    update_policy,
 )
 from .smc import backward_tracing, resample_history, score_climbing, smc_for_mdp
 
 __all__ = [
+    "_actor_critic",
     "actor_critic",
     "backward_tracing",
     "target_values",
@@ -19,10 +21,10 @@ __all__ = [
     "initialize_buffer",
     "polyak_update",
     "resample_history",
-    "policy_execute",
+    "execute_policy",
     "score_climbing",
     "smc_for_mdp",
     "soft_value",
-    "critic_update",
-    "policy_update",
+    "update_critic",
+    "update_policy",
 ]

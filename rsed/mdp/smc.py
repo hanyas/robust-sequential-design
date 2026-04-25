@@ -12,10 +12,12 @@ import optax
 from flax import nnx
 from jax import Array, random
 
+from rsed.inference.types import History, Particles
 from rsed.inference.utils import effective_sample_size, normalize_log_weights, systematic_resampling
 from rsed.policy import RecurrentGaussPolicy, train_gauss_recurrent_policy
-from rsed.types import History, Particles, PRNGKey
-from rsed.utils import append_tree, batch_data, prepend_tree, tree_take
+from rsed.policy.utils import batch_data
+from rsed.types import Dynamics, MDPReward, PRNGKey
+from rsed.utils import append_tree, prepend_tree, tree_take
 
 
 def resample_history(
@@ -63,12 +65,13 @@ def resample_history(
 def smc_step(
     rng_key: PRNGKey,
     history: History,
-    dynamics_fn: Callable,
-    reward_fn: Callable,
     policy: RecurrentGaussPolicy,
+    dynamics: Dynamics,
+    reward_fn: MDPReward,
     temperature: float,
     ess_threshold: float,
     resample_fn: Callable,
+    stochastic: bool,
 ) -> History:
     """A single SMC step.
 
@@ -77,18 +80,21 @@ def smc_step(
             Random key.
         history: History
             Current particle cloud.
-        dynamics_fn: Callable
-            (rng_key, state, action) -> next_state.
+        dynamics: Dynamics
+            Sample-able transition.
         policy: RecurrentGaussPolicy
             Recurrent policy.
-        reward_fn: Callable
-            (state, action) -> scalar reward.
+        reward_fn: MDPReward
+            ``reward_fn(obs, design) -> reward``.
         temperature: float
             Inverse temperature.
         ess_threshold: float
             ESS fraction to trigger resampling.
         resample_fn: Callable
             Resampling function.
+        stochastic: bool
+            If True, sample designs from the policy; otherwise use the
+            deterministic mean.
 
     Returns:
         History
@@ -106,18 +112,19 @@ def smc_step(
     particles = history.particles
     ancestors = history.ancestors
 
-    # --- sample action from policy ---
+    # --- sample / mean action from policy ---
     rng_key, sub_key = random.split(rng_key, 2)
-    next_carry, designs, _ = policy.sample(
+    next_carry, design_sample, design_mean = policy.sample(
         rng_key=sub_key,
         carry=particles.carry,
         observation=particles.observations,
         design=particles.designs,
     )
+    designs = jax.lax.select(stochastic, design_sample, design_mean)
 
     # --- propagate dynamics ---
     dyn_keys = random.split(rng_key, num_particles)
-    next_observations = dynamics_fn(dyn_keys, particles.observations, designs)
+    next_observations = dynamics.sample(dyn_keys, particles.observations, designs)
 
     # --- reward and weight update ---
     rewards = reward_fn(particles.observations, designs)
@@ -144,44 +151,49 @@ def smc_for_mdp(
     rng_key: PRNGKey,
     num_time_steps: int,
     num_particles: int,
-    init_obs: Array,
-    dynamics_fn: Callable,
-    reward_fn: Callable,
     policy: RecurrentGaussPolicy,
+    init_obs: Array,
+    dynamics: Dynamics,
+    reward_fn: MDPReward,
     temperature: float = 0.1,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
+    stochastic: bool = True,
 ) -> History:
     """Run an SMC forward sweep for MDP trajectory sampling.
 
     Args:
         rng_key: PRNGKey
             Random key.
+        init_obs: Array
+            Initial observation, shape ``(obs_dim,)``.
+        dynamics: Dynamics
+            Sample-able transition.
+        reward_fn: MDPReward
+            ``reward_fn(obs, design) -> reward``.
         num_time_steps: int
             Number of time steps T.
         num_particles: int
             Number of trajectory particles N.
-        init_obs: Array
-            Initial observation, shape (state_dim,).
-        dynamics_fn: Callable
-            (rng_key, state, action) -> next_state.
         policy: RecurrentGaussPolicy
             Recurrent policy (frozen during the sweep).
-        reward_fn: Callable
-            (state, action) -> scalar reward.
         temperature: float
             Inverse temperature on reward.
         ess_threshold: float
-            ESS fraction below which we resample.
+            ESS fraction below which we resample. Pass ``0.0`` to disable.
         resample_fn: Callable
             Resampling strategy.
+        stochastic: bool
+            If True, sample designs from the policy; otherwise use the
+            deterministic mean. Use ``stochastic=False`` together with
+            ``ess_threshold=0.0`` to evaluate a fixed policy without any
+            SMC reweighting bias.
 
     Returns:
         History
             Time-major history with observations (T+1, N, state_dim),
             designs (T, N, action_dim), and weights/ancestors/rewards.
     """
-
     init_carry = policy.reset(num_particles)
     init_obs = jnp.broadcast_to(init_obs, (num_particles, *init_obs.shape))
     init_designs = jnp.zeros((num_particles, policy.dim))
@@ -203,12 +215,13 @@ def smc_for_mdp(
         next_history = smc_step(
             rng_key=key,
             history=current,
-            dynamics_fn=dynamics_fn,
             policy=policy,
+            dynamics=dynamics,
             reward_fn=reward_fn,
             temperature=temperature,
             ess_threshold=ess_threshold,
             resample_fn=resample_fn,
+            stochastic=stochastic,
         )
         return next_history, next_history
 
@@ -277,10 +290,10 @@ def score_climbing(
     rng_key: PRNGKey,
     num_time_steps: int,
     num_particles: int,
-    init_obs: Array,
-    dynamics_fn: Callable,
-    reward_fn: Callable,
     policy: RecurrentGaussPolicy,
+    init_obs: Array,
+    dynamics: Dynamics,
+    reward_fn: MDPReward,
     temperature: float,
     num_epochs: int,
     batch_size: int,
@@ -297,32 +310,33 @@ def score_climbing(
     Args:
         rng_key: PRNGKey
             Random key.
-        num_epochs: int
-            Number of E-M iterations.
+        init_obs: Array
+            Initial observation, shape ``(obs_dim,)``.
+        dynamics: Dynamics
+            Sample-able transition.
+        reward_fn: MDPReward
+            ``reward_fn(obs, design) -> reward``.
         num_time_steps: int
-            MDP num_time_steps T.
+            Trajectory length T.
         num_particles: int
             SMC particle count N.
-        batch_size: int
-            Mini-batch size for M-step gradient updates.
-        init_obs: Array
-            Initial observation, shape (obs_dim,).
-        dynamics_fn: Callable
-            (rng_key, obs, design) -> next_obs.
-        reward_fn: Callable
-            (obs, design) -> scalar.
         policy: RecurrentGaussPolicy
             Recurrent policy, updated in place.
-        learning_rate: float
-            Adam learning rate used for the M-step.
         temperature: float
             Inverse temperature.
+        num_epochs: int
+            Number of E-M iterations.
+        batch_size: int
+            Mini-batch size for M-step gradient updates.
+        learning_rate: float
+            Adam learning rate used for the M-step.
         ess_threshold: float
             Adaptive resampling threshold.
         resample_fn: Callable
             Resampling strategy.
         callback: Callable | None
-            Optional fn(epoch, avg_reward) called each epoch.
+            Optional ``fn(epoch)`` called at the start of every epoch and
+            once more after the final epoch.
 
     Returns:
         RecurrentGaussPolicy
@@ -333,7 +347,7 @@ def score_climbing(
     for epoch in range(num_epochs):
 
         if callback is not None:
-            callback(epoch, avg_reward)
+            callback(epoch)
 
         # --- E-step: SMC forward sweep ---
         rng_key, sub_key = random.split(rng_key, 2)
@@ -341,16 +355,14 @@ def score_climbing(
             rng_key=sub_key,
             num_time_steps=num_time_steps,
             num_particles=num_particles,
-            init_obs=init_obs,
-            dynamics_fn=dynamics_fn,
-            reward_fn=reward_fn,
             policy=policy,
+            init_obs=init_obs,
+            dynamics=dynamics,
+            reward_fn=reward_fn,
             temperature=temperature,
             ess_threshold=ess_threshold,
             resample_fn=resample_fn,
         )
-
-        avg_reward = jnp.mean(jnp.sum(history.rewards, axis=0))
 
         rng_key, sub_key = random.split(rng_key)
         particles = backward_tracing(rng_key=sub_key, history=history, resample_fn=resample_fn)
@@ -370,6 +382,6 @@ def score_climbing(
             )
 
     if callback is not None:
-        callback(epoch, avg_reward)
+        callback(num_epochs)
 
     return policy

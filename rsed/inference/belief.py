@@ -6,7 +6,7 @@ import jax
 import jax.numpy as jnp
 from jax import Array
 
-from rsed.types import GaussianBelief, GaussianLikelihood, Likelihood, Prior, PRNGKey, SMCBelief
+from rsed.types import KalmanBelief, GaussianLikelihood, Likelihood, Prior, PRNGKey, SMCBelief
 from rsed.utils import tree_take
 
 from .utils import effective_sample_size, normalize_log_weights
@@ -33,13 +33,18 @@ def initialize_smc_belief(
     """
     particles = prior.sample(rng_key, sample_shape=(num_particles,))
     log_prior = jax.vmap(prior.log_prob)(particles)
+
+    ancestors = jnp.arange(num_particles, dtype=jnp.int32)
+    weights = jnp.ones(num_particles) / num_particles
+    log_weights = jnp.log(weights)
+    cumulative_loglik = jnp.zeros(num_particles)
     return SMCBelief(
         particles=particles,
-        log_weights=jnp.zeros(num_particles),
-        weights=jnp.ones(num_particles) / num_particles,
-        ancestors=jnp.arange(num_particles, dtype=jnp.int32),
+        log_weights=log_weights,
+        weights=weights,
+        ancestors=ancestors,
         log_prior=log_prior,
-        cumulative_loglik=jnp.zeros(num_particles),
+        cumulative_loglik=cumulative_loglik,
     )
 
 
@@ -70,10 +75,12 @@ def resample_smc_belief(
 
     def do_resample(current: SMCBelief) -> SMCBelief:
         indices = resample_fn(rng_key, current.weights)
+        weights = jnp.ones(num_particles) / num_particles
+        log_weights = jnp.log(weights)
         return current._replace(
             particles=tree_take(current.particles, indices),
-            log_weights=jnp.zeros(num_particles),
-            weights=jnp.ones(num_particles) / num_particles,
+            log_weights=log_weights,
+            weights=weights,
             ancestors=indices,
             log_prior=current.log_prior[indices],
             cumulative_loglik=current.cumulative_loglik[indices],
@@ -86,7 +93,7 @@ def resample_smc_belief(
     return jax.lax.cond(should_resample, do_resample, no_resample, belief)
 
 
-def smc_belief_update(
+def update_smc_belief(
     alpha: float,
     likelihood: Likelihood,
     next_observation: Array,
@@ -128,7 +135,7 @@ def smc_belief_update(
     )
 
 
-def initialize_gaussian_belief(prior) -> GaussianBelief:
+def initialize_kalman_belief(prior) -> KalmanBelief:
     """Initialize a Gaussian belief from a Gaussian prior.
 
     Args:
@@ -136,26 +143,26 @@ def initialize_gaussian_belief(prior) -> GaussianBelief:
             Gaussian prior distribution with a ``to_belief`` method.
 
     Returns:
-        GaussianBelief
+        KalmanBelief
             Initial belief matching the prior moments.
     """
     return prior.to_belief()
 
 
-def gaussian_belief_update(
+def update_kalman_belief(
     alpha: float,
-    belief: GaussianBelief,
+    belief: KalmanBelief,
     likelihood: GaussianLikelihood,
     next_observation: Array,
     observation: Array,
     design: Array,
-) -> GaussianBelief:
+) -> KalmanBelief:
     """Alpha-tempered Kalman update.
 
     Args:
         alpha: float
             Robustness parameter in (0, 1].
-        belief: GaussianBelief
+        belief: KalmanBelief
             Current Gaussian belief state.
         likelihood: GaussianLikelihood
             Linear-Gaussian likelihood exposing sufficient statistics via
@@ -168,7 +175,7 @@ def gaussian_belief_update(
             Design $\\xi_t$ applied at the current step.
 
     Returns:
-        GaussianBelief
+        KalmanBelief
             Updated Gaussian belief after the Kalman update.
     """
     H, h, R = likelihood.statistics(observation, design)
@@ -183,4 +190,37 @@ def gaussian_belief_update(
     lklhd_info = alpha * H.T @ lklhd_prec @ (next_observation - h)
     posterior_mean = posterior_cov @ (prior_info + lklhd_info)
 
-    return GaussianBelief(mean=posterior_mean, cov=posterior_cov)
+    return KalmanBelief(mean=posterior_mean, cov=posterior_cov)
+
+
+def nominal_kalman_belief(belief: KalmanBelief, prior, alpha: float) -> KalmanBelief:
+    r"""Recover the un-tilted ($\alpha=1$) Gaussian posterior from an
+    $\alpha$-tilted one.
+
+    For a Gaussian prior $\mathcal{N}(\mu_0, \Sigma_0)$ and a linear-Gaussian
+    likelihood, the $\alpha$-tilted and nominal posterior natural parameters
+    are linear in the cumulative likelihood sufficient statistics, so the
+    nominal can be reconstructed from
+    $(\mu_0, \Sigma_0, \mu_\alpha, \Sigma_\alpha, \alpha)$ alone.
+
+    Args:
+        belief: KalmanBelief
+            Current $\alpha$-tilted Gaussian belief.
+        prior
+            Gaussian prior with ``mean`` and ``cov`` attributes.
+        alpha: float
+            Robustness parameter; must be non-zero.
+
+    Returns:
+        KalmanBelief
+            The un-tilted posterior.
+    """
+    prior_prec = jnp.linalg.inv(prior.cov)
+    alpha_prec = jnp.linalg.inv(belief.cov)
+    nominal_prec = prior_prec + (alpha_prec - prior_prec) / alpha
+    nominal_cov = jnp.linalg.inv(nominal_prec)
+    prior_info = prior_prec @ prior.mean
+    alpha_info = alpha_prec @ belief.mean
+    nominal_info = prior_info + (alpha_info - prior_info) / alpha
+    nominal_mean = nominal_cov @ nominal_info
+    return KalmanBelief(mean=nominal_mean, cov=nominal_cov)

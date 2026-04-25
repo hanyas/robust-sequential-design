@@ -1,0 +1,258 @@
+"""Concrete sample-able transition objects wrapping likelihoods."""
+
+from __future__ import annotations
+
+from functools import partial
+from typing import Callable, NamedTuple
+
+import distrax
+import jax
+import jax.numpy as jnp
+from jax import Array, random
+
+from rsed.inference.belief import (
+    initialize_kalman_belief,
+    initialize_smc_belief,
+    nominal_kalman_belief,
+    resample_smc_belief,
+    update_kalman_belief,
+    update_smc_belief,
+)
+from rsed.inference.utils import effective_sample_size, nominal_log_weights_from_alpha, systematic_resampling
+from rsed.types import GaussianLikelihood, KalmanBelief, Kernel, Likelihood, Prior, PRNGKey, SMCBelief
+
+
+class ParametricDynamics(NamedTuple):
+    r"""Transition obtained by fixing $\theta$ in a :class:`Likelihood`.
+
+    Implements the :class:`rsed.types.Dynamics` protocol: ``sample`` and
+    ``log_prob`` over $(x_t, \xi_t) \mapsto x_{t+1}$, with the parameter
+    bound at construction time.
+    """
+
+    likelihood: Likelihood
+    theta: Array
+
+    @property
+    def obs_dim(self) -> int:
+        return self.likelihood.obs_dim
+
+    @property
+    def design_dim(self) -> int:
+        return self.likelihood.design_dim
+
+    def sample(self, rng_key: PRNGKey, observation: Array, design: Array) -> Array:
+        return self.likelihood.sample(rng_key, self.theta, observation, design)
+
+    def log_prob(self, next_observation: Array, observation: Array, design: Array) -> Array:
+        return self.likelihood.log_prob(next_observation, self.theta, observation, design)
+
+
+def _smc_flatten(x):
+    return (x.prior,), (x.likelihood, x.kernel, x.ess_threshold, x.resample_fn, x.num_particles)
+
+
+def _smc_unflatten(aux, children):
+    likelihood, kernel, ess_threshold, resample_fn, num_particles = aux
+    return SMCBeliefDynamics(
+        prior=children[0],
+        likelihood=likelihood,
+        kernel=kernel,
+        ess_threshold=ess_threshold,
+        resample_fn=resample_fn,
+        num_particles=num_particles,
+    )
+
+
+class SMCBeliefDynamics(NamedTuple):
+    r"""Belief-conditioned transition with $\alpha$-tilted posterior sampling.
+
+    Implements :class:`rsed.types.BeliefDynamics`. Holds the likelihood,
+    the prior used to initialise the SMC belief, the refresh kernel, and
+    the resampling configuration. The robustness parameter $\alpha$ is
+    **not** stored on the object: it is supplied by the caller at every
+    method invocation so the same dynamics can be reused across
+    robustness levels.
+    """
+
+    prior: Prior
+    likelihood: Likelihood
+    kernel: Kernel
+    ess_threshold: float
+    resample_fn: Callable = systematic_resampling
+    num_particles: int = 128
+
+    @property
+    def obs_dim(self) -> int:
+        return self.likelihood.obs_dim
+
+    @property
+    def design_dim(self) -> int:
+        return self.likelihood.design_dim
+
+    @property
+    def param_dim(self) -> int:
+        return self.likelihood.param_dim
+
+    @partial(jax.vmap, in_axes=(None, 0, None, 0, 0, 0))
+    def sample(
+        self,
+        rng_key: PRNGKey,
+        alpha: float,
+        belief: SMCBelief,
+        observation: Array,
+        design: Array,
+    ) -> Array:
+        num_particles = belief.particles.shape[0]
+        theta_key, obs_key = random.split(rng_key)
+        _, nominal_weights = nominal_log_weights_from_alpha(belief, alpha)
+        idx = random.choice(theta_key, num_particles, p=nominal_weights)
+        return self.likelihood.sample(obs_key, belief.particles[idx], observation, design)
+
+    @partial(jax.vmap, in_axes=(None, 0, None, 0, 0, 0))
+    def log_prob(
+        self,
+        next_observation: Array,
+        alpha: float,
+        belief: SMCBelief,
+        observation: Array,
+        design: Array,
+    ) -> Array:
+        _, nominal_weights = nominal_log_weights_from_alpha(belief, alpha)
+        log_liks = jax.vmap(self.likelihood.log_prob, in_axes=(None, 0, None, None))(
+            next_observation, belief.particles, observation, design
+        )
+        return jax.nn.logsumexp(jnp.log(nominal_weights) + log_liks)
+
+    def init_belief(self, rng_key: PRNGKey) -> SMCBelief:
+        return initialize_smc_belief(rng_key, self.prior, self.num_particles)
+
+    @partial(jax.vmap, in_axes=(None, 0, None, 0, 0, 0, None))
+    def update_belief(
+        self,
+        rng_key: PRNGKey,
+        alpha: float,
+        belief: SMCBelief,
+        observations: Array,
+        designs: Array,
+        time_index: int,
+    ) -> SMCBelief:
+        next_obs = observations[time_index]
+        obs = observations[time_index - 1]
+        design = designs[time_index - 1]
+
+        belief = update_smc_belief(
+            alpha=alpha,
+            likelihood=self.likelihood,
+            next_observation=next_obs,
+            belief=belief,
+            observation=obs,
+            design=design,
+        )
+
+        num_particles = belief.particles.shape[0]
+        ess = effective_sample_size(belief.log_weights)
+        should_move = ess < self.ess_threshold * num_particles
+
+        resample_key, move_key = random.split(rng_key)
+
+        def do_move(current: SMCBelief) -> SMCBelief:
+            current = resample_smc_belief(
+                rng_key=resample_key,
+                belief=current,
+                resample_fn=self.resample_fn,
+            )
+            return self.kernel.apply(
+                rng_key=move_key,
+                alpha=alpha,
+                prior=self.prior,
+                likelihood=self.likelihood,
+                belief=current,
+                observations=observations,
+                designs=designs,
+                time_index=time_index,
+            )[0]
+
+        def no_move(current: SMCBelief) -> SMCBelief:
+            return current
+
+        return jax.lax.cond(should_move, do_move, no_move, belief)
+
+
+jax.tree_util.register_pytree_node(SMCBeliefDynamics, _smc_flatten, _smc_unflatten)
+
+
+class KalmanBeliefDynamics(NamedTuple):
+    r"""Closed-form belief-conditioned transition for the linear-Gaussian case."""
+
+    prior: Prior
+    likelihood: GaussianLikelihood
+
+    @property
+    def obs_dim(self) -> int:
+        return self.likelihood.obs_dim
+
+    @property
+    def design_dim(self) -> int:
+        return self.likelihood.design_dim
+
+    @property
+    def param_dim(self) -> int:
+        return self.likelihood.param_dim
+
+    def init_belief(self, rng_key: PRNGKey) -> KalmanBelief:
+        del rng_key
+        return initialize_kalman_belief(self.prior)
+
+    @partial(jax.vmap, in_axes=(None, 0, None, 0, 0, 0, None))
+    def update_belief(
+        self,
+        rng_key: PRNGKey,
+        alpha: float,
+        belief: KalmanBelief,
+        observations: Array,
+        designs: Array,
+        time_index: int,
+    ) -> KalmanBelief:
+        next_obs = observations[time_index]
+        obs = observations[time_index - 1]
+        design = designs[time_index - 1]
+        return update_kalman_belief(
+            alpha=alpha,
+            belief=belief,
+            likelihood=self.likelihood,
+            next_observation=next_obs,
+            observation=obs,
+            design=design,
+        )
+
+    @partial(jax.vmap, in_axes=(None, 0, None, 0, 0, 0))
+    def sample(
+        self,
+        rng_key: PRNGKey,
+        alpha: float,
+        belief: KalmanBelief,
+        observation: Array,
+        design: Array,
+    ) -> Array:
+        theta_key, obs_key = random.split(rng_key)
+        nominal = nominal_kalman_belief(belief, self.prior, alpha)
+        theta = random.multivariate_normal(theta_key, nominal.mean, nominal.cov)
+        return self.likelihood.sample(obs_key, theta, observation, design)
+
+    @partial(jax.vmap, in_axes=(None, 0, None, 0, 0, 0))
+    def log_prob(
+        self,
+        next_observation: Array,
+        alpha: float,
+        belief: KalmanBelief,
+        observation: Array,
+        design: Array,
+    ) -> Array:
+        nominal = nominal_kalman_belief(belief, self.prior, alpha)
+        H, h, R = self.likelihood.statistics(observation, design)
+        pred_mean = H @ nominal.mean + h
+        pred_cov = R + H @ nominal.cov @ H.T
+        return distrax.MultivariateNormalFullCovariance(loc=pred_mean, covariance_matrix=pred_cov).log_prob(
+            next_observation
+        )

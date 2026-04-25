@@ -14,10 +14,11 @@ from rsed.inference import (
     weighted_quantiles,
     weighted_variance,
 )
-from rsed.inference.belief import initialize_smc_belief, resample_smc_belief, smc_belief_update
+from rsed.inference.belief import initialize_smc_belief, resample_smc_belief, update_smc_belief
 from rsed.inference.rwmh import create_random_walk_kernel, make_cov_proposal
 from rsed.policy.recurrent import create_uniform_recurrent_policy
-from rsed.types import Kernel, Likelihood, Prior, PRNGKey, RecurrentPolicy, SMCBelief
+from rsed.policy.types import RecurrentPolicy
+from rsed.types import Kernel, Likelihood, Prior, PRNGKey, SMCBelief
 
 
 def _generate_trajectory(
@@ -67,7 +68,7 @@ def _run_ibis(
         step_key, observation, prev_observation, design, time_index = args
         resample_key, move_key = random.split(step_key)
 
-        belief = smc_belief_update(
+        belief = update_smc_belief(
             alpha=alpha,
             likelihood=likelihood,
             next_observation=observation,
@@ -146,7 +147,7 @@ def _direct_nominal_weights(belief: SMCBelief, alpha: float) -> Array:
     return raw_weights / jnp.sum(raw_weights)
 
 
-def test_ibis_nominal_belief_deterministic_reweighting() -> None:
+def test_smc_nominal_belief_deterministic_reweighting() -> None:
     alpha = 0.35
     num_particles = 1024
 
@@ -167,7 +168,7 @@ def test_ibis_nominal_belief_deterministic_reweighting() -> None:
     _, observations, designs = _generate_trajectory(
         rng_key=traj_key,
         prior=ssm.prior,
-        likelihood=ssm.model,
+        likelihood=ssm.likelihood,
         policy=policy,
         init_obs=ssm.init_obs,
         num_time_steps=ssm.num_time_steps,
@@ -177,7 +178,7 @@ def test_ibis_nominal_belief_deterministic_reweighting() -> None:
         rng_key=belief_key,
         alpha=alpha,
         prior=ssm.prior,
-        likelihood=ssm.model,
+        likelihood=ssm.likelihood,
         kernel=kernel,
         observations=observations,
         designs=designs,

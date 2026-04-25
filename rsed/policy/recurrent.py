@@ -239,6 +239,24 @@ class RecurrentGaussPolicy(nnx.Module):
         m, _ = self.decoder(hidden)
         return next_carry, self.bijector.forward(m)
 
+    def entropy(self) -> Array:
+        """Return the entropy of the base Gaussian at the head.
+
+        The decoder's ``log_std`` is state-independent, so the base entropy
+        is a single scalar that ignores the bijector's volume change.
+
+        Returns:
+            Array
+                Scalar base entropy.
+        """
+        log_std = jnp.clip(
+            self.decoder.log_std.value,
+            self.decoder.min_log_std,
+            self.decoder.max_log_std,
+        )
+        base = MultivariateNormalDiag(loc=jnp.zeros_like(log_std), scale_diag=jnp.exp(log_std))
+        return base.entropy()
+
     def pathwise_log_prob(
         self,
         observations: Array,
@@ -366,8 +384,9 @@ def train_gauss_recurrent_policy(
     optimizer: nnx.Optimizer,
     observations: Array,
     designs: Array,
+    sign: float = 1.0,
 ) -> Array:
-    """Maximise the pathwise log-probability via a single Adam step.
+    """Take a single Adam step on the pathwise log-probability.
 
     The policy and optimizer state are mutated in place.
 
@@ -380,15 +399,19 @@ def train_gauss_recurrent_policy(
             Trajectory observations, shape (T+1, N, obs_dim).
         designs: Array
             Trajectory designs, shape (T+1, N, design_dim).
+        sign: float
+            Multiplier on the loss. Defaults to ``+1`` (gradient descent on
+            ``+log_probs``); pass ``-1`` to flip the gradient direction
+            (e.g. when the risk parameter $\\eta_\\alpha$ is negative).
 
     Returns:
         Array
-            Scalar M-step loss (negative mean log-prob).
+            Scalar M-step loss.
     """
 
     def loss_fn(p: RecurrentGaussPolicy) -> Array:
         log_probs = p.pathwise_log_prob(observations, designs)
-        return -jnp.mean(log_probs)
+        return -1.0 * sign * jnp.mean(log_probs)
 
     loss, grads = nnx.value_and_grad(loss_fn)(policy)
     optimizer.update(policy, grads)

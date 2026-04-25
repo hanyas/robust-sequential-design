@@ -12,12 +12,13 @@ from rsed.inference import effective_sample_size, prepend_tree, systematic_resam
 from rsed.inference.belief import (
     initialize_smc_belief,
     resample_smc_belief,
-    smc_belief_update,
+    update_smc_belief,
 )
 from rsed.envs import create_linear_ssm
 from rsed.inference.rwmh import create_random_walk_kernel, make_cov_proposal
 from rsed.policy import UniformPolicy
-from rsed.types import BeliefInfo, Kernel, Likelihood, Prior, PRNGKey, SMCBelief
+from rsed.inference.types import BeliefInfo
+from rsed.types import Kernel, Likelihood, Prior, PRNGKey, SMCBelief
 
 
 def generate_trajectory(
@@ -68,7 +69,7 @@ def run_ibis(
         step_key, observation, prev_observation, design, time_index = args
         resample_key, move_key = random.split(step_key)
 
-        belief = smc_belief_update(
+        belief = update_smc_belief(
             alpha=alpha,
             likelihood=likelihood,
             next_observation=observation,
@@ -141,7 +142,7 @@ if __name__ == "__main__":
 
     ssm = create_linear_ssm()
     prior = ssm.prior
-    likelihood = ssm.model
+    likelihood = ssm.likelihood
     init_obs = ssm.init_obs
     num_time_steps = ssm.num_time_steps
 

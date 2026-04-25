@@ -1,50 +1,14 @@
 from __future__ import annotations
 
-import math
-from functools import partial
-from typing import Any, Callable, TypeVar
+from typing import Any, TypeVar
 
 import jax
 import jax.numpy as jnp
 from jax import Array, random
 
-from rsed.types import PRNGKey, SMCBelief
+from rsed.types import BAMDPReward, BeliefDynamics, Dynamics, MDPReward, PRNGKey
 
 T = TypeVar("T")
-
-
-@partial(jax.jit, static_argnames=("data_size", "batch_size", "skip_last"))
-def batch_data(
-    rng_key: PRNGKey,
-    data_size: int,
-    batch_size: int,
-    skip_last: bool = True,
-) -> list[Array]:
-    """Shuffle data indices and split into batches.
-
-    Args:
-        rng_key: PRNGKey
-            Random key for shuffling.
-        data_size: int
-            Total number of data points.
-        batch_size: int
-            Size of each batch.
-        skip_last: bool
-            Whether to drop the last incomplete batch.
-
-    Returns:
-        list[Array]
-            List of index arrays, one per batch.
-    """
-    batch_idx = random.permutation(rng_key, data_size)
-
-    if skip_last:
-        num_batches = data_size // batch_size
-        batch_idx = batch_idx[: num_batches * batch_size]
-    else:
-        num_batches = math.ceil(data_size / batch_size)
-
-    return jnp.array_split(batch_idx, num_batches)
 
 
 def custom_split(rng_key: PRNGKey, num: int) -> tuple[Array, Array]:
@@ -124,75 +88,12 @@ def append_tree(history: T, final: T) -> T:
     )
 
 
-def info_gain_increment(
-    belief: SMCBelief,
-    log_likelihoods: Array,
-) -> Array:
-    r"""Compute the one-step information gain increment.
-
-    Args:
-        belief: SMCBelief
-            Current belief, before incorporating the new log-likelihoods.
-        log_likelihoods: Array
-            Per-particle log-likelihoods
-            $\log f(x_{t+1} \mid x_t, \xi_t, \theta^{(i)})$.
-
-    Returns:
-        Array
-            Scalar information gain increment $g_t$.
-    """
-    # Updated (unnormalized) log-weights and normalized weights
-    updated_log_weights = belief.log_weights + log_likelihoods
-    updated_weights = jax.nn.softmax(updated_log_weights)
-
-    # E_{q_t}[log f_t]
-    posterior_expectation = jnp.dot(updated_weights, log_likelihoods)
-
-    # log E_{q_{t-1}}[f_t]
-    log_marginal = jax.nn.logsumexp(updated_log_weights) - jax.nn.logsumexp(belief.log_weights)
-
-    return posterior_expectation - log_marginal
-
-
-def robust_info_gain_increment(
-    alpha: float,
-    belief: SMCBelief,
-    log_likelihoods: Array,
-) -> tuple[Array, Array]:
-    r"""Compute the one-step robust information increment and log-potential.
-
-    Args:
-        alpha: float
-            Robustness parameter in (0, 1).
-        belief: SMCBelief
-            Current alpha-tilted SMC belief, before incorporating
-            the new log-likelihoods.
-        log_likelihoods: Array
-            Per-particle log-likelihoods
-            $\log f(x_{t+1} \mid x_t, \xi_t, \theta^{(i)})$.
-
-    Returns:
-        tuple[Array, Array]
-            Log increment $g_t^\alpha$ and log potential $\log \Psi_t$.
-    """
-    from rsed.inference.utils import nominal_log_weights_from_alpha
-
-    log_nom_weights, _ = nominal_log_weights_from_alpha(belief, alpha)
-    log_E_alpha_f_alpha = jax.nn.logsumexp(belief.log_weights + alpha * log_likelihoods)
-    log_E_nom_f = jax.nn.logsumexp(log_nom_weights + log_likelihoods)
-
-    log_increment = (log_E_alpha_f_alpha - alpha * log_E_nom_f) / (alpha - 1.0)
-    log_potential = log_E_alpha_f_alpha / alpha - log_E_nom_f
-
-    return log_increment, log_potential
-
-
 def policy_evaluation_for_mdp(
     rng_key: PRNGKey,
     policy: Any,
     init_obs: Array,
-    dynamics_fn: Callable,
-    reward_fn: Callable,
+    dynamics: Dynamics,
+    reward_fn: MDPReward,
     num_time_steps: int,
     num_rollouts: int,
     stochastic: bool = False,
@@ -201,8 +102,7 @@ def policy_evaluation_for_mdp(
 
     The rollouts are batched directly: the initial carry, design, and
     observation are broadcast along a leading axis and the scan advances all
-    trajectories in lockstep. ``dynamics_fn`` and ``reward_fn`` are expected
-    to broadcast over that axis.
+    trajectories in lockstep.
 
     Args:
         rng_key: PRNGKey
@@ -213,11 +113,12 @@ def policy_evaluation_for_mdp(
             ``sample(rng_key, carry, observation, design) -> (next_carry, design, _)``.
         init_obs: Array
             Initial observation, shape ``(obs_dim,)``.
-        dynamics_fn: Callable
-            ``(rng_keys, observations, designs) -> next_observations``, batched
-            over the leading axis.
-        reward_fn: Callable
-            ``(observations, designs) -> rewards``, batched over the leading axis.
+        dynamics: Dynamics
+            Sample-able transition; ``dynamics.sample(keys, obs, design)``
+            advances the state batched over the leading axis.
+        reward_fn: MDPReward
+            ``reward_fn(obs, design) -> reward`` batched over the leading
+            axis.
         num_time_steps: int
             Trajectory length T.
         num_rollouts: int
@@ -244,7 +145,7 @@ def policy_evaluation_for_mdp(
 
         reward = reward_fn(obs, design)
         dyn_keys = random.split(dyn_key, num_rollouts)
-        next_obs = dynamics_fn(dyn_keys, obs, design)
+        next_obs = dynamics.sample(dyn_keys, obs, design)
         return (next_obs, next_carry, design), (obs, design, reward)
 
     step_keys = random.split(rng_key, num_time_steps)
@@ -264,13 +165,12 @@ def policy_evaluation_for_bamdp(
     rng_key: PRNGKey,
     policy: Any,
     init_obs: Array,
-    dynamics_fn: Callable,
-    reward_fn: Callable,
-    init_belief: Callable,
-    belief_fn: Callable,
+    true_dynamics: Dynamics,
+    belief_dynamics: BeliefDynamics,
+    reward_fn: BAMDPReward,
+    alpha: float,
     num_time_steps: int,
     num_rollouts: int,
-    num_belief_particles: int,
     stochastic: bool = False,
 ) -> tuple[Array, Array, Array]:
     """Roll out ``num_rollouts`` parallel trajectories under a POMDP policy.
@@ -278,10 +178,10 @@ def policy_evaluation_for_bamdp(
     Dispatches on the policy type: a ``RecurrentGaussPolicy`` is rolled out
     by carrying its GRU state, while a ``BeliefGaussPolicy`` is rolled out
     by conditioning on the per-rollout SMC belief. In both cases an SMC
-    belief is tracked per rollout via ``init_belief`` and ``belief_fn``
-    so that the BA-MDP ``reward_fn`` (which depends on the belief) can be
-    evaluated along the trajectory. ``dynamics_fn`` is evaluated on the true
-    system and must broadcast over the leading rollout axis.
+    belief is tracked per rollout via ``belief_dynamics`` so that the
+    BA-MDP ``reward_fn`` (which depends on the belief) can be evaluated
+    along the trajectory. Transitions are simulated from
+    ``true_dynamics`` (typically a fixed-parameter MDP-style transition).
 
     Args:
         rng_key: PRNGKey
@@ -290,22 +190,19 @@ def policy_evaluation_for_bamdp(
             Either a ``RecurrentGaussPolicy`` or a ``BeliefGaussPolicy``.
         init_obs: Array
             Initial observation, shape ``(obs_dim,)``.
-        dynamics_fn: Callable
-            ``(rng_keys, observations, designs) -> next_observations``, batched
-            over the leading rollout axis.
-        reward_fn: Callable
-            ``(next_obs, belief, obs, design) -> reward``, evaluated on a
-            single rollout; batched internally via ``vmap``.
-        init_belief: Callable
-            ``(rng_key, num_particles) -> SMCBelief``.
-        belief_fn: Callable
-            ``(rng_key, belief, observations, designs, time_index) -> belief``.
+        true_dynamics: Dynamics
+            Sample-able transition used to simulate ground-truth
+            observations along the trajectory.
+        belief_dynamics: BeliefDynamics
+            Belief-conditioned transition providing ``init_belief`` and
+            ``update_belief`` for the per-rollout SMC belief.
+        reward_fn: BAMDPReward
+            ``reward_fn(next_obs, belief, obs, design) -> reward``,
+            broadcast over the leading rollout axis.
         num_time_steps: int
             Trajectory length T.
         num_rollouts: int
             Number of parallel trajectories.
-        num_belief_particles: int
-            Number of particles per rollout's belief.
         stochastic: bool
             If True, sample designs from the policy; otherwise use its mean.
 
@@ -315,9 +212,9 @@ def policy_evaluation_for_bamdp(
             ``(num_rollouts,)``, ``(num_rollouts, T+1, obs_dim)``, and
             ``(num_rollouts, T, design_dim)``.
     """
-    from rsed.policy import RecurrentGaussPolicy
+    from rsed.policy import RecurrentGaussPolicy, UniformPolicy
 
-    is_recurrent = isinstance(policy, RecurrentGaussPolicy)
+    is_recurrent = isinstance(policy, (RecurrentGaussPolicy, UniformPolicy))
 
     obs_dim = init_obs.shape[-1]
     design_dim = policy.dim
@@ -326,7 +223,7 @@ def policy_evaluation_for_bamdp(
 
     rng_key, init_key = random.split(rng_key)
     init_keys = random.split(init_key, num_rollouts)
-    beliefs = jax.vmap(init_belief, in_axes=(0, None))(init_keys, num_belief_particles)
+    beliefs = jax.vmap(belief_dynamics.init_belief)(init_keys)
 
     obs_cache = jnp.zeros((num_rollouts, num_time_steps + 1, obs_dim)).at[:, 0].set(init_obs_batch)
     design_cache = jnp.zeros((num_rollouts, num_time_steps, design_dim))
@@ -346,15 +243,15 @@ def policy_evaluation_for_bamdp(
         design = jax.lax.select(stochastic, design_sample, design_mean)
 
         dyn_keys = random.split(dyn_key, num_rollouts)
-        next_obs = dynamics_fn(dyn_keys, obs, design)
+        next_obs = true_dynamics.sample(dyn_keys, obs, design)
 
-        reward = reward_fn(next_obs, beliefs, obs, design)
+        reward = reward_fn(next_obs, alpha, beliefs, obs, design)
 
         obs_cache = obs_cache.at[:, t + 1].set(next_obs)
         design_cache = design_cache.at[:, t].set(design)
 
         upd_keys = random.split(upd_key, num_rollouts)
-        next_beliefs = belief_fn(upd_keys, beliefs, obs_cache, design_cache, t + 1)
+        next_beliefs = belief_dynamics.update_belief(upd_keys, alpha, beliefs, obs_cache, design_cache, t + 1)
         return (next_obs, next_carry, design, next_beliefs, obs_cache, design_cache, t + 1), reward
 
     step_keys = random.split(rng_key, num_time_steps)

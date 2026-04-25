@@ -17,43 +17,43 @@ class MLP(nnx.Module):
 
     def __init__(
         self,
-        in_dim: int,
+        input_dim: int,
         hidden_sizes: Sequence[int],
-        out_dim: int,
+        output_dim: int,
         *,
         rngs: nnx.Rngs,
     ):
         """Build the dense stack.
 
         Args:
-            in_dim: int
+            input_dim: int
                 Input feature dimensionality.
             hidden_sizes: Sequence[int]
                 Widths of the hidden layers.
-            out_dim: int
+            output_dim: int
                 Width of the output layer.
             rngs: nnx.Rngs
                 Parameter RNG keys.
         """
         hidden = []
-        d = in_dim
+        d = input_dim
         for h in hidden_sizes:
             hidden.append(nnx.Linear(d, h, rngs=rngs))
             d = h
 
         self.hidden = nnx.List(hidden)
-        self.head = nnx.Linear(d, out_dim, rngs=rngs)
+        self.head = nnx.Linear(d, output_dim, rngs=rngs)
 
     def __call__(self, x: Array) -> Array:
         """Forward pass.
 
         Args:
             x: Array
-                Input of shape (..., in_dim).
+                Input of shape (..., input_dim).
 
         Returns:
             Array
-                Output of shape (..., out_dim).
+                Output of shape (..., output_dim).
         """
         for layer in self.hidden:
             x = nnx.relu(layer(x))
@@ -65,11 +65,11 @@ class GaussDecoder(nnx.Module):
 
     def __init__(
         self,
-        in_dim: int,
+        input_dim: int,
         hidden_sizes: Sequence[int],
-        out_dim: int,
+        output_dim: int,
         *,
-        init_log_std: float = 1.0,
+        init_log_std: float = 0.0,
         min_log_std: float = -5.0,
         max_log_std: float = 2.0,
         rngs: nnx.Rngs,
@@ -77,11 +77,11 @@ class GaussDecoder(nnx.Module):
         """Build the dense trunk, the mean head, and the learnable log-std parameter.
 
         Args:
-            in_dim: int
+            input_dim: int
                 Input feature dimensionality.
             hidden_sizes: Sequence[int]
                 Widths of the trunk's hidden layers.
-            out_dim: int
+            output_dim: int
                 Dimensionality of the Gaussian.
             init_log_std: float
                 Initial value of the log-std parameter.
@@ -93,29 +93,29 @@ class GaussDecoder(nnx.Module):
                 Parameter RNG keys.
         """
         hidden = []
-        d = in_dim
+        d = input_dim
         for h in hidden_sizes:
             hidden.append(nnx.Linear(d, h, rngs=rngs))
             d = h
 
         self.hidden = nnx.List(hidden)
-        self.head_mean = nnx.Linear(d, out_dim, rngs=rngs)
-        self.log_std = nnx.Param(jnp.full((out_dim,), float(init_log_std)))
+        self.head_mean = nnx.Linear(d, output_dim, rngs=rngs)
+        self.log_std = nnx.Param(jnp.full((output_dim,), float(init_log_std)))
 
         self.min_log_std = min_log_std
         self.max_log_std = max_log_std
-        self.out_dim = out_dim
+        self.output_dim = output_dim
 
     def __call__(self, x: Array) -> tuple[Array, Array]:
         """Forward pass.
 
         Args:
             x: Array
-                Input of shape (..., in_dim).
+                Input of shape (..., input_dim).
 
         Returns:
             tuple[Array, Array]
-                (mean, log_std), each of shape (..., out_dim).
+                (mean, log_std), each of shape (..., output_dim).
         """
         for layer in self.hidden:
             x = nnx.relu(layer(x))
@@ -127,7 +127,7 @@ class GaussDecoder(nnx.Module):
 
     @property
     def dim(self) -> int:
-        return self.out_dim
+        return self.output_dim
 
 
 class HistoryEncoder(nnx.Module):
@@ -312,7 +312,7 @@ class BeliefEncoder(nnx.Module):
         hidden_dim: int,
         num_heads: int,
         num_blocks: int,
-        out_dim: int,
+        output_dim: int,
         *,
         rngs: nnx.Rngs,
     ):
@@ -327,16 +327,16 @@ class BeliefEncoder(nnx.Module):
                 Number of attention heads.
             num_blocks: int
                 Number of stacked set-attention blocks.
-            out_dim: int
+            output_dim: int
                 Dimensionality of the output encoding.
             rngs: nnx.Rngs
                 Parameter RNG keys.
         """
         self.particle_dim = particle_dim
         self.hidden_dim = hidden_dim
-        self.out_dim = out_dim
+        self.output_dim = output_dim
 
-        self.in_proj = nnx.Linear(particle_dim, hidden_dim, rngs=rngs)
+        self.input_proj = nnx.Linear(particle_dim, hidden_dim, rngs=rngs)
 
         blocks = [
             SetAttentionBlock(
@@ -349,7 +349,7 @@ class BeliefEncoder(nnx.Module):
         self.blocks = nnx.List(blocks)
         self.final_norm = nnx.LayerNorm(hidden_dim, rngs=rngs)
 
-        self.out_proj = nnx.Linear(2 * hidden_dim, out_dim, rngs=rngs)
+        self.output_proj = nnx.Linear(2 * hidden_dim, output_dim, rngs=rngs)
 
     def __call__(
         self,
@@ -369,9 +369,9 @@ class BeliefEncoder(nnx.Module):
 
         Returns:
             Array
-                Encodings, shape (B, out_dim).
+                Encodings, shape (B, output_dim).
         """
-        x = self.in_proj(particles)
+        x = self.input_proj(particles)
         for block in self.blocks:
             x = block(x)
         x = self.final_norm(x)
@@ -380,8 +380,8 @@ class BeliefEncoder(nnx.Module):
         nominal_pool = jnp.einsum("bmd,bm->bd", x, nominal_weights)
 
         encoding = jnp.concatenate([alpha_pool, nominal_pool], axis=-1)
-        return self.out_proj(encoding)
+        return self.output_proj(encoding)
 
     @property
     def dim(self) -> int:
-        return self.out_dim
+        return self.output_dim
