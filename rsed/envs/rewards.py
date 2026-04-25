@@ -11,7 +11,7 @@ from jax import Array
 
 from rsed.inference.belief import nominal_kalman_belief
 from rsed.inference.utils import nominal_log_weights_from_alpha
-from rsed.types import BAMDPReward, GaussianLikelihood, GaussianPrior, KalmanBelief, Likelihood, MDPReward, SMCBelief
+from rsed.types import BAMDPReward, KalmanBelief, Likelihood, MDPReward, Prior, SMCBelief
 
 
 def info_gain_increment(
@@ -122,7 +122,7 @@ def robust_info_gain_reward(likelihood: Likelihood) -> BAMDPReward:
 
 
 def kalman_info_gain_increment(
-    likelihood: GaussianLikelihood,
+    likelihood: Likelihood,
     belief: KalmanBelief,
     next_observation: Array,
     observation: Array,
@@ -138,7 +138,7 @@ def kalman_info_gain_increment(
     and $f = \mathcal{N}(\cdot; H\theta + h, R)$.
 
     Args:
-        likelihood: GaussianLikelihood
+        likelihood: Likelihood
             Linear-Gaussian likelihood exposing
             ``statistics(observation, design) -> (H, h, R)``.
         belief: KalmanBelief
@@ -169,7 +169,7 @@ def kalman_info_gain_increment(
     return E_log_f - log_E_f
 
 
-def kalman_info_gain_reward(likelihood: GaussianLikelihood) -> BAMDPReward:
+def kalman_info_gain_reward(likelihood: Likelihood) -> BAMDPReward:
     r"""Risk-neutral closed-form one-step info gain $g_t$ for the
     linear-Gaussian case.
 
@@ -193,8 +193,8 @@ def kalman_info_gain_reward(likelihood: GaussianLikelihood) -> BAMDPReward:
 
 def kalman_robust_info_gain_increment(
     alpha: float,
-    likelihood: GaussianLikelihood,
-    prior: GaussianPrior,
+    likelihood: Likelihood,
+    prior: Prior,
     belief: KalmanBelief,
     next_observation: Array,
     observation: Array,
@@ -261,8 +261,8 @@ def kalman_robust_info_gain_increment(
 
 
 def kalman_robust_info_gain_reward(
-    likelihood: GaussianLikelihood,
-    prior: GaussianPrior,
+    likelihood: Likelihood,
+    prior: Prior,
 ) -> BAMDPReward:
     r"""Robust closed-form one-step info-gain increment $g_t^\alpha$ for the
     linear-Gaussian case. ``alpha`` is supplied at call time."""
