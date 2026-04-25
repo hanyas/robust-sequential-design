@@ -17,6 +17,8 @@ dependencies = [
   "chex>=0.1.86",
   "matplotlib>=3.8",
   "numpy>=1.26",
+  "tqdm>=4.66",
+  "wandb>=0.17",
 ]
 
 [project.optional-dependencies]
