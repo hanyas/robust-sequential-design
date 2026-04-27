@@ -4,6 +4,7 @@
 .history/
 .codex/
 .claude/
+.VSCodeCounter/
 
 ## Core latex/pdflatex auxiliary files:
 *.aux
