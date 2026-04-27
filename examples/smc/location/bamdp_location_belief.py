@@ -1,0 +1,138 @@
+"""
+Score-climbing belief-conditioned policy for the location-finding BA-MDP.
+"""
+
+import argparse
+
+import jax.numpy as jnp
+import matplotlib.pyplot as plt
+from distrax import Block
+from flax import nnx
+from jax import random
+
+from rsed.bamdp.smc import score_climbing, smc_for_bamdp
+from rsed.envs import create_location_bamdp
+from rsed.inference.mala import create_mala_kernel
+from rsed.policy import BeliefGaussPolicy, GaussDecoder, MCBeliefEncoder, Tanh
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--seed", type=int, default=42)
+
+    p.add_argument("--num-time-steps", type=int, default=10)
+    p.add_argument("--num-history-particles", type=int, default=256)
+    p.add_argument("--num-belief-particles", type=int, default=128)
+
+    p.add_argument("--encoder-hidden", type=int, default=128)
+    p.add_argument("--encoder-num-heads", type=int, default=4)
+    p.add_argument("--encoder-num-blocks", type=int, default=1)
+    p.add_argument("--head-hidden", type=int, nargs="+", default=(128, 128))
+    p.add_argument("--init-log-std", type=float, default=-0.5)
+
+    p.add_argument("--alpha", type=float, default=1.65)
+    p.add_argument("--slew-rate", type=float, default=0.0)
+    p.add_argument("--ess-threshold", type=float, default=0.75)
+
+    p.add_argument("--mala-step-size", type=float, default=0.05)
+    p.add_argument("--mala-num-moves", type=int, default=3)
+
+    p.add_argument("--num-epochs", type=int, default=15)
+    p.add_argument("--batch-size", type=int, default=256)
+    p.add_argument("--learning-rate", type=float, default=1e-4)
+
+    p.add_argument("--num-eval-episodes", type=int, default=1024)
+    p.add_argument("--no-plot", action="store_true")
+
+    args = p.parse_args()
+
+    kernel = create_mala_kernel(
+        step_size=args.mala_step_size,
+        num_moves=args.mala_num_moves,
+    )
+    env = create_location_bamdp(
+        kernel=kernel,
+        num_time_steps=args.num_time_steps,
+        num_particles=args.num_belief_particles,
+        ess_threshold=args.ess_threshold,
+    )
+
+    rngs = nnx.Rngs(args.seed)
+
+    prior_mean = env.dynamics.prior.mean
+    prior_std = jnp.sqrt(jnp.diag(env.dynamics.prior.cov))
+
+    encoder = MCBeliefEncoder(
+        particle_dim=env.param_dim,
+        hidden_dim=args.encoder_hidden,
+        num_heads=args.encoder_num_heads,
+        num_blocks=args.encoder_num_blocks,
+        output_dim=args.encoder_hidden,
+        prior_mean=prior_mean,
+        prior_std=prior_std,
+        rngs=rngs,
+    )
+    decoder = GaussDecoder(
+        input_dim=args.encoder_hidden + env.obs_dim,
+        hidden_dim=args.head_hidden,
+        output_dim=env.design_dim,
+        init_log_std=args.init_log_std,
+        rngs=rngs,
+    )
+    policy = BeliefGaussPolicy(
+        encoder=encoder,
+        decoder=decoder,
+        bijector=Block(Tanh(), ndims=1),
+        alpha=args.alpha,
+    )
+
+    rng_key = random.PRNGKey(args.seed)
+
+    def callback(epoch):
+        history, _, log_evidence = smc_for_bamdp(
+            rng_key=random.fold_in(rng_key, epoch),
+            num_time_steps=env.num_time_steps,
+            num_particles=args.num_eval_episodes,
+            alpha=args.alpha,
+            policy=policy,
+            init_obs=env.init_obs,
+            dynamics=env.dynamics,
+            reward_fn=env.reward_fn,
+            slew_rate=0.0,
+            ess_threshold=0.0,
+            stochastic=False,
+        )
+        risk_param = (args.alpha - 1.0) / args.alpha
+        J_alpha = log_evidence / risk_param
+        returns = jnp.sum(history.rewards, axis=0)
+        base_entropy = policy.entropy()
+        print(
+            f"Epoch {epoch:3d} | J_alpha={float(J_alpha):.4f} | "
+            f"mean_R={float(jnp.mean(returns)):.3f} | "
+            f"min_R={float(jnp.min(returns)):.3f} | "
+            f"max_R={float(jnp.max(returns)):.3f} | "
+            f"base_H={float(base_entropy):.3f}"
+        )
+
+    rng_key, sub_key = random.split(rng_key)
+    policy = score_climbing(
+        rng_key=sub_key,
+        num_time_steps=env.num_time_steps,
+        num_particles=args.num_history_particles,
+        alpha=args.alpha,
+        policy=policy,
+        init_obs=env.init_obs,
+        dynamics=env.dynamics,
+        reward_fn=env.reward_fn,
+        slew_rate=args.slew_rate,
+        num_epochs=args.num_epochs,
+        batch_size=args.batch_size,
+        learning_rate=args.learning_rate,
+        ess_threshold=args.ess_threshold,
+        callback=callback,
+    )
+    print("\nTraining complete.")
+
+
+if __name__ == "__main__":
+    main()
