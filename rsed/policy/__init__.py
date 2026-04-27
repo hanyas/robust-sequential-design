@@ -1,16 +1,22 @@
-from rsed.policy.arch import MLP, BeliefEncoder, GaussDecoder, HistoryEncoder, SetAttentionBlock
+from rsed.policy.arch import (
+    GaussDecoder,
+    HistoryEncoder,
+    MCBeliefEncoder,
+    MLP,
+    MomentsBeliefEncoder,
+)
 from rsed.policy.belief import BeliefGaussPolicy, UniformBeliefPolicy, train_gauss_belief_policy
 from rsed.policy.bijector import Tanh
 from rsed.policy.recurrent import RecurrentGaussPolicy, UniformPolicy, train_gauss_recurrent_policy
 
 __all__ = [
-    "BeliefEncoder",
     "BeliefGaussPolicy",
     "GaussDecoder",
     "HistoryEncoder",
+    "MCBeliefEncoder",
     "MLP",
+    "MomentsBeliefEncoder",
     "RecurrentGaussPolicy",
-    "SetAttentionBlock",
     "Tanh",
     "UniformBeliefPolicy",
     "UniformPolicy",

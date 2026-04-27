@@ -11,6 +11,8 @@ import jax.numpy as jnp
 from flax import nnx
 from jax import Array
 
+from rsed.inference.utils import weighted_quantiles
+
 
 class MLP(nnx.Module):
     """Feed-forward network with ReLU activations."""
@@ -18,7 +20,7 @@ class MLP(nnx.Module):
     def __init__(
         self,
         input_dim: int,
-        hidden_sizes: Sequence[int],
+        hidden_dim: Sequence[int],
         output_dim: int,
         *,
         rngs: nnx.Rngs,
@@ -28,7 +30,7 @@ class MLP(nnx.Module):
         Args:
             input_dim: int
                 Input feature dimensionality.
-            hidden_sizes: Sequence[int]
+            hidden_dim: Sequence[int]
                 Widths of the hidden layers.
             output_dim: int
                 Width of the output layer.
@@ -37,7 +39,7 @@ class MLP(nnx.Module):
         """
         hidden = []
         d = input_dim
-        for h in hidden_sizes:
+        for h in hidden_dim:
             hidden.append(nnx.Linear(d, h, rngs=rngs))
             d = h
 
@@ -56,7 +58,7 @@ class MLP(nnx.Module):
                 Output of shape (..., output_dim).
         """
         for layer in self.hidden:
-            x = nnx.relu(layer(x))
+            x = nnx.gelu(layer(x))
         return self.head(x)
 
 
@@ -66,7 +68,7 @@ class GaussDecoder(nnx.Module):
     def __init__(
         self,
         input_dim: int,
-        hidden_sizes: Sequence[int],
+        hidden_dim: Sequence[int],
         output_dim: int,
         *,
         init_log_std: float = 0.0,
@@ -79,7 +81,7 @@ class GaussDecoder(nnx.Module):
         Args:
             input_dim: int
                 Input feature dimensionality.
-            hidden_sizes: Sequence[int]
+            hidden_dim: Sequence[int]
                 Widths of the trunk's hidden layers.
             output_dim: int
                 Dimensionality of the Gaussian.
@@ -94,7 +96,7 @@ class GaussDecoder(nnx.Module):
         """
         hidden = []
         d = input_dim
-        for h in hidden_sizes:
+        for h in hidden_dim:
             hidden.append(nnx.Linear(d, h, rngs=rngs))
             d = h
 
@@ -118,7 +120,7 @@ class GaussDecoder(nnx.Module):
                 (mean, log_std), each of shape (..., output_dim).
         """
         for layer in self.hidden:
-            x = nnx.relu(layer(x))
+            x = nnx.gelu(layer(x))
         mean = self.head_mean(x)
 
         log_std = jnp.clip(self.log_std.value, self.min_log_std, self.max_log_std)
@@ -141,8 +143,8 @@ class HistoryEncoder(nnx.Module):
         self,
         obs_dim: int,
         design_dim: int,
-        hidden_sizes: Sequence[int],
-        cell_sizes: Sequence[int],
+        hidden_dim: Sequence[int],
+        cell_dim: Sequence[int],
         *,
         rngs: nnx.Rngs,
     ):
@@ -153,25 +155,25 @@ class HistoryEncoder(nnx.Module):
                 Observation dimensionality.
             design_dim: int
                 Design dimensionality.
-            hidden_sizes: Sequence[int]
+            hidden_dim: Sequence[int]
                 Widths of the pre-GRU dense stack.
-            cell_sizes: Sequence[int]
+            cell_dim: Sequence[int]
                 Hidden widths of the stacked GRU cells.
             rngs: nnx.Rngs
                 Parameter RNG keys.
         """
-        self.cell_sizes = tuple(cell_sizes)
+        self.cell_dim = tuple(cell_dim)
 
         dense = []
         d = obs_dim + design_dim
-        for h in hidden_sizes:
+        for h in hidden_dim:
             dense.append(nnx.Linear(d, h, rngs=rngs))
             d = h
 
         self.dense = nnx.List(dense)
 
         gru = []
-        for size in cell_sizes:
+        for size in cell_dim:
             gru.append(nnx.GRUCell(d, size, rngs=rngs))
             d = size
         self.gru = nnx.List(gru)
@@ -186,7 +188,7 @@ class HistoryEncoder(nnx.Module):
 
         Args:
             carry: list[Array]
-                Per-cell GRU carry, one array per entry in ``cell_sizes``.
+                Per-cell GRU carry, one array per entry in ``cell_dim``.
             observation: Array
                 Observation at the current step, shape (..., obs_dim).
             design: Array
@@ -195,11 +197,11 @@ class HistoryEncoder(nnx.Module):
         Returns:
             tuple[list[Array], Array]
                 (next_carry, hidden_output). The hidden output has shape
-                (..., cell_sizes[-1]).
+                (..., cell_dim[-1]).
         """
         y = jnp.concatenate([observation, design], axis=-1)
         for layer in self.dense:
-            y = nnx.relu(layer(y))
+            y = nnx.gelu(layer(y))
 
         next_carry = []
         for cell, c in zip(self.gru, carry):
@@ -218,7 +220,7 @@ class HistoryEncoder(nnx.Module):
             list[Array]
                 Zero-initialised GRU carry states.
         """
-        return [jnp.zeros((batch_size, size)) for size in self.cell_sizes]
+        return [jnp.zeros((batch_size, size)) for size in self.cell_dim]
 
     def pathwise(
         self,
@@ -235,7 +237,7 @@ class HistoryEncoder(nnx.Module):
 
         Returns:
             Array
-                Per-step hidden outputs, shape (T, N, cell_sizes[-1]).
+                Per-step hidden outputs, shape (T, N, cell_dim[-1]).
         """
         batch_size = observations.shape[1]
         init_carry = self.reset(batch_size)
@@ -251,7 +253,7 @@ class HistoryEncoder(nnx.Module):
 
     @property
     def dim(self) -> int:
-        return self.cell_sizes[-1]
+        return self.cell_dim[-1]
 
 
 class SetAttentionBlock(nnx.Module):
@@ -292,18 +294,129 @@ class SetAttentionBlock(nnx.Module):
         self.norm2 = nnx.LayerNorm(hidden_dim, rngs=rngs)
         self.ff = nnx.Linear(hidden_dim, hidden_dim, rngs=rngs)
 
-    def __call__(self, x: Array) -> Array:
-        x = x + self.attention(self.norm1(x))
-        x = x + nnx.relu(self.ff(self.norm2(x)))
+    def __call__(self, x: Array, mask: Array | None = None) -> Array:
+        normed = self.norm1(x)
+        x = x + self.attention(normed, mask=mask)
+        x = x + nnx.gelu(self.ff(self.norm2(x)))
         return x
 
 
-class BeliefEncoder(nnx.Module):
-    """Set-Transformer encoder for SMC belief states.
+class WeightedPMA(nnx.Module):
+    r"""Pooling by Multi-head Attention with importance-weight modulation.
 
-    Projects particles through a stack of set-attention blocks, then aggregates
-    with both alpha-tilted and nominal weighted pools. The concatenated pool
-    is mapped to ``out_dim`` by a single linear projection.
+    A single learnable seed vector $s \in \mathbb{R}^d$ cross-attends to the
+    set features. Attention logits are augmented with $\log w_i$ so that
+    elements with negligible importance weight contribute negligibly to the
+    pooled output:
+
+    $$
+        \text{attn}_i \;\propto\; \exp\!\big( q^\top k_i / \sqrt{d_h} \,+\, \log w_i \big)
+        \;=\; w_i \cdot \exp\!\big(q^\top k_i / \sqrt{d_h}\big).
+    $$
+
+    Pre-norm + residual + row-wise feed-forward, matching the PMA block of
+    the Set Transformer (Lee et al., 2019).
+    """
+
+    def __init__(
+        self,
+        hidden_dim: int,
+        num_heads: int,
+        *,
+        rngs: nnx.Rngs,
+    ):
+        """Build the seed query, projection layers, and post-pool feed-forward.
+
+        Args:
+            hidden_dim: int
+                Feature dimension of inputs and output. Must be divisible by
+                ``num_heads``.
+            num_heads: int
+                Number of attention heads.
+            rngs: nnx.Rngs
+                Parameter RNG keys.
+        """
+        assert hidden_dim % num_heads == 0
+        self.hidden_dim = hidden_dim
+        self.num_heads = num_heads
+        self.head_dim = hidden_dim // num_heads
+
+        seed_init = jax.random.normal(rngs.params(), (1, hidden_dim)) * 0.02
+        self.seed = nnx.Param(seed_init)
+
+        self.norm_x = nnx.LayerNorm(hidden_dim, rngs=rngs)
+        self.norm_q = nnx.LayerNorm(hidden_dim, rngs=rngs)
+
+        self.q_proj = nnx.Linear(hidden_dim, hidden_dim, use_bias=False, rngs=rngs)
+        self.k_proj = nnx.Linear(hidden_dim, hidden_dim, use_bias=False, rngs=rngs)
+        self.v_proj = nnx.Linear(hidden_dim, hidden_dim, use_bias=False, rngs=rngs)
+        self.o_proj = nnx.Linear(hidden_dim, hidden_dim, rngs=rngs)
+
+        self.norm_ff = nnx.LayerNorm(hidden_dim, rngs=rngs)
+        self.ff = nnx.Linear(hidden_dim, hidden_dim, rngs=rngs)
+
+    def __call__(self, x: Array, log_weights: Array) -> Array:
+        """Aggregate the set into a single fixed-size vector.
+
+        Args:
+            x: Array
+                Set features, shape ``(B, M, hidden_dim)`` or ``(M, hidden_dim)``.
+            log_weights: Array
+                Per-element log-weights, shape ``(B, M)`` or ``(M,)``. Added
+                to attention logits before softmax.
+
+        Returns:
+            Array
+                Pooled encoding, shape ``(B, hidden_dim)`` or ``(hidden_dim,)``
+                depending on whether the input had a leading batch axis.
+        """
+        squeeze_batch = x.ndim == 2
+        if squeeze_batch:
+            x = x[None]
+            log_weights = log_weights[None]
+
+        B, M, D = x.shape
+        H = self.num_heads
+        Dh = self.head_dim
+
+        x_n = self.norm_x(x)
+        q = jnp.broadcast_to(self.seed.value, (B, 1, D))
+        q_n = self.norm_q(q)
+
+        Q = self.q_proj(q_n).reshape(B, 1, H, Dh)
+        K = self.k_proj(x_n).reshape(B, M, H, Dh)
+        V = self.v_proj(x_n).reshape(B, M, H, Dh)
+
+        logits = jnp.einsum("bqhd,bkhd->bhqk", Q, K) / jnp.sqrt(Dh)
+        logits = logits + log_weights[:, None, None, :]
+        attn = jax.nn.softmax(logits, axis=-1)
+
+        pooled = jnp.einsum("bhqk,bkhd->bqhd", attn, V).reshape(B, 1, D)
+        pooled = self.o_proj(pooled)
+
+        out = q + pooled
+        out = out + nnx.gelu(self.ff(self.norm_ff(out)))
+        out = out.squeeze(1)
+        if squeeze_batch:
+            out = out.squeeze(0)
+        return out
+
+
+class MCBeliefEncoder(nnx.Module):
+    """Set-Transformer encoder for weighted SMC belief states.
+
+    Particles are projected to ``hidden_dim`` and contextualised by a stack of
+    self-attention blocks (symmetric in particle index, no weight info). Two
+    weight-aware ``WeightedPMA`` heads then aggregate the contextualised
+    particles using the alpha-tilted and nominal weights respectively, giving
+    the policy access to both the risk-tilted and risk-neutral views of the
+    posterior. The two pooled vectors are concatenated and projected to
+    ``output_dim``.
+
+    Replaces the earlier sum-pool aggregator with the textbook Set-Transformer
+    recipe (Lee et al., 2019, Sec. 3.2): SAB stack for contextualisation,
+    PMA for aggregation. Importance weights enter only at PMA, which is the
+    aggregation step.
     """
 
     def __init__(
@@ -313,10 +426,12 @@ class BeliefEncoder(nnx.Module):
         num_heads: int,
         num_blocks: int,
         output_dim: int,
+        prior_mean: Array,
+        prior_std: Array,
         *,
         rngs: nnx.Rngs,
     ):
-        """Build the input projection, set-attention stack, and output projection.
+        """Build the input projection, SAB stack, two PMA heads, and output projection.
 
         Args:
             particle_dim: int
@@ -326,15 +441,24 @@ class BeliefEncoder(nnx.Module):
             num_heads: int
                 Number of attention heads.
             num_blocks: int
-                Number of stacked set-attention blocks.
+                Number of stacked self-attention (SAB) blocks before the PMA pool.
             output_dim: int
                 Dimensionality of the output encoding.
+            prior_mean: Array
+                Per-dim location used to centre particles before projection,
+                shape ``(particle_dim,)``.
+            prior_std: Array
+                Per-dim scale used to standardise particles before projection,
+                shape ``(particle_dim,)``.
             rngs: nnx.Rngs
                 Parameter RNG keys.
         """
         self.particle_dim = particle_dim
         self.hidden_dim = hidden_dim
         self.output_dim = output_dim
+
+        self.prior_mean = nnx.data(jnp.asarray(prior_mean))
+        self.prior_std = nnx.data(jnp.asarray(prior_std))
 
         self.input_proj = nnx.Linear(particle_dim, hidden_dim, rngs=rngs)
 
@@ -349,7 +473,10 @@ class BeliefEncoder(nnx.Module):
         self.blocks = nnx.List(blocks)
         self.final_norm = nnx.LayerNorm(hidden_dim, rngs=rngs)
 
-        self.output_proj = nnx.Linear(2 * hidden_dim, output_dim, rngs=rngs)
+        self.alpha_pma = WeightedPMA(hidden_dim=hidden_dim, num_heads=num_heads, rngs=rngs)
+        self.nominal_pma = WeightedPMA(hidden_dim=hidden_dim, num_heads=num_heads, rngs=rngs)
+
+        self.output_proj = nnx.Linear(hidden_dim, output_dim, rngs=rngs)
 
     def __call__(
         self,
@@ -357,30 +484,144 @@ class BeliefEncoder(nnx.Module):
         alpha_weights: Array,
         nominal_weights: Array,
     ) -> Array:
-        """Encode a batch of weighted particle clouds into fixed-size vectors.
+        r"""Encode a batch of weighted particle clouds into fixed-size vectors.
 
         Args:
             particles: Array
-                Particles, shape (B, M, particle_dim).
+                Particles, shape ``(B, M, particle_dim)``.
             alpha_weights: Array
-                Alpha-tilted weights, shape (B, M).
+                Alpha-tilted weights, shape ``(B, M)``. Treated as
+                $w_\alpha^{(i)} \in [0, 1]$ summing to one along the M axis.
             nominal_weights: Array
-                Nominal weights, shape (B, M).
+                Nominal weights, shape ``(B, M)``, same convention.
 
         Returns:
             Array
-                Encodings, shape (B, output_dim).
+                Encodings, shape ``(B, output_dim)``.
         """
-        x = self.input_proj(particles)
+        particles_n = (particles - self.prior_mean) / self.prior_std
+        x = self.input_proj(particles_n)
         for block in self.blocks:
             x = block(x)
         x = self.final_norm(x)
 
-        alpha_pool = jnp.einsum("bmd,bm->bd", x, alpha_weights)
-        nominal_pool = jnp.einsum("bmd,bm->bd", x, nominal_weights)
+        log_w_alpha = jnp.log(alpha_weights + 1e-12)
+        alpha_pool = self.alpha_pma(x, log_w_alpha)
+        return self.output_proj(alpha_pool)
 
-        encoding = jnp.concatenate([alpha_pool, nominal_pool], axis=-1)
-        return self.output_proj(encoding)
+    @property
+    def dim(self) -> int:
+        return self.output_dim
+
+
+class MomentsBeliefEncoder(nnx.Module):
+    r"""Closed-form summary encoder for weighted SMC belief states.
+
+    For each of the $\alpha$-tilted and nominal posteriors, computes the
+    weighted mean, weighted std, and weighted quantiles of the particles
+    (default 10/50/95 percentiles). Means and quantiles live on the same
+    scale as the particles, so they are centred and scaled by the prior:
+    ``(x - prior_mean) / prior_std``. The std is invariant under shift, so
+    only the scale is applied: ``std / prior_std``. The concatenated feature
+    vector is mapped to ``output_dim`` by a ReLU MLP.
+
+    Cheaper and lighter than the attention-based ``MCBeliefEncoder``;
+    appropriate when a few weighted summary statistics already capture the
+    decision-relevant content of the posterior.
+    """
+
+    def __init__(
+        self,
+        particle_dim: int,
+        hidden_dim: Sequence[int],
+        output_dim: int,
+        prior_mean: Array,
+        prior_std: Array,
+        quantiles: Sequence[float] = (0.1, 0.25, 0.5, 0.75, 0.95),
+        *,
+        rngs: nnx.Rngs,
+    ):
+        """Build the prior buffers, fix the quantile grid, and assemble the MLP.
+
+        Args:
+            particle_dim: int
+                Dimensionality of each particle (theta-dim).
+            hidden_dim: Sequence[int]
+                Widths of the projection MLP's hidden layers.
+            output_dim: int
+                Dimensionality of the output encoding.
+            prior_mean: Array
+                Per-dim location used to centre means and quantiles, shape
+                ``(particle_dim,)``.
+            prior_std: Array
+                Per-dim scale used to standardise means, stds, and quantiles,
+                shape ``(particle_dim,)``.
+            quantiles: Sequence[float]
+                Quantile probabilities to extract per-dim from each posterior.
+            rngs: nnx.Rngs
+                Parameter RNG keys.
+        """
+        self.particle_dim = particle_dim
+        self.output_dim = output_dim
+
+        self.prior_mean = nnx.data(jnp.asarray(prior_mean))
+        self.prior_std = nnx.data(jnp.asarray(prior_std))
+        self.quantiles = nnx.data(jnp.asarray(quantiles))
+
+        num_quantiles = self.quantiles.shape[0]
+        self.proj = MLP(
+            input_dim=(2 + num_quantiles) * particle_dim,
+            hidden_dim=hidden_dim,
+            output_dim=output_dim,
+            rngs=rngs,
+        )
+
+    def _summarise(self, particles: Array, weights: Array) -> Array:
+        """Return per-belief features ``[mu, sd, quantiles]`` standardised by the prior.
+
+        Args:
+            particles: Array
+                Particles, shape ``(B, M, particle_dim)``.
+            weights: Array
+                Per-particle weights summing to one over the ``M`` axis,
+                shape ``(B, M)``.
+
+        Returns:
+            Array
+                Features of shape ``(B, (2 + num_quantiles) * particle_dim)``.
+        """
+        particles_n = (particles - self.prior_mean) / self.prior_std
+
+        mu = jnp.einsum("...m,...md->...d", weights, particles_n)
+        var = jnp.einsum("...m,...md->...d", weights, (particles_n - mu[..., None, :]) ** 2)
+        sd = jnp.sqrt(var)
+
+        quants = weighted_quantiles(particles_n, weights, self.quantiles)
+        quants_flat = quants.reshape(quants.shape[:-2] + (-1,))
+        return jnp.concatenate([mu, sd, quants_flat], axis=-1)
+
+    def __call__(
+        self,
+        particles: Array,
+        alpha_weights: Array,
+        nominal_weights: Array,
+    ) -> Array:
+        r"""Encode a batch of weighted particle clouds via summary statistics.
+
+        Args:
+            particles: Array
+                Particles, shape ``(B, M, particle_dim)``.
+            alpha_weights: Array
+                Alpha-tilted weights, shape ``(B, M)``.
+            nominal_weights: Array
+                Nominal weights, shape ``(B, M)``.
+
+        Returns:
+            Array
+                Encodings, shape ``(B, output_dim)``.
+        """
+        feats = self._summarise(particles, alpha_weights)
+        return self.proj(feats)
 
     @property
     def dim(self) -> int:

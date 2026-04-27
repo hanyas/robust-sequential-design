@@ -10,7 +10,7 @@ from flax import nnx
 from jax import Array, random
 
 from rsed.inference.utils import nominal_log_weights_from_alpha
-from rsed.policy.arch import BeliefEncoder, GaussDecoder
+from rsed.policy.arch import GaussDecoder, MCBeliefEncoder
 from rsed.types import PRNGKey, SMCBelief
 
 
@@ -25,7 +25,7 @@ class BeliefGaussPolicy(nnx.Module):
 
     def __init__(
         self,
-        encoder: BeliefEncoder,
+        encoder: MCBeliefEncoder,
         decoder: GaussDecoder,
         bijector: Bijector,
         alpha: float,
@@ -33,7 +33,7 @@ class BeliefGaussPolicy(nnx.Module):
         """Store the encoder, Gaussian decoder, output bijector, and alpha.
 
         Args:
-            encoder: BeliefEncoder
+            encoder: MCBeliefEncoder
                 Set-transformer encoder over the particle cloud.
             decoder: GaussDecoder
                 Maps the concatenation of the belief encoding and the current
