@@ -1,0 +1,116 @@
+"""Location-finding generative model (Foster et al.) with bounded design transform."""
+
+from __future__ import annotations
+
+from functools import partial
+from typing import Callable, NamedTuple
+
+import distrax
+import jax.numpy as jnp
+from distrax import Block, ScalarAffine
+from jax import Array
+
+from rsed.envs.models.linear import GaussianPrior
+from rsed.inference.utils import systematic_resampling
+from rsed.types import Kernel, PRNGKey
+
+
+class LocationLikelihood(NamedTuple):
+    r"""Foster-style location-finding likelihood.
+
+    Each step the experimenter places a probe at $\xi \in [-c, c]^d$ and hears
+    a noisy reading $y \sim \mathcal{N}(\log \mu(\xi, \theta), \sigma^2)$ where
+
+    $\mu(\xi, \theta) = b + \sum_{i=1}^{k} a / (m + \|\theta_i - \xi\|^2)$
+
+    with per-source amplitude $a$, background $b$, and smoothing $m$.
+
+    is the aggregate intensity from $k$ unknown source locations
+    $\theta = (\theta_1, \ldots, \theta_k) \in \mathbb{R}^{k \times d}$,
+    flattened to a $(kd,)$ parameter vector for the BA-MDP plumbing.
+
+    The previous-observation argument is ignored: observations are i.i.d.
+    given $\theta$ and the design.
+    """
+
+    obs_dim: int = 1
+    design_dim: int = 2
+    param_dim: int = 4
+    num_sources: int = 2
+    amplitude: float = 1.0
+    base: float = 0.1
+    smoothing: float = 1e-4
+    noise_scale: float = 0.5
+    design_shift: float = 0.0
+    design_scale: float = 5.0
+
+    def _bijector(self):
+        return Block(ScalarAffine(shift=self.design_shift, scale=self.design_scale), ndims=1)
+
+    def _intensity(self, theta: Array, design: Array) -> Array:
+        u = self._bijector().forward(design)
+        sources = theta.reshape(self.num_sources, self.design_dim)
+        sq_dist = jnp.sum((sources - u) ** 2, axis=-1)
+        return self.base + jnp.sum(self.amplitude / (self.smoothing + sq_dist))
+
+    def _dist(self, theta: Array, obs: Array, design: Array) -> distrax.Normal:
+        log_mu = jnp.log(self._intensity(theta, design))
+        return distrax.Normal(loc=log_mu, scale=self.noise_scale)
+
+    @partial(jnp.vectorize, signature="(k),(p),(o),(d)->(o)", excluded={0})
+    def sample(self, rng_key: PRNGKey, theta: Array, obs: Array, design: Array) -> Array:
+        y = self._dist(theta, obs, design).sample(seed=rng_key)
+        return jnp.atleast_1d(y)
+
+    @partial(jnp.vectorize, signature="(o),(p),(o),(d)->()", excluded={0})
+    def log_prob(self, next_obs: Array, theta: Array, obs: Array, design: Array) -> Array:
+        return self._dist(theta, obs, design).log_prob(next_obs[0])
+
+
+_DEFAULT_DIM = 2
+_DEFAULT_NUM_SOURCES = 2
+_DEFAULT_PARAM_DIM = _DEFAULT_NUM_SOURCES * _DEFAULT_DIM
+_DEFAULT_PRIOR_MEAN = jnp.zeros(_DEFAULT_PARAM_DIM)
+_DEFAULT_PRIOR_COV = jnp.eye(_DEFAULT_PARAM_DIM)
+
+
+def create_location_ssm(num_time_steps: int = 10):
+    from rsed.envs.types import SSM
+
+    return SSM(
+        likelihood=LocationLikelihood(),
+        prior=GaussianPrior(mean=_DEFAULT_PRIOR_MEAN, cov=_DEFAULT_PRIOR_COV),
+        init_obs=jnp.zeros(1),
+        num_time_steps=num_time_steps,
+    )
+
+
+def create_location_bamdp(
+    kernel: Kernel,
+    num_time_steps: int = 10,
+    num_particles: int = 128,
+    ess_threshold: float = 0.75,
+    resample_fn: Callable = systematic_resampling,
+):
+    from rsed.envs.dynamics import SMCBeliefDynamics
+    from rsed.envs.rewards import robust_info_gain_reward
+    from rsed.envs.types import BAMDP
+
+    likelihood = LocationLikelihood()
+    prior = GaussianPrior(mean=_DEFAULT_PRIOR_MEAN, cov=_DEFAULT_PRIOR_COV)
+    dynamics = SMCBeliefDynamics(
+        prior=prior,
+        likelihood=likelihood,
+        kernel=kernel,
+        ess_threshold=ess_threshold,
+        resample_fn=resample_fn,
+        num_particles=num_particles,
+    )
+    reward_fn = robust_info_gain_reward(likelihood=likelihood)
+
+    return BAMDP(
+        dynamics=dynamics,
+        reward_fn=reward_fn,
+        init_obs=jnp.zeros(1),
+        num_time_steps=num_time_steps,
+    )

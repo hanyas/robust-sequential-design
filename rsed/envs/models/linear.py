@@ -58,11 +58,11 @@ class LinearGaussianLikelihood(NamedTuple):
         return jnp.array([dq, self._feature(obs, design) @ theta])
 
     def _noise_std(self) -> Array:
-        return jnp.array([0.0, self.noise_scale]) + 1e-8
+        return jnp.array([0.0, self.noise_scale])
 
     def _dist(self, theta: Array, obs: Array, design: Array) -> MultivariateNormalDiag:
         loc = obs + self.step_size * self._drift(theta, obs, design)
-        scale = jnp.sqrt(self.step_size) * self._noise_std()
+        scale = jnp.sqrt(self.step_size) * self._noise_std() + 1e-4
         return MultivariateNormalDiag(loc=loc, scale_diag=scale)
 
     @partial(jnp.vectorize, signature="(k),(p),(o),(d)->(o)", excluded={0})
@@ -78,7 +78,8 @@ class LinearGaussianLikelihood(NamedTuple):
         feat = self._feature(obs, design)
         H = self.step_size * jnp.stack([jnp.zeros_like(feat), feat])
         h = obs + self.step_size * jnp.array([dq, 0.0])
-        R = self.step_size * jnp.diag(self._noise_std() ** 2)
+        scale = jnp.sqrt(self.step_size) * self._noise_std() + 1e-4
+        R = jnp.diag(scale**2)
         return H, h, R
 
 

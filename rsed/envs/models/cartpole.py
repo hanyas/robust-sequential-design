@@ -1,0 +1,148 @@
+"""Cartpole generative model with affine design transform."""
+
+from __future__ import annotations
+
+from functools import partial
+from typing import Callable, NamedTuple
+
+import distrax
+import jax.numpy as jnp
+from distrax import Block, Lambda, MultivariateNormalDiag, ScalarAffine, Transformed
+from jax import Array
+
+from rsed.inference.utils import systematic_resampling
+from rsed.types import Kernel, PRNGKey
+
+
+class LogNormalPrior(NamedTuple):
+    r"""Log-normal prior $\theta = \exp(z)$ with $z \sim \mathcal{N}(\mu, \Sigma)$.
+
+    ``log_mean`` and ``log_cov`` parameterise the underlying Gaussian over
+    $\log \theta$, so $\theta$ takes strictly positive values.
+    """
+
+    log_mean: Array
+    log_cov: Array
+
+    def _dist(self) -> Transformed:
+        base = distrax.MultivariateNormalFullCovariance(
+            loc=self.log_mean,
+            covariance_matrix=self.log_cov,
+        )
+        bijector = Block(Lambda(jnp.exp), ndims=1)
+        return Transformed(distribution=base, bijector=bijector)
+
+    def log_prob(self, theta: Array) -> Array:
+        return self._dist().log_prob(theta)
+
+    def sample(self, rng_key: PRNGKey, sample_shape: tuple[int, ...]) -> Array:
+        return self._dist().sample(seed=rng_key, sample_shape=sample_shape)
+
+
+class CartpoleLikelihood(NamedTuple):
+    obs_dim: int = 4
+    design_dim: int = 1
+    param_dim: int = 3
+    step_size: float = 0.05
+    noise_scale: float = 0.1
+    design_shift: float = 0.0
+    design_scale: float = 5.0
+
+    def _bijector(self):
+        return Block(ScalarAffine(shift=self.design_shift, scale=self.design_scale), ndims=1)
+
+    def _drift(self, theta: Array, obs: Array, design: Array) -> Array:
+        s, q, ds, dq = obs
+        l, mp, mc = theta
+        u = self._bijector().forward(design)[0]
+
+        g = 9.81
+        cart_damp, cart_stiff = 1e-2, 1e-2
+        pole_damp, pole_stiff = 1e-2, 1e-2
+
+        sin_q = jnp.sin(q)
+        cos_q = jnp.cos(q)
+
+        dds = (
+            u
+            - (cart_damp * ds + cart_stiff * s)
+            - (pole_damp * dq + pole_stiff * q) * cos_q / l
+            + mp * sin_q * (l * dq**2 + g * cos_q)
+        ) / (mc + mp * sin_q**2)
+        ddq = (
+            -u * cos_q
+            - mp * l * dq**2 * cos_q * sin_q
+            - (mc + mp) * g * sin_q
+            - (cart_damp * ds + cart_stiff * s) * cos_q
+            - (pole_damp * dq + pole_stiff * q) * cos_q**2 / l
+        ) / (l * mc + l * mp * sin_q**2)
+
+        return jnp.array([ds, dq, dds, ddq])
+
+    def _noise_std(self) -> Array:
+        return jnp.array([0.0, 0.0, self.noise_scale, 0.0])
+
+    def _dist(self, theta: Array, obs: Array, design: Array) -> MultivariateNormalDiag:
+        loc = obs + self.step_size * self._drift(theta, obs, design)
+        scale = jnp.sqrt(self.step_size) * self._noise_std() + 1e-4
+        return MultivariateNormalDiag(loc=loc, scale_diag=scale)
+
+    @partial(jnp.vectorize, signature="(k),(p),(o),(d)->(o)", excluded={0})
+    def sample(self, rng_key: PRNGKey, theta: Array, obs: Array, design: Array) -> Array:
+        return self._dist(theta, obs, design).sample(seed=rng_key)
+
+    @partial(jnp.vectorize, signature="(o),(p),(o),(d)->()", excluded={0})
+    def log_prob(self, next_obs: Array, theta: Array, obs: Array, design: Array) -> Array:
+        return self._dist(theta, obs, design).log_prob(next_obs)
+
+
+_DEFAULT_LOG_PRIOR_MEAN = jnp.zeros(3)
+_DEFAULT_LOG_PRIOR_COV = jnp.diag(jnp.array([0.1, 0.1, 0.1]) ** 2)
+
+
+def create_cartpole_ssm(num_time_steps: int = 50):
+    from rsed.envs.types import SSM
+
+    return SSM(
+        likelihood=CartpoleLikelihood(),
+        prior=LogNormalPrior(
+            log_mean=_DEFAULT_LOG_PRIOR_MEAN,
+            log_cov=_DEFAULT_LOG_PRIOR_COV,
+        ),
+        init_obs=jnp.zeros(4),
+        num_time_steps=num_time_steps,
+    )
+
+
+def create_cartpole_bamdp(
+    kernel: Kernel,
+    num_time_steps: int = 50,
+    num_particles: int = 128,
+    ess_threshold: float = 0.75,
+    resample_fn: Callable = systematic_resampling,
+):
+    from rsed.envs.dynamics import SMCBeliefDynamics
+    from rsed.envs.rewards import robust_info_gain_reward
+    from rsed.envs.types import BAMDP
+
+    likelihood = CartpoleLikelihood()
+    prior = LogNormalPrior(
+        log_mean=_DEFAULT_LOG_PRIOR_MEAN,
+        log_cov=_DEFAULT_LOG_PRIOR_COV,
+    )
+    dynamics = SMCBeliefDynamics(
+        prior=prior,
+        likelihood=likelihood,
+        kernel=kernel,
+        ess_threshold=ess_threshold,
+        resample_fn=resample_fn,
+        num_particles=num_particles,
+    )
+    reward_fn = robust_info_gain_reward(likelihood=likelihood)
+
+    return BAMDP(
+        dynamics=dynamics,
+        reward_fn=reward_fn,
+        init_obs=jnp.zeros(4),
+        num_time_steps=num_time_steps,
+    )
