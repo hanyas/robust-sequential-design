@@ -5,6 +5,7 @@ sequential experimental design.
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Callable
 
 import jax
@@ -12,12 +13,14 @@ import jax.numpy as jnp
 import optax
 from flax import nnx
 from jax import Array, random
+from optax import losses
 
 from rsed.inference.types import Cache, History, Particles
 from rsed.inference.utils import effective_sample_size, normalize_log_weights, systematic_resampling
-from rsed.policy import train_gauss_recurrent_policy
+from rsed.policy import train_gauss_belief_policy, train_gauss_recurrent_policy
+from rsed.policy.belief import BeliefGaussPolicy
 from rsed.policy.types import RecurrentPolicy
-from rsed.policy.utils import batch_data
+from rsed.policy.utils import batch_data, flatten_decision_triples
 from rsed.types import BAMDPReward, Belief, BeliefDynamics, PRNGKey, SMCBelief
 from rsed.utils import append_tree, prepend_tree, tree_take
 
@@ -145,12 +148,19 @@ def smc_step(
     )
 
     rng_key, sub_key = random.split(rng_key)
-    next_carry, design_sample, design_mean = policy.sample(
-        rng_key=sub_key,
-        carry=particles.carry,
-        observation=particles.observations,
-        design=particles.designs,
-    )
+    if isinstance(policy, BeliefGaussPolicy):
+        next_carry, design_sample, design_mean = policy.sample(
+            rng_key=sub_key,
+            belief=belief,
+            observation=particles.observations,
+        )
+    else:
+        next_carry, design_sample, design_mean = policy.sample(
+            rng_key=sub_key,
+            carry=particles.carry,
+            observation=particles.observations,
+            design=particles.designs,
+        )
     designs = jax.lax.select(stochastic, design_sample, design_mean)
 
     rng_key, sub_key = random.split(rng_key)
@@ -210,6 +220,16 @@ def smc_step(
     return next_history, next_cache, next_belief, log_evidence_inc
 
 
+@partial(
+    nnx.jit,
+    static_argnames=(
+        "num_time_steps",
+        "num_particles",
+        "reward_fn",
+        "resample_fn",
+        "stochastic",
+    ),
+)
 def smc_for_bamdp(
     rng_key: PRNGKey,
     num_time_steps: int,
@@ -334,6 +354,7 @@ def smc_for_bamdp(
     return history, beliefs, log_evidence
 
 
+@partial(nnx.jit, static_argnames=("resample", "resample_fn"))
 def backward_tracing(
     rng_key: PRNGKey,
     history: History,
@@ -454,7 +475,7 @@ def score_climbing(
         RecurrentPolicy
             The updated policy module.
     """
-    optimizer = nnx.Optimizer(policy, optax.adam(learning_rate), wrt=nnx.Param)
+    optimizer = nnx.Optimizer(policy, optax.adamw(learning_rate), wrt=nnx.Param)
     sign = 1.0 if alpha > 1.0 else -1.0
 
     for epoch in range(num_epochs):
@@ -479,25 +500,51 @@ def score_climbing(
         )
 
         rng_key, sub_key = random.split(rng_key)
-        traced_particles, _ = backward_tracing(
+        traced_particles, traced_beliefs = backward_tracing(
             rng_key=sub_key,
             history=history,
             beliefs=beliefs,
             resample_fn=resample_fn,
         )
 
-        rng_key, sub_key = random.split(rng_key)
-        batch_indices = batch_data(sub_key, num_particles, batch_size)
-        for batch_idx in batch_indices:
-            designs = jax.tree.map(lambda x: x[:, batch_idx], traced_particles.designs)
-            observations = jax.tree.map(lambda x: x[:, batch_idx], traced_particles.observations)
-            train_gauss_recurrent_policy(
-                policy=policy,
-                optimizer=optimizer,
-                observations=observations,
-                designs=designs,
-                sign=sign,
+        if isinstance(policy, BeliefGaussPolicy):
+            flat_designs, flat_observations, flat_beliefs = flatten_decision_triples(
+                traced_particles=traced_particles,
+                traced_beliefs=traced_beliefs,
             )
+            num_triples = flat_designs.shape[0]
+
+            losses = []
+            rng_key, sub_key = random.split(rng_key)
+            batch_indices = batch_data(sub_key, num_triples, batch_size)
+            for batch_idx in batch_indices:
+                beliefs = jax.tree.map(lambda x: x[batch_idx, ...], flat_beliefs)
+                designs = jax.tree.map(lambda x: x[batch_idx, ...], flat_designs)
+                observations = jax.tree.map(lambda x: x[batch_idx, ...], flat_observations)
+                loss = train_gauss_belief_policy(
+                    policy=policy,
+                    optimizer=optimizer,
+                    designs=designs,
+                    beliefs=beliefs,
+                    observations=observations,
+                    sign=sign,
+                )
+                losses.append(loss)
+        else:
+            losses = []
+            rng_key, sub_key = random.split(rng_key)
+            batch_indices = batch_data(sub_key, num_particles, batch_size)
+            for batch_idx in batch_indices:
+                designs = jax.tree.map(lambda x: x[:, batch_idx], traced_particles.designs)
+                observations = jax.tree.map(lambda x: x[:, batch_idx], traced_particles.observations)
+                loss = train_gauss_recurrent_policy(
+                    policy=policy,
+                    optimizer=optimizer,
+                    observations=observations,
+                    designs=designs,
+                    sign=sign,
+                )
+                losses.append(loss)
 
     if callback is not None:
         callback(epoch)
