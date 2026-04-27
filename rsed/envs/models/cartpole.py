@@ -77,15 +77,15 @@ class CartpoleLikelihood(NamedTuple):
             - (pole_damp * dq + pole_stiff * q) * cos_q**2 / l
         ) / (l * mc + l * mp * sin_q**2)
 
-        return jnp.array([ds, dq, dds, ddq])
+        return self.step_size * jnp.array([ds, dq, dds, ddq])
 
     def _noise_std(self) -> Array:
-        return jnp.array([0.0, 0.0, self.noise_scale, 0.0])
+        base = jnp.array([0.0, 0.0, self.noise_scale, 0.0])
+        return jnp.sqrt(self.step_size) * base + 1e-4
 
     def _dist(self, theta: Array, obs: Array, design: Array) -> MultivariateNormalDiag:
-        loc = obs + self.step_size * self._drift(theta, obs, design)
-        scale = jnp.sqrt(self.step_size) * self._noise_std() + 1e-4
-        return MultivariateNormalDiag(loc=loc, scale_diag=scale)
+        loc = obs + self._drift(theta, obs, design)
+        return MultivariateNormalDiag(loc=loc, scale_diag=self._noise_std())
 
     @partial(jnp.vectorize, signature="(k),(p),(o),(d)->(o)", excluded={0})
     def sample(self, rng_key: PRNGKey, theta: Array, obs: Array, design: Array) -> Array:
