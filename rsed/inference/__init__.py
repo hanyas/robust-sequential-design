@@ -10,7 +10,7 @@ from .belief import (
     update_smc_belief,
 )
 from .mala import create_mala_kernel
-from .rwmh import create_random_walk_kernel, make_cov_proposal, make_iso_proposal
+from .rwmh import create_random_walk_kernel, make_cov_proposal, make_iso_proposal, make_log_cov_proposal
 from .utils import (
     alpha_expectation,
     effective_sample_size,
@@ -39,6 +39,7 @@ __all__ = [
     "log_path_likelihood",
     "make_cov_proposal",
     "make_iso_proposal",
+    "make_log_cov_proposal",
     "multinomial_resampling",
     "nominal_expectation",
     "nominal_kalman_belief",

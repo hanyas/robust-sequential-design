@@ -6,7 +6,7 @@ import jax
 import jax.numpy as jnp
 from jax import Array, random
 
-from rsed.types import BAMDPReward, BeliefDynamics, Dynamics, MDPReward, PRNGKey
+from rsed.types import PRNGKey
 
 T = TypeVar("T")
 

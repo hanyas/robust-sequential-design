@@ -148,10 +148,11 @@ def weighted_quantiles(values: Array, weights: Array, probs: Array) -> Array:
     flat_weights = weights.reshape((-1, weights.shape[-1]))
 
     def per_batch(v: Array, w: Array) -> Array:
-        return jax.vmap(_weighted_quantiles_1d, in_axes=(1, None, None), out_axes=1)(v, w, probs)
+        # v: (M, P), w: (M,)  ->  (P, Q): per-dim quantiles stacked along axis 0.
+        return jax.vmap(_weighted_quantiles_1d, in_axes=(1, None, None))(v, w, probs)
 
-    flat_quantiles = jax.vmap(per_batch)(flat_values, flat_weights)
-    return flat_quantiles.reshape(batch_shape + (num_dims, probs.shape[0]))
+    flat_quants = jax.vmap(per_batch)(flat_values, flat_weights)
+    return flat_quants.reshape(batch_shape + (num_dims, probs.shape[0]))
 
 
 def _particle_expectation(weights: Array, values: Array) -> Array:

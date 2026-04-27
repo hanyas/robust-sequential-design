@@ -33,6 +33,23 @@ def make_cov_proposal(scale: float = 1.0) -> Callable:
     return proposal
 
 
+def make_log_cov_proposal(scale: float = 1.0) -> Callable:
+    def proposal(rng_key: PRNGKey, particles: Array, weights: Array) -> Array:
+        log_particles = jnp.log(particles)
+        mu = jnp.einsum("n,nd->d", weights, log_particles)
+        divisor = jnp.sum(weights) - jnp.sum(weights**2) / jnp.sum(weights)
+        covar = jnp.einsum("n,ni,nj->ij", weights, log_particles - mu, log_particles - mu) / divisor
+
+        eig_vals, eig_vecs = jnp.linalg.eigh(covar)
+        sqrt_eig_vals = jnp.sqrt(jnp.maximum(eig_vals, 1e-8))
+        sqrt_covar = eig_vecs * sqrt_eig_vals
+
+        eps = random.normal(rng_key, particles.shape)
+        return jnp.exp(log_particles + scale * eps @ sqrt_covar.T)
+
+    return proposal
+
+
 class RandomWalkKernel:
     name = "random_walk_mh"
 
