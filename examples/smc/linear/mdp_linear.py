@@ -54,7 +54,7 @@ def main():
     p.add_argument("--head-hidden", type=int, nargs="+", default=(256, 256))
     p.add_argument("--init-log-std", type=float, default=0.0)
 
-    p.add_argument("--num-epochs", type=int, default=50)
+    p.add_argument("--num-epochs", type=int, default=100)
     p.add_argument("--batch-size", type=int, default=32)
     p.add_argument("--learning-rate", type=float, default=1e-3)
 
@@ -71,13 +71,13 @@ def main():
     encoder = HistoryEncoder(
         obs_dim=mdp.obs_dim,
         design_dim=mdp.design_dim,
-        hidden_sizes=args.encoder_hidden,
-        cell_sizes=args.encoder_cells,
+        hidden_dim=args.encoder_hidden,
+        cell_dim=args.encoder_cells,
         rngs=rngs,
     )
     decoder = GaussDecoder(
         input_dim=args.encoder_cells[-1],
-        hidden_sizes=args.head_hidden,
+        hidden_dim=args.head_hidden,
         output_dim=mdp.design_dim,
         init_log_std=args.init_log_std,
         rngs=rngs,

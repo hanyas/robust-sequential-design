@@ -5,9 +5,6 @@ Score-climbing history-based policy for the linear BA-MDP.
 import argparse
 
 import jax
-
-jax.config.update("jax_enable_x64", True)
-
 import jax.numpy as jnp
 import matplotlib.pyplot as plt
 from distrax import Block
@@ -15,10 +12,11 @@ from flax import nnx
 from jax import random
 
 from rsed.bamdp.smc import score_climbing, smc_for_bamdp
-from rsed.envs import create_linear_bamdp, create_linear_mdp, create_linear_ssm
+from rsed.envs import create_linear_bamdp, create_linear_ssm
 from rsed.inference.rwmh import create_random_walk_kernel, make_cov_proposal
 from rsed.policy import GaussDecoder, HistoryEncoder, RecurrentGaussPolicy, Tanh
-from rsed.utils import policy_evaluation_for_bamdp
+
+# jax.config.update("jax_enable_x64", True)
 
 
 def plot_trajectories(observations, designs):
@@ -59,14 +57,14 @@ def main():
     p.add_argument("--head-hidden", type=int, nargs="+", default=(256, 256))
     p.add_argument("--init-log-std", type=float, default=0.0)
 
-    p.add_argument("--alpha", type=float, default=1.65)
+    p.add_argument("--alpha", type=float, default=9.0)
     p.add_argument("--slew-rate", type=float, default=0.01)
     p.add_argument("--ess-threshold", type=float, default=0.75)
 
     p.add_argument("--rwmh-scale", type=float, default=1.0)
     p.add_argument("--rwmh-num-moves", type=int, default=3)
 
-    p.add_argument("--num-epochs", type=int, default=25)
+    p.add_argument("--num-epochs", type=int, default=100)
     p.add_argument("--batch-size", type=int, default=64)
     p.add_argument("--learning-rate", type=float, default=1e-3)
 
@@ -91,13 +89,13 @@ def main():
     encoder = HistoryEncoder(
         obs_dim=env.obs_dim,
         design_dim=env.design_dim,
-        hidden_sizes=args.encoder_hidden,
-        cell_sizes=args.encoder_cells,
+        hidden_dim=args.encoder_hidden,
+        cell_dim=args.encoder_cells,
         rngs=rngs,
     )
     decoder = GaussDecoder(
         input_dim=args.encoder_cells[-1],
-        hidden_sizes=args.head_hidden,
+        hidden_dim=args.head_hidden,
         output_dim=env.design_dim,
         init_log_std=args.init_log_std,
         rngs=rngs,
@@ -154,26 +152,6 @@ def main():
         callback=callback,
     )
     print("\nTraining complete.")
-
-    if args.no_plot:
-        return
-
-    TRUE_THETA = jnp.array([14.7, 0.0, 3.0])
-    mdp = create_linear_mdp(theta=TRUE_THETA, num_time_steps=ssm.num_time_steps)
-
-    rng_key, sub_key = random.split(rng_key)
-    _, observations, designs = policy_evaluation_for_bamdp(
-        rng_key=sub_key,
-        alpha=args.alpha,
-        policy=policy,
-        init_obs=mdp.init_obs,
-        true_dynamics=mdp.dynamics,
-        belief_dynamics=env.dynamics,
-        reward_fn=env.reward_fn,
-        num_time_steps=mdp.num_time_steps,
-        num_rollouts=args.num_eval_episodes,
-    )
-    plot_trajectories(observations, designs)
 
 
 if __name__ == "__main__":

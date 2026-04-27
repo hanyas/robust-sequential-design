@@ -86,8 +86,8 @@ def main():
         return HistoryEncoder(
             obs_dim=env.obs_dim,
             design_dim=env.design_dim,
-            hidden_sizes=args.encoder_hidden,
-            cell_sizes=args.encoder_cells,
+            hidden_dim=args.encoder_hidden,
+            cell_dim=args.encoder_cells,
             rngs=rngs,
         )
 
@@ -95,7 +95,7 @@ def main():
         return QHead(
             decoder=MLP(
                 input_dim=args.encoder_cells[-1] + env.design_dim,
-                hidden_sizes=args.head_hidden,
+                hidden_dim=args.head_hidden,
                 output_dim=1,
                 rngs=rngs,
             )
@@ -105,7 +105,7 @@ def main():
         encoder=make_encoder(rngs),
         decoder=GaussDecoder(
             input_dim=args.encoder_cells[-1],
-            hidden_sizes=args.head_hidden,
+            hidden_dim=args.head_hidden,
             output_dim=env.design_dim,
             init_log_std=args.init_log_std,
             rngs=rngs,
