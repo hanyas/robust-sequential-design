@@ -4,17 +4,23 @@ Risk-sensitive soft actor-critic on the linear MDP.
 
 import argparse
 
-import jax.numpy as jnp
-import matplotlib.pyplot as plt
 from distrax import Block
 from flax import nnx
 from jax import random
+import jax.numpy as jnp
 from jax.scipy.special import logsumexp
+import matplotlib.pyplot as plt
 
-from rsed.critic import QHead, create_critic_ensemble
-from rsed.envs import create_linear_mdp
-from rsed.mdp import actor_critic, execute_policy
-from rsed.policy import MLP, GaussDecoder, HistoryEncoder, RecurrentGaussPolicy, Tanh, UniformPolicy
+from rsed.critic import QHead
+from rsed.critic import create_critic_ensemble
+from rsed.envs import create_pendulum_mdp
+from rsed.mdp import actor_critic
+from rsed.mdp import execute_policy
+from rsed.policy import MLP
+from rsed.policy import GruHistoryEncoder
+from rsed.policy import MultiHeadGaussDecoder
+from rsed.policy import RecurrentGaussPolicy
+from rsed.policy import Tanh
 
 
 def plot_trajectories(observations, designs):
@@ -47,19 +53,21 @@ def main():
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--num-time-steps", type=int, default=100)
 
-    p.add_argument("--alpha", type=float, default=0.001)
+    p.add_argument("--alpha", type=float, default=0.01)
     p.add_argument("--discount", type=float, default=0.99)
-    p.add_argument("--entropy-mult", type=float, default=0.1)
+    p.add_argument("--entropy-mult", type=float, default=0.2)
+    p.add_argument("--entropy-lr", type=float, default=0.0)
+    p.add_argument("--entropy-decay", type=float, default=0.0)
 
-    p.add_argument("--num-epochs", type=int, default=25)
-    p.add_argument("--num-episodes-per-epoch", type=int, default=16)
-    p.add_argument("--num-steps-per-epoch", type=int, default=400)
-    p.add_argument("--num-init-episodes", type=int, default=25)
-    p.add_argument("--num-action-samples", type=int, default=16)
+    p.add_argument("--num-epochs", type=int, default=100)
+    p.add_argument("--num-sim-envs", type=int, default=16)
+    p.add_argument("--num-steps-per-epoch", type=int, default=512)
+    p.add_argument("--num-design-samples", type=int, default=16)
     p.add_argument("--batch-size", type=int, default=256)
-    p.add_argument("--buffer-size", type=int, default=1000)
+    p.add_argument("--max-buffer-size", type=int, default=10_000)
+    p.add_argument("--min-buffer-size", type=int, default=1000)
 
-    p.add_argument("--actor-lr", type=float, default=1e-4)
+    p.add_argument("--policy-lr", type=float, default=1e-4)
     p.add_argument("--critic-lr", type=float, default=3e-4)
     p.add_argument("--polyak-lr", type=float, default=0.001)
     p.add_argument("--window-length", type=int, default=25)
@@ -68,7 +76,9 @@ def main():
     p.add_argument("--encoder-hidden", type=int, nargs="+", default=(256, 256))
     p.add_argument("--encoder-cells", type=int, nargs="+", default=(64, 64))
     p.add_argument("--head-hidden", type=int, nargs="+", default=(256, 256))
-    p.add_argument("--init-log-std", type=float, default=0.0)
+    p.add_argument("--init-log-std", type=float, default=-0.5)
+    p.add_argument("--min-log-std", type=float, default=-20.0)
+    p.add_argument("--max-log-std", type=float, default=0.0)
     p.add_argument("--num-heads", type=int, default=2)
 
     p.add_argument("--eval-every", type=int, default=1)
@@ -78,11 +88,11 @@ def main():
     args = p.parse_args()
 
     TRUE_THETA = jnp.array([14.7, 0.0, 3.0])
-    mdp = create_linear_mdp(theta=TRUE_THETA, num_time_steps=args.num_time_steps)
+    mdp = create_pendulum_mdp(theta=TRUE_THETA, num_time_steps=args.num_time_steps)
     rngs = nnx.Rngs(args.seed)
 
     def make_encoder(rngs):
-        return HistoryEncoder(
+        return GruHistoryEncoder(
             obs_dim=mdp.obs_dim,
             design_dim=mdp.design_dim,
             hidden_dim=args.encoder_hidden,
@@ -102,11 +112,13 @@ def main():
 
     policy = RecurrentGaussPolicy(
         encoder=make_encoder(rngs),
-        decoder=GaussDecoder(
+        decoder=MultiHeadGaussDecoder(
             input_dim=args.encoder_cells[-1],
             hidden_dim=args.head_hidden,
             output_dim=mdp.design_dim,
             init_log_std=args.init_log_std,
+            min_log_std=args.min_log_std,
+            max_log_std=args.max_log_std,
             rngs=rngs,
         ),
         bijector=Block(Tanh(), ndims=1),
@@ -117,11 +129,7 @@ def main():
         num_heads=args.num_heads,
         rngs=rngs,
     )
-    target_critics = nnx.clone(critics)
-    uniform_policy = UniformPolicy(
-        low=-jnp.ones(mdp.design_dim),
-        high=jnp.ones(mdp.design_dim),
-    )
+    targets = nnx.clone(critics)
 
     rng_key = random.PRNGKey(args.seed)
 
@@ -131,11 +139,11 @@ def main():
         results = execute_policy(
             rng_key=random.fold_in(rng_key, epoch),
             policy=policy,
-            init_obs=mdp.init_obs,
             dynamics=mdp.dynamics,
             reward_fn=mdp.reward_fn,
             num_time_steps=mdp.num_time_steps,
             num_episodes=args.num_eval_episodes,
+            stochastic=False,
         )
         returns = results["rewards"].sum(axis=1)
         N = returns.shape[0]
@@ -154,24 +162,24 @@ def main():
     policy = actor_critic(
         rng_key=sub_key,
         num_time_steps=mdp.num_time_steps,
-        init_obs=mdp.init_obs,
         dynamics=mdp.dynamics,
         reward_fn=mdp.reward_fn,
         policy=policy,
         critics=critics,
-        init_policy=uniform_policy,
-        target_critics=target_critics,
+        targets=targets,
         alpha=args.alpha,
         entropy_mult=args.entropy_mult,
+        entropy_lr=args.entropy_lr,
+        entropy_decay=args.entropy_decay,
         num_epochs=args.num_epochs,
-        num_episodes_per_epoch=args.num_episodes_per_epoch,
+        num_sim_envs=args.num_sim_envs,
         num_steps_per_epoch=args.num_steps_per_epoch,
-        num_init_episodes=args.num_init_episodes,
-        num_action_samples=args.num_action_samples,
-        buffer_size=args.buffer_size,
+        num_design_samples=args.num_design_samples,
+        max_buffer_size=args.max_buffer_size,
+        min_buffer_size=args.min_buffer_size,
         batch_size=args.batch_size,
         discount=args.discount,
-        actor_lr=args.actor_lr,
+        policy_lr=args.policy_lr,
         critic_lr=args.critic_lr,
         polyak_lr=args.polyak_lr,
         window_length=args.window_length,
@@ -187,7 +195,6 @@ def main():
     result = execute_policy(
         rng_key=sub_key,
         policy=policy,
-        init_obs=mdp.init_obs,
         dynamics=mdp.dynamics,
         reward_fn=mdp.reward_fn,
         num_time_steps=mdp.num_time_steps,
