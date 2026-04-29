@@ -11,12 +11,14 @@ class Cache(NamedTuple):
     """Pre-allocated buffers for the full observation and design histories.
 
     Used to avoid repeated memory allocation during the SMC forward sweep.
+    Layout is particle-major so per-particle history slices are contiguous;
+    this matches what both the belief update and history-set policy consume.
 
     Attributes:
         observations: Array
-            Accumulated observations, (T+1, N, obs_dim).
+            Accumulated observations, (N, T+1, obs_dim).
         designs: Array
-            Accumulated designs, (T, N, design_dim).
+            Accumulated designs, (N, T, design_dim).
     """
 
     observations: Array

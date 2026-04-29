@@ -11,7 +11,14 @@ from jax import Array
 
 from rsed.inference.belief import nominal_kalman_belief
 from rsed.inference.utils import nominal_log_weights_from_alpha
-from rsed.types import BAMDPReward, KalmanBelief, Likelihood, MDPReward, Prior, SMCBelief
+from rsed.types import (
+    BAMDPReward,
+    KalmanBelief,
+    Likelihood,
+    MDPReward,
+    Prior,
+    SMCBelief,
+)
 
 
 def info_gain_increment(
@@ -39,7 +46,9 @@ def info_gain_increment(
     posterior_expectation = jnp.dot(updated_weights, log_likelihoods)
 
     # log E_{q_{t-1}}[f_t]
-    log_marginal = jax.nn.logsumexp(updated_log_weights) - jax.nn.logsumexp(belief.log_weights)
+    log_marginal = jax.nn.logsumexp(updated_log_weights) - jax.nn.logsumexp(
+        belief.log_weights
+    )
 
     return posterior_expectation - log_marginal
 
@@ -66,7 +75,9 @@ def robust_info_gain_increment(
             Log increment $g_t^\alpha$ and log potential $\log \Psi_t$.
     """
     log_nom_weights, _ = nominal_log_weights_from_alpha(belief, alpha)
-    log_E_alpha_f_alpha = jax.nn.logsumexp(belief.log_weights + alpha * log_likelihoods)
+    log_E_alpha_f_alpha = jax.nn.logsumexp(
+        belief.log_weights + alpha * log_likelihoods
+    )
     log_E_nom_f = jax.nn.logsumexp(log_nom_weights + log_likelihoods)
 
     log_increment = (log_E_alpha_f_alpha - alpha * log_E_nom_f) / (alpha - 1.0)
@@ -104,10 +115,10 @@ def robust_info_gain_reward(likelihood: Likelihood) -> BAMDPReward:
     so the same reward closure can be reused across robustness levels.
     """
 
-    @partial(jax.vmap, in_axes=(0, None, 0, 0, 0))
-    def reward_fn(
-        next_observation: Array,
+    @partial(jax.vmap, in_axes=(None, 0, 0, 0, 0))
+    def _vmapped(
         alpha: float,
+        next_observation: Array,
         belief: SMCBelief,
         observation: Array,
         design: Array,
@@ -117,6 +128,15 @@ def robust_info_gain_reward(likelihood: Likelihood) -> BAMDPReward:
         )
         log_increment, _ = robust_info_gain_increment(alpha, belief, log_liks)
         return log_increment
+
+    def reward_fn(
+        alpha: float,
+        next_observation: Array,
+        belief: SMCBelief,
+        observation: Array,
+        design: Array,
+    ) -> Array:
+        return _vmapped(alpha, next_observation, belief, observation, design)
 
     return reward_fn
 
@@ -164,7 +184,11 @@ def kalman_info_gain_increment(
     R_inv = jnp.linalg.inv(R)
     diff = next_observation - pred_mean
     quad = diff @ R_inv @ diff + jnp.trace(R_inv @ H @ belief.cov @ H.T)
-    E_log_f = -0.5 * d * jnp.log(2.0 * jnp.pi) - 0.5 * jnp.linalg.slogdet(R)[1] - 0.5 * quad
+    E_log_f = (
+        -0.5 * d * jnp.log(2.0 * jnp.pi)
+        - 0.5 * jnp.linalg.slogdet(R)[1]
+        - 0.5 * quad
+    )
 
     return E_log_f - log_E_f
 
@@ -177,16 +201,26 @@ def kalman_info_gain_reward(likelihood: Likelihood) -> BAMDPReward:
     ignored; the belief is assumed to be the nominal Gaussian posterior.
     """
 
-    @partial(jax.vmap, in_axes=(0, None, 0, 0, 0))
-    def reward_fn(
-        next_observation: Array,
+    @partial(jax.vmap, in_axes=(None, 0, 0, 0, 0))
+    def _vmapped(
         alpha: float,
+        next_observation: Array,
         belief: KalmanBelief,
         observation: Array,
         design: Array,
     ) -> Array:
-        del alpha
-        return kalman_info_gain_increment(likelihood, belief, next_observation, observation, design)
+        return kalman_info_gain_increment(
+            likelihood, belief, next_observation, observation, design
+        )
+
+    def reward_fn(
+        alpha: float,
+        next_observation: Array,
+        belief: KalmanBelief,
+        observation: Array,
+        design: Array,
+    ) -> Array:
+        return _vmapped(alpha, next_observation, belief, observation, design)
 
     return reward_fn
 
@@ -267,10 +301,10 @@ def kalman_robust_info_gain_reward(
     r"""Robust closed-form one-step info-gain increment $g_t^\alpha$ for the
     linear-Gaussian case. ``alpha`` is supplied at call time."""
 
-    @partial(jax.vmap, in_axes=(0, None, 0, 0, 0))
-    def reward_fn(
-        next_observation: Array,
+    @partial(jax.vmap, in_axes=(None, 0, 0, 0, 0))
+    def _vmapped(
         alpha: float,
+        next_observation: Array,
         belief: KalmanBelief,
         observation: Array,
         design: Array,
@@ -284,5 +318,14 @@ def kalman_robust_info_gain_reward(
             observation=observation,
             design=design,
         )
+
+    def reward_fn(
+        alpha: float,
+        next_observation: Array,
+        belief: KalmanBelief,
+        observation: Array,
+        design: Array,
+    ) -> Array:
+        return _vmapped(alpha, next_observation, belief, observation, design)
 
     return reward_fn
