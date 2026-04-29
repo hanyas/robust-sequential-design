@@ -15,7 +15,7 @@ from rsed.bamdp import actor_critic, execute_policy
 from rsed.critic import QHead, create_critic_ensemble
 from rsed.envs import create_cartpole_bamdp
 from rsed.inference.rwmh import create_random_walk_kernel, make_log_cov_proposal
-from rsed.policy import MLP, GaussDecoder, HistoryEncoder, RecurrentGaussPolicy, Tanh, UniformPolicy
+from rsed.policy import MLP, GaussDecoder, GruHistoryEncoder, RecurrentGaussPolicy, Tanh, RecurrentUniformPolicy
 
 
 def plot_trajectories(observations, designs):
@@ -97,7 +97,7 @@ def main():
     rngs = nnx.Rngs(args.seed)
 
     def make_encoder(rngs):
-        return HistoryEncoder(
+        return GruHistoryEncoder(
             obs_dim=env.obs_dim,
             design_dim=env.design_dim,
             hidden_dim=args.encoder_hidden,
@@ -132,8 +132,8 @@ def main():
         num_heads=args.num_heads,
         rngs=rngs,
     )
-    target_critics = nnx.clone(critics)
-    uniform_policy = UniformPolicy(
+    target = nnx.clone(critics)
+    uniform_policy = RecurrentUniformPolicy(
         low=-jnp.ones(env.design_dim),
         high=jnp.ones(env.design_dim),
     )
@@ -146,7 +146,6 @@ def main():
         results = execute_policy(
             rng_key=random.fold_in(rng_key, epoch),
             policy=policy,
-            init_obs=env.init_obs,
             dynamics=env.dynamics,
             reward_fn=env.reward_fn,
             alpha=args.alpha,
@@ -172,13 +171,12 @@ def main():
     policy = actor_critic(
         rng_key=sub_key,
         num_time_steps=env.num_time_steps,
-        init_obs=env.init_obs,
         dynamics=env.dynamics,
         reward_fn=env.reward_fn,
         policy=policy,
         critics=critics,
         init_policy=uniform_policy,
-        target_critics=target_critics,
+        target=target,
         alpha=args.alpha,
         entropy_mult=args.entropy_mult,
         num_epochs=args.num_epochs,
@@ -205,7 +203,6 @@ def main():
     result = execute_policy(
         rng_key=sub_key,
         policy=policy,
-        init_obs=env.init_obs,
         dynamics=env.dynamics,
         reward_fn=env.reward_fn,
         alpha=args.alpha,

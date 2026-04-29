@@ -1,31 +1,36 @@
 """
-IBIS on the linear model.
+IBIS on the pendulum model.
 """
 
 from __future__ import annotations
 
 import jax
+from jax import Array
+from jax import random
 import jax.numpy as jnp
-from jax import Array, random
 
-from rsed.inference import effective_sample_size, prepend_tree, systematic_resampling
-from rsed.inference.belief import (
-    initialize_smc_belief,
-    resample_smc_belief,
-    update_smc_belief,
-)
-from rsed.envs import create_linear_ssm
-from rsed.inference.rwmh import create_random_walk_kernel, make_cov_proposal
-from rsed.policy import UniformPolicy
+from rsed.envs import create_pendulum_ssm
+from rsed.inference import effective_sample_size
+from rsed.inference import prepend_tree
+from rsed.inference import systematic_resampling
+from rsed.inference.belief import initialize_smc_belief
+from rsed.inference.belief import resample_smc_belief
+from rsed.inference.belief import update_smc_belief
+from rsed.inference.mala import create_mala_kernel
 from rsed.inference.types import BeliefInfo
-from rsed.types import Kernel, Likelihood, Prior, PRNGKey, SMCBelief
+from rsed.policy import RecurrentUniformPolicy
+from rsed.types import Kernel
+from rsed.types import Likelihood
+from rsed.types import Prior
+from rsed.types import PRNGKey
+from rsed.types import SMCBelief
 
 
 def generate_trajectory(
     rng_key: PRNGKey,
     prior: Prior,
     likelihood: Likelihood,
-    policy: UniformPolicy,
+    policy: RecurrentUniformPolicy,
     init_obs: Array,
     num_time_steps: int,
 ) -> tuple[Array, Array, Array]:
@@ -84,10 +89,10 @@ def run_ibis(
         ess = effective_sample_size(belief.log_weights)
         should_move = ess < ess_threshold * num_particles
 
-        def true_fn(current: SMCBelief) -> tuple[SMCBelief, Array]:
-            current = resample_smc_belief(
+        def true_fn(current_belief: SMCBelief) -> tuple[SMCBelief, Array]:
+            current_belief = resample_smc_belief(
                 rng_key=resample_key,
-                belief=current,
+                belief=current_belief,
                 resample_fn=systematic_resampling,
             )
             return kernel.apply(
@@ -95,16 +100,21 @@ def run_ibis(
                 alpha=alpha,
                 prior=prior,
                 likelihood=likelihood,
-                belief=current,
+                belief=current_belief,
                 observations=all_observations,
                 designs=designs,
                 time_index=time_index,
             )
 
-        def false_fn(current: SMCBelief) -> tuple[SMCBelief, Array]:
-            return current, jnp.nan
+        def false_fn(current_belief: SMCBelief) -> tuple[SMCBelief, Array]:
+            return current_belief, jnp.nan
 
-        belief, move_acceptance = jax.lax.cond(pred=should_move, true_fun=true_fn, false_fun=false_fn, operand=belief)
+        belief, move_acceptance = jax.lax.cond(
+            pred=should_move,
+            true_fun=true_fn,
+            false_fun=false_fn,
+            operand=belief,
+        )
         info = BeliefInfo(
             ess=ess,
             resampled=should_move,
@@ -123,28 +133,33 @@ def run_ibis(
     _, (belief_history, info_history) = jax.lax.scan(
         f=step,
         init=init_belief,
-        xs=(step_keys, observations, prev_observations, designs, time_indices),
+        xs=(
+            step_keys,
+            observations,
+            prev_observations,
+            designs,
+            time_indices,
+        ),
     )
 
     return prepend_tree(init_belief, belief_history), info_history
 
 
 if __name__ == "__main__":
-    ssm = create_linear_ssm()
+    ssm = create_pendulum_ssm()
 
     prior = ssm.prior
     likelihood = ssm.likelihood
-    init_obs = ssm.init_obs
+    init_obs = likelihood.init(random.PRNGKey(0))
     num_time_steps = ssm.num_time_steps
 
-    policy = UniformPolicy(
+    policy = RecurrentUniformPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )
 
-    proposal = make_cov_proposal(scale=0.5)
-    kernel = create_random_walk_kernel(
-        proposal_fn=proposal,
+    kernel = create_mala_kernel(
+        step_size=0.05,
         num_moves=5,
     )
 

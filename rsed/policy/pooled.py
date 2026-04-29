@@ -4,12 +4,16 @@ NNX permutation-invariant deep-set Gaussian policy over (design, observation) hi
 
 from __future__ import annotations
 
-import jax.numpy as jnp
-from distrax import Bijector, MultivariateNormalDiag, Transformed
+from distrax import Bijector
+from distrax import MultivariateNormalDiag
+from distrax import Transformed
 from flax import nnx
 from jax import Array
+from jax import random
+import jax.numpy as jnp
 
-from rsed.policy.arch import GaussDecoder, PooledHistoryEncoder
+from rsed.policy.arch import GaussDecoder
+from rsed.policy.arch import PooledHistoryEncoder
 from rsed.types import PRNGKey
 
 
@@ -226,71 +230,81 @@ class PooledGaussPolicy(nnx.Module):
         base = MultivariateNormalDiag(loc=jnp.zeros_like(log_std), scale_diag=jnp.exp(log_std))
         return base.entropy()
 
-    def pathwise_hidden(
-        self,
-        observations: Array,
-        designs: Array,
-    ) -> Array:
-        r"""Per-step pooled encodings along a trajectory.
 
-        ``hidden[t]`` is the pool of the first ``t`` completed
-        ``(design, observation)`` pairs, i.e. of
-        ``(designs[1..t], observations[1..t])``. ``hidden[0]`` is zero
-        (no completed pairs), ``hidden[T]`` is the pool of the full
-        trajectory. A causal cumulative sum makes this $O(T)$.
+class PooledUniformPolicy(nnx.Module):
+    """Paramless uniform sampler over ``[low, high]`` for warm-start collection.
 
-        Args:
-            observations: Array
-                Trajectory observations, shape ``(T+1, N, obs_dim)``.
-            designs: Array
-                Trajectory designs, shape ``(T+1, N, design_dim)``.
-                ``designs[0]`` is the initial placeholder.
+    Exposes the same ``reset`` / ``sample`` signatures as
+    ``PooledGaussPolicy`` so the collector can consume either. Holds no
+    Variables.
+    """
 
-        Returns:
-            Array
-                Per-step pooled encodings, shape ``(T+1, N, pooling_dim)``.
-        """
-        pair_obs = observations[1:]
-        pair_designs = designs[1:]
-        per_pair = self.encoder.encode_pairs(pair_obs, pair_designs)
-        cum = jnp.cumsum(per_pair, axis=0)
-        zeros = jnp.zeros_like(cum[:1])
-        return jnp.concatenate([zeros, cum], axis=0)
-
-    def pathwise_log_prob(
-        self,
-        observations: Array,
-        designs: Array,
-    ) -> Array:
-        r"""Sum log-probs of ``designs[1:]`` under the policy along a trajectory.
-
-        At decision step ``t`` (1-indexed), the encoder consumes the completed
-        pairs ``(designs[1..t-1], observations[1..t-1])`` and the decoder
-        scores ``designs[t]``. A causal cumulative sum over per-pair encodings
-        makes this $O(T)$ instead of $O(T^2)$.
+    def __init__(self, low: Array, high: Array):
+        """Store the output range.
 
         Args:
-            observations: Array
-                Trajectory observations, shape ``(T+1, N, obs_dim)``.
-                ``observations[0]`` is the initial state.
-            designs: Array
-                Trajectory designs, shape ``(T+1, N, design_dim)``.
-                ``designs[0]`` is the (typically zero) initial placeholder;
-                ``designs[1:]`` are the designs to be scored.
+            low: Array
+                Lower bound, shape ``(design_dim,)``.
+            high: Array
+                Upper bound, shape ``(design_dim,)``.
+        """
+        self.low = nnx.data(jnp.asarray(low))
+        self.high = nnx.data(jnp.asarray(high))
+        self._dim = int(self.low.shape[-1])
+
+    @property
+    def dim(self) -> int:
+        return self._dim
+
+    def reset(self, batch_size: int) -> None:
+        """Return ``None`` to match the pooled-policy interface.
+
+        Args:
+            batch_size: int
+                Number of parallel sequences (unused).
 
         Returns:
-            Array
-                Per-sequence summed log-probabilities, shape ``(N,)``.
+            None
+                This policy is stateless.
         """
-        hidden_all = self.pathwise_hidden(observations, designs)
-        hidden = hidden_all[:-1]
-        pair_designs = designs[1:]
+        return None
 
-        means, log_stds = self.decoder(hidden)
-        base = MultivariateNormalDiag(loc=means, scale_diag=jnp.exp(log_stds))
-        dist = Transformed(distribution=base, bijector=self.bijector)
-        log_probs = dist.log_prob(pair_designs)
-        return jnp.sum(log_probs, axis=0)
+    def sample(
+        self,
+        rng_key: PRNGKey,
+        observations: Array,
+        designs: Array,
+        mask: Array,
+    ) -> tuple[None, Array, Array]:
+        """Draw an independent uniform design.
+
+        Args:
+            rng_key: PRNGKey
+                Random key for the sample.
+            observations: Array
+                Full observation cache, shape ``(..., T + 1, obs_dim)``.
+                Only its leading shape is used to size the batch.
+            designs: Array
+                Full design cache. Ignored.
+            mask: Array
+                Per-pair validity mask. Ignored.
+
+        Returns:
+            tuple[None, Array, Array]
+                ``(None, sampled_design, sampled_design)``. The last entry
+                mirrors the "deterministic design" slot of
+                ``PooledGaussPolicy.sample``.
+        """
+        del designs, mask
+        batch_shape = observations.shape[:-2]
+        shape = (*batch_shape, self._dim)
+        next_design = random.uniform(
+            key=rng_key,
+            shape=shape,
+            minval=self.low,
+            maxval=self.high,
+        )
+        return None, next_design, next_design
 
 
 @nnx.jit

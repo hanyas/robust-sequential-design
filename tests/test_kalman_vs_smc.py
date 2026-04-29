@@ -1,4 +1,4 @@
-"""Compare tractable Kalman inference against generic IBIS on the linear model."""
+"""Compare tractable Kalman inference against generic IBIS on the pendulum model."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import jax
 import jax.numpy as jnp
 from jax import Array, random
 
-from rsed.envs import create_linear_ssm
+from rsed.envs import create_pendulum_ssm
 from rsed.envs.types import SSM
 from rsed.inference import effective_sample_size, systematic_resampling
 from rsed.inference.belief import (
@@ -17,7 +17,7 @@ from rsed.inference.belief import (
     update_smc_belief,
 )
 from rsed.inference.rwmh import create_random_walk_kernel, make_cov_proposal
-from rsed.policy import UniformPolicy
+from rsed.policy import RecurrentUniformPolicy
 from rsed.types import KalmanBelief, Kernel, Likelihood, PRNGKey, Prior, SMCBelief
 
 
@@ -25,7 +25,7 @@ def _generate_trajectory(
     rng_key: PRNGKey,
     prior: Prior,
     likelihood: Likelihood,
-    policy: UniformPolicy,
+    policy: RecurrentUniformPolicy,
     init_obs: Array,
     num_time_steps: int,
 ) -> tuple[Array, Array, Array]:
@@ -55,9 +55,9 @@ def _run_kalman(
     alpha: float = 1.0,
 ) -> KalmanBelief:
     """Sequential Kalman filter over the full trajectory."""
-    init_obs = ssm.init_obs
     prior = ssm.prior
     likelihood = ssm.likelihood
+    init_obs = likelihood.init(random.PRNGKey(0))
 
     prev_observations = jnp.vstack([init_obs, observations[:-1]])
 
@@ -95,7 +95,7 @@ def _run_ibis(
     """IBIS loop returning the stacked SMC belief history."""
     prior = ssm.prior
     likelihood = ssm.likelihood
-    init_obs = ssm.init_obs
+    init_obs = likelihood.init(random.PRNGKey(0))
     all_observations = jnp.vstack([init_obs[None], observations])
     prev_observations = all_observations[:-1]
 
@@ -152,9 +152,9 @@ def test_ibis_matches_kalman_posterior() -> None:
     num_time_steps = 10
     num_particles = 4096
 
-    ssm = create_linear_ssm(num_time_steps=num_time_steps)
+    ssm = create_pendulum_ssm(num_time_steps=num_time_steps)
 
-    policy = UniformPolicy(
+    policy = RecurrentUniformPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )
@@ -169,7 +169,7 @@ def test_ibis_matches_kalman_posterior() -> None:
         prior=ssm.prior,
         likelihood=ssm.likelihood,
         policy=policy,
-        init_obs=ssm.init_obs,
+        init_obs=ssm.likelihood.init(random.PRNGKey(0)),
         num_time_steps=num_time_steps,
     )
 

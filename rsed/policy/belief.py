@@ -4,14 +4,19 @@ NNX belief-conditioned Gaussian policy.
 
 from __future__ import annotations
 
-import jax.numpy as jnp
-from distrax import Bijector, MultivariateNormalDiag, Transformed
+from distrax import Bijector
+from distrax import MultivariateNormalDiag
+from distrax import Transformed
 from flax import nnx
-from jax import Array, random
+from jax import Array
+from jax import random
+import jax.numpy as jnp
 
 from rsed.inference.utils import nominal_log_weights_from_alpha
-from rsed.policy.arch import GaussDecoder, MCBeliefEncoder
-from rsed.types import PRNGKey, SMCBelief
+from rsed.policy.arch import GaussDecoder
+from rsed.policy.arch import MCBeliefEncoder
+from rsed.types import PRNGKey
+from rsed.types import SMCBelief
 
 
 class BeliefGaussPolicy(nnx.Module):
@@ -201,7 +206,7 @@ class BeliefGaussPolicy(nnx.Module):
         return base.entropy()
 
 
-class UniformBeliefPolicy(nnx.Module):
+class BeliefUniformPolicy(nnx.Module):
     """Paramless uniform sampler over ``[low, high]`` for warm-start collection.
 
     Exposes the same ``reset`` / ``sample`` signatures as

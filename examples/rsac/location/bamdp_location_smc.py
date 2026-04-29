@@ -15,32 +15,14 @@ from rsed.bamdp import actor_critic, execute_policy
 from rsed.critic import QHead, create_critic_ensemble
 from rsed.envs import create_location_bamdp
 from rsed.inference.mala import create_mala_kernel
-from rsed.policy import MLP, GaussDecoder, HistoryEncoder, RecurrentGaussPolicy, Tanh, UniformPolicy
-
-
-def plot_trajectories(observations, designs):
-    obs_dim = observations.shape[2]
-    design_dim = designs.shape[2]
-    n_rows = obs_dim + design_dim
-
-    fig, axes = plt.subplots(n_rows, 1, figsize=(8, 2.5 * n_rows), sharex=False)
-    if n_rows == 1:
-        axes = [axes]
-
-    for i in range(obs_dim):
-        axes[i].plot(observations[:, :, i].T, color="steelblue", alpha=0.4, lw=1)
-        axes[i].set_ylabel(f"obs[{i}]")
-        axes[i].grid(True)
-
-    for i in range(design_dim):
-        axes[obs_dim + i].plot(designs[:, :, i].T, color="darkorange", alpha=0.4, lw=1)
-        axes[obs_dim + i].set_ylabel(f"design[{i}]")
-        axes[obs_dim + i].grid(True)
-
-    axes[-1].set_xlabel("time step")
-    fig.suptitle("Location-finding BA-MDP RSAC policy", fontsize=10)
-    fig.tight_layout()
-    plt.show()
+from rsed.policy import (
+    MLP,
+    GaussDecoder,
+    GruHistoryEncoder,
+    RecurrentGaussPolicy,
+    Tanh,
+    RecurrentUniformPolicy,
+)
 
 
 def main():
@@ -97,7 +79,7 @@ def main():
     rngs = nnx.Rngs(args.seed)
 
     def make_encoder(rngs):
-        return HistoryEncoder(
+        return GruHistoryEncoder(
             obs_dim=env.obs_dim,
             design_dim=env.design_dim,
             hidden_dim=args.encoder_hidden,
@@ -132,8 +114,8 @@ def main():
         num_heads=args.num_heads,
         rngs=rngs,
     )
-    target_critics = nnx.clone(critics)
-    uniform_policy = UniformPolicy(
+    target = nnx.clone(critics)
+    uniform_policy = RecurrentUniformPolicy(
         low=-jnp.ones(env.design_dim),
         high=jnp.ones(env.design_dim),
     )
@@ -146,7 +128,6 @@ def main():
         results = execute_policy(
             rng_key=random.fold_in(rng_key, epoch),
             policy=policy,
-            init_obs=env.init_obs,
             dynamics=env.dynamics,
             reward_fn=env.reward_fn,
             alpha=args.alpha,
@@ -172,13 +153,12 @@ def main():
     policy = actor_critic(
         rng_key=sub_key,
         num_time_steps=env.num_time_steps,
-        init_obs=env.init_obs,
         dynamics=env.dynamics,
         reward_fn=env.reward_fn,
         policy=policy,
         critics=critics,
         init_policy=uniform_policy,
-        target_critics=target_critics,
+        target=target,
         alpha=args.alpha,
         entropy_mult=args.entropy_mult,
         num_epochs=args.num_epochs,
@@ -197,23 +177,6 @@ def main():
         callback=callback,
     )
     print("\nTraining complete.")
-
-    if args.no_plot:
-        return
-
-    rng_key, sub_key = random.split(rng_key)
-    result = execute_policy(
-        rng_key=sub_key,
-        policy=policy,
-        init_obs=env.init_obs,
-        dynamics=env.dynamics,
-        reward_fn=env.reward_fn,
-        alpha=args.alpha,
-        num_time_steps=env.num_time_steps,
-        num_episodes=args.num_eval_episodes,
-        stochastic=False,
-    )
-    plot_trajectories(result["observations"], result["designs"])
 
 
 if __name__ == "__main__":

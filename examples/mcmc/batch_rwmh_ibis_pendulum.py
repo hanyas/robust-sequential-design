@@ -1,31 +1,37 @@
 """
-Batched IBIS (MALA kernel) on the linear model.
+Batched IBIS (RWMH kernel) on the pendulum model.
 """
 
 from __future__ import annotations
 
 import jax
+from jax import Array
+from jax import random
 import jax.numpy as jnp
-from jax import Array, random
 
-from rsed.inference import effective_sample_size, prepend_tree, systematic_resampling
-from rsed.inference.belief import (
-    initialize_smc_belief,
-    resample_smc_belief,
-    update_smc_belief,
-)
-from rsed.envs import create_linear_ssm
-from rsed.inference.mala import create_mala_kernel
-from rsed.policy import UniformPolicy
+from rsed.envs import create_pendulum_ssm
+from rsed.inference import effective_sample_size
+from rsed.inference import prepend_tree
+from rsed.inference import systematic_resampling
+from rsed.inference.belief import initialize_smc_belief
+from rsed.inference.belief import resample_smc_belief
+from rsed.inference.belief import update_smc_belief
+from rsed.inference.rwmh import create_random_walk_kernel
+from rsed.inference.rwmh import make_cov_proposal
 from rsed.inference.types import BeliefInfo
-from rsed.types import Kernel, Likelihood, Prior, PRNGKey, SMCBelief
+from rsed.policy import RecurrentUniformPolicy
+from rsed.types import Kernel
+from rsed.types import Likelihood
+from rsed.types import Prior
+from rsed.types import PRNGKey
+from rsed.types import SMCBelief
 
 
 def generate_trajectory(
     rng_key: PRNGKey,
     prior: Prior,
     likelihood: Likelihood,
-    policy: UniformPolicy,
+    policy: RecurrentUniformPolicy,
     init_obs: Array,
     num_time_steps: int,
 ) -> tuple[Array, Array, Array]:
@@ -122,6 +128,9 @@ def run_ibis(
 
 
 # --- batch wrappers ----------------------------------------------------------
+# vmap lifts generate_trajectory and run_ibis over the batch dimension.
+# All model/kernel arguments are shared (in_axes=None); only keys and data
+# are per-trajectory (in_axes=0).
 
 batch_generate_trajectory = jax.vmap(
     generate_trajectory,
@@ -137,24 +146,25 @@ batch_run_ibis = jax.vmap(
 if __name__ == "__main__":
     batch_size = 16
 
-    ssm = create_linear_ssm()
+    ssm = create_pendulum_ssm()
     prior = ssm.prior
     likelihood = ssm.likelihood
-    init_obs = ssm.init_obs
+    init_obs = likelihood.init(random.PRNGKey(0))
     num_time_steps = ssm.num_time_steps
 
-    policy = UniformPolicy(
+    policy = RecurrentUniformPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )
-    kernel = create_mala_kernel(
-        step_size=0.05,
+    kernel = create_random_walk_kernel(
+        proposal_fn=make_cov_proposal(scale=0.5),
         num_moves=5,
     )
 
     rng_key = random.PRNGKey(0)
     rng_key, traj_key, ibis_key = random.split(rng_key, 3)
 
+    # (B,) keys — one per trajectory
     traj_keys = random.split(traj_key, batch_size)
     theta_true, observations, designs = batch_generate_trajectory(
         traj_keys, prior, likelihood, policy, init_obs, num_time_steps
@@ -180,6 +190,7 @@ if __name__ == "__main__":
     # beliefs.particles: (B, T+1, N, theta_dim)
     # infos.move_acceptance: (B, T)
 
+    # Posterior mean per trajectory at the final time step
     final_particles = beliefs.particles[:, -1]  # (B, N, theta_dim)
     final_weights = beliefs.weights[:, -1]  # (B, N)
     posterior_means = jnp.einsum("bn,bnd->bd", final_weights, final_particles)

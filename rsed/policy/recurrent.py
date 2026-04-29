@@ -4,13 +4,17 @@ NNX recurrent Gaussian policy.
 
 from __future__ import annotations
 
-import jax
-import jax.numpy as jnp
-from distrax import Bijector, MultivariateNormalDiag, Transformed
+from distrax import Bijector
+from distrax import MultivariateNormalDiag
+from distrax import Transformed
 from flax import nnx
-from jax import Array, random
+import jax
+from jax import Array
+from jax import random
+import jax.numpy as jnp
 
-from rsed.policy.arch import GaussDecoder, GruHistoryEncoder
+from rsed.policy.arch import GaussDecoder
+from rsed.policy.arch import GruHistoryEncoder
 from rsed.types import PRNGKey
 
 
@@ -240,20 +244,22 @@ class RecurrentGaussPolicy(nnx.Module):
         return next_carry, self.bijector.forward(m)
 
     def entropy(self) -> Array:
-        """Return the entropy of the base Gaussian at the head.
+        """Return the entropy of the base Gaussian at zero encoder output.
 
-        The decoder's ``log_std`` is state-independent, so the base entropy
-        is a single scalar that ignores the bijector's volume change.
+        Routing through ``decoder(zeros)`` rather than reading a fixed
+        ``log_std`` Param keeps the method correct for both
+        ``GaussDecoder`` (state-independent log-std) and
+        ``MultiHeadGaussDecoder`` (state-dependent log-std). For the
+        former this is identical to the previous behaviour; for the
+        latter it reports the log-std at zero hidden — i.e. the bias of
+        the log-std head, which is also the value at initialisation.
 
         Returns:
             Array
                 Scalar base entropy.
         """
-        log_std = jnp.clip(
-            self.decoder.log_std.value,
-            self.decoder.min_log_std,
-            self.decoder.max_log_std,
-        )
+        zero_hidden = jnp.zeros((self.encoder.dim,))
+        _, log_std = self.decoder(zero_hidden)
         base = MultivariateNormalDiag(loc=jnp.zeros_like(log_std), scale_diag=jnp.exp(log_std))
         return base.entropy()
 
@@ -303,7 +309,7 @@ class RecurrentGaussPolicy(nnx.Module):
         return jnp.sum(log_probs, axis=0)
 
 
-class UniformPolicy(nnx.Module):
+class RecurrentUniformPolicy(nnx.Module):
     """Paramless uniform sampler over ``[low, high]`` for warm-start collection.
 
     Exposes the same ``reset`` / ``sample`` signatures as
