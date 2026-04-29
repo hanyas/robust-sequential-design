@@ -6,6 +6,7 @@ from typing import NamedTuple
 
 from jax import Array
 
+from rsed.policy.arch import Normalizer
 from rsed.types import BAMDPReward, BeliefDynamics, Dynamics, Likelihood, MDPReward, Prior
 
 
@@ -54,6 +55,7 @@ class BAMDP(NamedTuple):
     reward_fn: BAMDPReward
     init_obs: Array
     num_time_steps: int
+    normalizer: Normalizer | None = None
 
     @property
     def obs_dim(self) -> int:

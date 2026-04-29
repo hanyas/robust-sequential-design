@@ -1,5 +1,20 @@
 """
-Episode replay buffer with R2D2-style sub-window sampling.
+Replay buffers for the rsac variants.
+
+- ``HistoryBuffer`` stores fixed-length episodes and samples R2D2-style
+  sub-windows; consumed by the recurrent / belief variants.
+- ``PooledBuffer`` stores flat transitions, each carrying the
+  full padded history at the moment it was generated; consumed by the
+  pooled-encoder variant. The encoder's ``mask`` selects current-state
+  pairs and ``next_mask`` the next-state pairs (one extra valid pair).
+
+Indexing convention for the pooled buffer (0-indexed decision time ``t``):
+- ``observations[t]`` is the observation entering decision time ``t``.
+- ``designs[t]`` is the design chosen at decision time ``t``.
+- The encoder's pair at index ``k`` is
+  ``(designs[k], observations[k + 1])``.
+- For a transition recorded at decision time ``t`` (after the env step):
+  ``mask[k] = 1`` iff ``k < t``; ``next_mask[k] = 1`` iff ``k < t + 1``.
 """
 
 from __future__ import annotations
@@ -11,7 +26,7 @@ import numpy as np
 from jax import Array
 
 
-class EpisodeBatch(NamedTuple):
+class HistoryBatch(NamedTuple):
     """A sampled, possibly-windowed, batch of episodes in time-major layout.
 
     Fields:
@@ -35,15 +50,15 @@ class EpisodeBatch(NamedTuple):
     continuation: Array
 
 
-class EpisodeReplayBuffer:
+class HistoryBuffer:
     """Fixed-capacity numpy ring buffer over fixed-length episodes."""
 
     def __init__(
         self,
-        capacity: int,
-        num_time_steps: int,
         obs_dim: int,
         design_dim: int,
+        capacity: int,
+        num_time_steps: int,
         window_length: int = 0,
         burn_in_length: int = 0,
     ):
@@ -73,16 +88,26 @@ class EpisodeReplayBuffer:
         L = int(window_length) if window_length > 0 else int(num_time_steps)
         W = int(burn_in_length)
         if W + L > self.num_time_steps:
-            raise ValueError(f"burn_in_length + window_length = {W + L} exceeds num_time_steps {self.num_time_steps}")
+            raise ValueError(
+                f"burn_in_length + window_length = {W + L} exceeds num_time_steps {self.num_time_steps}"
+            )
 
         self.window_length = L
         self.burn_in_length = W
         self.total_window = W + L
         self.max_start = self.num_time_steps - self.total_window  # inclusive
 
-        self._observations = np.zeros((self.capacity, self.num_time_steps + 1, self.obs_dim), dtype=np.float32)
-        self._designs = np.zeros((self.capacity, self.num_time_steps + 1, self.design_dim), dtype=np.float32)
-        self._rewards = np.zeros((self.capacity, self.num_time_steps), dtype=np.float32)
+        self._observations = np.zeros(
+            (self.capacity, self.num_time_steps + 1, self.obs_dim),
+            dtype=np.float32,
+        )
+        self._designs = np.zeros(
+            (self.capacity, self.num_time_steps + 1, self.design_dim),
+            dtype=np.float32,
+        )
+        self._rewards = np.zeros(
+            (self.capacity, self.num_time_steps), dtype=np.float32
+        )
 
         self._loss_mask = np.concatenate(
             [
@@ -133,7 +158,7 @@ class EpisodeReplayBuffer:
             self._ptr = (self._ptr + 1) % self.capacity
             self._size = min(self._size + 1, self.capacity)
 
-    def sample(self, batch_size: int, rng: np.random.Generator) -> EpisodeBatch:
+    def sample(self, batch_size: int, rng: np.random.Generator) -> HistoryBatch:
         """Draw ``batch_size`` windows in time-major layout.
 
         Args:
@@ -143,7 +168,7 @@ class EpisodeReplayBuffer:
                 Source of randomness for episode and start indices.
 
         Returns:
-            EpisodeBatch
+            HistoryBatch
                 Time-major windows with observations, designs, rewards, the
                 loss mask, and the continuation indicator attached.
         """
@@ -151,7 +176,9 @@ class EpisodeReplayBuffer:
         starts = rng.integers(0, self.max_start + 1, size=batch_size)
 
         total = self.total_window
-        obs_time = starts[:, None] + np.arange(total + 1)[None, :]  # (N, total+1)
+        obs_time = (
+            starts[:, None] + np.arange(total + 1)[None, :]
+        )  # (N, total+1)
         rew_time = starts[:, None] + np.arange(total)[None, :]  # (N, total)
         ep_col = ep_idx[:, None]
 
@@ -170,12 +197,166 @@ class EpisodeReplayBuffer:
         # else 1. Zeros out the V-bootstrap in compute_targets when the window includes the episode end.
         t_col = np.arange(total, dtype=np.int64)[:, None]  # (total, 1)
         s_row = starts.astype(np.int64)[None, :]  # (1, N)
-        continuation = (s_row + t_col + 1 < self.num_time_steps).astype(np.float32)
+        continuation = (s_row + t_col + 1 < self.num_time_steps).astype(
+            np.float32
+        )
 
-        return EpisodeBatch(
+        return HistoryBatch(
             observations=jnp.asarray(obs_tm),
             designs=jnp.asarray(des_tm),
             rewards=jnp.asarray(rew_tm),
             loss_mask=jnp.asarray(mask_tm),
             continuation=jnp.asarray(continuation),
+        )
+
+
+class PooledBatch(NamedTuple):
+    """A flat batch of transitions with per-row trajectory and masks.
+
+    The action chosen at the current step is not stored explicitly — it is
+    the design at slot ``next_mask - mask`` (a one-hot indicator of the
+    just-filled position) and can be recovered from ``designs`` when
+    needed at the loss callsite.
+
+    Fields:
+        observations: Array
+            Observation trajectory, shape ``(B, T + 1, obs_dim)``. Valid
+            up to the latest filled slot per row; the rest is zero.
+            Shared by ``mask`` (current state) and ``next_mask`` (next
+            state).
+        designs: Array
+            Design trajectory, shape ``(B, T, design_dim)``. Same sharing
+            as ``observations``.
+        mask: Array
+            Per-row pair-validity mask for the *current* (pre-step) state,
+            shape ``(B, T)``.
+        next_mask: Array
+            Per-row pair-validity mask for the *next* (post-step) state,
+            shape ``(B, T)``.
+        reward: Array
+            Per-step reward, shape ``(B,)``.
+        terminal: Array
+            ``1.0`` if the episode terminates after this step, shape ``(B,)``.
+    """
+
+    observations: Array
+    designs: Array
+    mask: Array
+    next_mask: Array
+    reward: Array
+    terminal: Array
+
+
+class PooledBuffer:
+    """Fixed-capacity numpy ring buffer over flat transitions."""
+
+    def __init__(
+        self,
+        obs_dim: int,
+        design_dim: int,
+        capacity: int,
+        num_time_steps: int,
+    ):
+        """Allocate the per-leaf storage.
+
+        Args:
+            capacity: int
+                Maximum number of transitions stored.
+            num_time_steps: int
+                Episode horizon ``T`` (used to size the per-row caches).
+            obs_dim: int
+                Observation dimensionality.
+            design_dim: int
+                Design dimensionality.
+        """
+        self.capacity = int(capacity)
+        self.num_time_steps = int(num_time_steps)
+        self.obs_dim = int(obs_dim)
+        self.design_dim = int(design_dim)
+
+        self._observations = np.zeros(
+            (self.capacity, self.num_time_steps + 1, self.obs_dim),
+            dtype=np.float32,
+        )
+        self._designs = np.zeros(
+            (self.capacity, self.num_time_steps, self.design_dim),
+            dtype=np.float32,
+        )
+        self._mask = np.zeros(
+            (self.capacity, self.num_time_steps), dtype=np.float32
+        )
+        self._next_mask = np.zeros(
+            (self.capacity, self.num_time_steps), dtype=np.float32
+        )
+        self._reward = np.zeros((self.capacity,), dtype=np.float32)
+        self._terminal = np.zeros((self.capacity,), dtype=np.float32)
+
+        self._size = 0
+        self._ptr = 0
+
+    def __len__(self) -> int:
+        return self._size
+
+    def ready(self, min_transitions: int) -> bool:
+        """Whether the buffer holds at least ``min_transitions`` rows.
+
+        Args:
+            min_transitions: int
+                Required transition count.
+
+        Returns:
+            bool
+                True if the buffer has enough transitions to sample from.
+        """
+        return self._size >= int(min_transitions)
+
+    def push(self, transitions: PooledBatch) -> None:
+        """Insert a batch of transitions in ring order.
+
+        Args:
+            transitions: PooledBatch
+                Per-leaf arrays with leading axis ``B``. All leaves must
+                share the same leading size.
+        """
+        obs = np.asarray(transitions.observations, dtype=np.float32)
+        des = np.asarray(transitions.designs, dtype=np.float32)
+        mask = np.asarray(transitions.mask, dtype=np.float32)
+        next_mask = np.asarray(transitions.next_mask, dtype=np.float32)
+        rew = np.asarray(transitions.reward, dtype=np.float32)
+        term = np.asarray(transitions.terminal, dtype=np.float32)
+        n = obs.shape[0]
+
+        for i in range(n):
+            j = self._ptr
+            self._observations[j] = obs[i]
+            self._designs[j] = des[i]
+            self._mask[j] = mask[i]
+            self._next_mask[j] = next_mask[i]
+            self._reward[j] = rew[i]
+            self._terminal[j] = term[i]
+            self._ptr = (self._ptr + 1) % self.capacity
+            self._size = min(self._size + 1, self.capacity)
+
+    def sample(self, batch_size: int, rng: np.random.Generator) -> PooledBatch:
+        """Draw ``batch_size`` transitions uniformly at random.
+
+        Args:
+            batch_size: int
+                Number of rows to draw.
+            rng: np.random.Generator
+                Source of randomness.
+
+        Returns:
+            PooledBatch
+                Stacked transitions, all leaves with leading axis
+                ``batch_size``.
+        """
+        idx = rng.integers(0, self._size, size=batch_size)
+        return PooledBatch(
+            observations=jnp.asarray(self._observations[idx]),
+            designs=jnp.asarray(self._designs[idx]),
+            mask=jnp.asarray(self._mask[idx]),
+            next_mask=jnp.asarray(self._next_mask[idx]),
+            reward=jnp.asarray(self._reward[idx]),
+            terminal=jnp.asarray(self._terminal[idx]),
         )

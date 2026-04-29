@@ -14,6 +14,11 @@ from rsed.envs.models.linear import GaussianPrior
 from rsed.inference.utils import systematic_resampling
 from rsed.types import Kernel, PRNGKey
 
+_DESIGN_SHIFT = 0.0
+_DESIGN_SCALE = 4.0
+_OBSERVATION_LOW = -3.0
+_OBSERVATION_HIGH = 10.0
+
 
 class LocationLikelihood(NamedTuple):
     r"""Foster-style location-finding likelihood.
@@ -41,16 +46,14 @@ class LocationLikelihood(NamedTuple):
     base: float = 0.1
     smoothing: float = 1e-4
     noise_scale: float = 0.5
-    design_shift: float = 0.0
-    design_scale: float = 5.0
 
     def _bijector(self):
-        return Block(ScalarAffine(shift=self.design_shift, scale=self.design_scale), ndims=1)
+        return Block(ScalarAffine(shift=_DESIGN_SHIFT, scale=_DESIGN_SCALE), ndims=1)
 
     def _intensity(self, theta: Array, design: Array) -> Array:
         u = self._bijector().forward(design)
         sources = theta.reshape(self.num_sources, self.design_dim)
-        sq_dist = jnp.sum((sources - u) ** 2, axis=-1)
+        sq_dist = jnp.sum((sources - u)**2, axis=-1)
         return self.base + jnp.sum(self.amplitude / (self.smoothing + sq_dist))
 
     def _dist(self, theta: Array, obs: Array, design: Array) -> distrax.Normal:
@@ -95,6 +98,7 @@ def create_location_bamdp(
     from rsed.envs.dynamics import SMCBeliefDynamics
     from rsed.envs.rewards import robust_info_gain_reward
     from rsed.envs.types import BAMDP
+    from rsed.policy.arch import Normalizer
 
     likelihood = LocationLikelihood()
     prior = GaussianPrior(mean=_DEFAULT_PRIOR_MEAN, cov=_DEFAULT_PRIOR_COV)
@@ -107,10 +111,12 @@ def create_location_bamdp(
         num_particles=num_particles,
     )
     reward_fn = robust_info_gain_reward(likelihood=likelihood)
+    normalizer = Normalizer(low=_OBSERVATION_LOW, high=_OBSERVATION_HIGH)
 
     return BAMDP(
         dynamics=dynamics,
         reward_fn=reward_fn,
         init_obs=jnp.zeros(1),
         num_time_steps=num_time_steps,
+        normalizer=normalizer,
     )

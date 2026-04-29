@@ -10,7 +10,7 @@ from distrax import Bijector, MultivariateNormalDiag, Transformed
 from flax import nnx
 from jax import Array, random
 
-from rsed.policy.arch import GaussDecoder, HistoryEncoder
+from rsed.policy.arch import GaussDecoder, GruHistoryEncoder
 from rsed.types import PRNGKey
 
 
@@ -19,14 +19,14 @@ class RecurrentGaussPolicy(nnx.Module):
 
     def __init__(
         self,
-        encoder: HistoryEncoder,
+        encoder: GruHistoryEncoder,
         decoder: GaussDecoder,
         bijector: Bijector,
     ):
         """Store the encoder, Gaussian decoder, and output bijector.
 
         Args:
-            encoder: HistoryEncoder
+            encoder: GruHistoryEncoder
                 Recurrent encoder over (observation, design) pairs.
             decoder: GaussDecoder
                 Maps hidden state to (mean, log_std) of the base Gaussian.
@@ -379,7 +379,7 @@ class UniformPolicy(nnx.Module):
 
 
 @nnx.jit
-def train_gauss_recurrent_policy(
+def train_recurrent_gauss_policy(
     policy: RecurrentGaussPolicy,
     optimizer: nnx.Optimizer,
     observations: Array,

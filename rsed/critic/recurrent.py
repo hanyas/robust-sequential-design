@@ -11,7 +11,7 @@ import jax.numpy as jnp
 from flax import nnx
 from jax import Array
 
-from rsed.policy.arch import MLP, HistoryEncoder
+from rsed.policy.arch import MLP, GruHistoryEncoder
 
 
 class QHead(nnx.Module):
@@ -45,18 +45,18 @@ class QHead(nnx.Module):
 
 
 class RecurrentCriticEnsemble(nnx.Module):
-    """Shared ``HistoryEncoder`` with an ensemble-axis ``QHead``.
+    """Shared ``GruHistoryEncoder`` with an ensemble-axis ``QHead``.
 
     The ``heads`` attribute is a single ``QHead`` instance whose Params carry
     a leading axis of size ``num_heads``, built via ``nnx.split_rngs`` +
     ``nnx.vmap``.
     """
 
-    def __init__(self, encoder: HistoryEncoder, heads: QHead, num_heads: int):
+    def __init__(self, encoder: GruHistoryEncoder, heads: QHead, num_heads: int):
         """Store the shared encoder and the ensemble-axis head.
 
         Args:
-            encoder: HistoryEncoder
+            encoder: GruHistoryEncoder
                 Recurrent encoder shared by every head in the ensemble.
             heads: QHead
                 Ensemble-axis head whose Params have a leading axis of
@@ -135,7 +135,7 @@ def _ens_evaluate(heads: QHead, hidden: Array, design: Array) -> Array:
 
 
 def create_critic_ensemble(
-    encoder_factory: Callable[[nnx.Rngs], HistoryEncoder],
+    encoder_factory: Callable[[nnx.Rngs], GruHistoryEncoder],
     head_factory: Callable[[nnx.Rngs], QHead],
     num_heads: int = 2,
     *,
@@ -149,7 +149,7 @@ def create_critic_ensemble(
     ``num_heads``.
 
     Args:
-        encoder_factory: Callable[[nnx.Rngs], HistoryEncoder]
+        encoder_factory: Callable[[nnx.Rngs], GruHistoryEncoder]
             Builds the shared recurrent encoder.
         head_factory: Callable[[nnx.Rngs], QHead]
             Builds one Q-head. Called under ``nnx.vmap`` so the resulting

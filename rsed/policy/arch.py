@@ -14,6 +14,29 @@ from jax import Array
 from rsed.inference.utils import weighted_quantiles
 
 
+class Normalizer(nnx.Module):
+    """Constant per-dim affine layer mapping ``[low, high] -> [-1, 1]``.
+
+    ``forward(x) = (x - center) / half_span`` and
+    ``inverse(y) = center + y * half_span``, where ``center = (low + high) / 2``
+    and ``half_span = (high - low) / 2``. Bounds are stored as ``nnx.data``
+    leaves — non-trainable but tracked in the pytree so they ride with the
+    module under jit and are invisible to an ``nnx.Param``-keyed optimiser.
+    """
+
+    def __init__(self, low: Array, high: Array):
+        low = jnp.asarray(low)
+        high = jnp.asarray(high)
+        self.center = nnx.data(0.5 * (low + high))
+        self.half_span = nnx.data(0.5 * (high - low))
+
+    def __call__(self, x: Array) -> Array:
+        return (x - self.center) / self.half_span
+
+    def inverse(self, y: Array) -> Array:
+        return self.center + y * self.half_span
+
+
 class MLP(nnx.Module):
     """Feed-forward network with ReLU activations."""
 
@@ -58,12 +81,18 @@ class MLP(nnx.Module):
                 Output of shape (..., output_dim).
         """
         for layer in self.hidden:
-            x = nnx.gelu(layer(x))
+            x = nnx.relu(layer(x))
         return self.head(x)
 
 
 class GaussDecoder(nnx.Module):
-    """Maps a hidden state to a Gaussian with a state-dependent mean and a learnable constant log-std."""
+    """Maps a hidden state to a Gaussian with a state-independent log-std.
+
+    Shared dense trunk + a single ``Linear`` mean head. The log-std is one
+    learnable ``Param`` vector shared across all inputs, clamped to
+    ``[min_log_std, max_log_std]`` after lookup. See
+    ``MultiHeadGaussDecoder`` for the state-dependent variant.
+    """
 
     def __init__(
         self,
@@ -76,7 +105,7 @@ class GaussDecoder(nnx.Module):
         max_log_std: float = 2.0,
         rngs: nnx.Rngs,
     ):
-        """Build the dense trunk, the mean head, and the learnable log-std parameter.
+        """Build the dense trunk, the mean head, and the log-std parameterisation.
 
         Args:
             input_dim: int
@@ -86,7 +115,8 @@ class GaussDecoder(nnx.Module):
             output_dim: int
                 Dimensionality of the Gaussian.
             init_log_std: float
-                Initial value of the log-std parameter.
+                Initial value of ``log_std``. For state-dependent mode
+                this is used as the bias initialisation of the log-std head.
             min_log_std: float
                 Lower clamp applied to the log-std.
             max_log_std: float
@@ -120,7 +150,7 @@ class GaussDecoder(nnx.Module):
                 (mean, log_std), each of shape (..., output_dim).
         """
         for layer in self.hidden:
-            x = nnx.gelu(layer(x))
+            x = nnx.relu(layer(x))
         mean = self.head_mean(x)
 
         log_std = jnp.clip(self.log_std.value, self.min_log_std, self.max_log_std)
@@ -132,7 +162,107 @@ class GaussDecoder(nnx.Module):
         return self.output_dim
 
 
-class HistoryEncoder(nnx.Module):
+class MultiHeadGaussDecoder(nnx.Module):
+    """Maps a hidden state to a Gaussian with a state-dependent log-std.
+
+    Same shared-trunk shape as ``GaussDecoder`` but with two ``Linear``
+    heads on top: one for the mean, one for the log-std. The log-std head
+    bias is initialised to ``init_log_std``, so with the kernel near zero
+    the initial std is ``exp(init_log_std)`` regardless of input. The
+    log-std is clamped to ``[min_log_std, max_log_std]``. Mirrors the
+    two-headed parameterisation of RL-BOED's
+    ``GaussianMLPTwoHeadedModule``.
+    """
+
+    def __init__(
+        self,
+        input_dim: int,
+        hidden_dim: Sequence[int],
+        output_dim: int,
+        *,
+        init_log_std: float = 0.0,
+        min_log_std: float = -5.0,
+        max_log_std: float = 2.0,
+        rngs: nnx.Rngs,
+    ):
+        """Build the dense trunk and the (mean, log-std) heads.
+
+        Args:
+            input_dim: int
+                Input feature dimensionality.
+            hidden_dim: Sequence[int]
+                Widths of the trunk's hidden layers.
+            output_dim: int
+                Dimensionality of the Gaussian.
+            init_log_std: float
+                Bias initialisation for the log-std head.
+            min_log_std: float
+                Lower clamp applied to the log-std.
+            max_log_std: float
+                Upper clamp applied to the log-std.
+            rngs: nnx.Rngs
+                Parameter RNG keys.
+        """
+        hidden = []
+        d = input_dim
+        for h in hidden_dim:
+            hidden.append(nnx.Linear(d, h, rngs=rngs))
+            d = h
+
+        self.hidden = nnx.List(hidden)
+        self.head_mean = nnx.Linear(d, output_dim, rngs=rngs)
+        self.head_log_std = nnx.Linear(
+            d,
+            output_dim,
+            bias_init=nnx.initializers.constant(float(init_log_std)),
+            rngs=rngs,
+        )
+
+        self.min_log_std = min_log_std
+        self.max_log_std = max_log_std
+        self.output_dim = output_dim
+
+    def __call__(self, x: Array) -> tuple[Array, Array]:
+        """Forward pass.
+
+        Args:
+            x: Array
+                Input of shape (..., input_dim).
+
+        Returns:
+            tuple[Array, Array]
+                (mean, log_std), each of shape (..., output_dim).
+        """
+        for layer in self.hidden:
+            x = nnx.relu(layer(x))
+        mean = self.head_mean(x)
+        log_std = jnp.clip(self.head_log_std(x), self.min_log_std, self.max_log_std)
+        return mean, log_std
+
+    @property
+    def dim(self) -> int:
+        return self.output_dim
+
+
+class EntropyMult(nnx.Module):
+    """Learnable scalar SAC entropy multiplier, log-parameterised.
+
+    State-only module wrapping a single ``Param`` ``log_value``; the
+    multiplier itself is recovered as ``exp(log_value)`` via the ``value``
+    property. Optimising in log-space keeps the multiplier strictly
+    positive and produces well-scaled gradients for the SAC v2 dual
+    update.
+    """
+
+    def __init__(self, init_value: float = 1.0):
+        self.log_value = nnx.Param(jnp.asarray(jnp.log(init_value), dtype=jnp.float32))
+
+    @property
+    def value(self) -> Array:
+        return jnp.exp(self.log_value.value)
+
+
+class GruHistoryEncoder(nnx.Module):
     """Recurrent encoder over (observation, design) pairs.
 
     At each step the observation is concatenated with the previous design,
@@ -165,12 +295,15 @@ class HistoryEncoder(nnx.Module):
         self.cell_dim = tuple(cell_dim)
 
         dense = []
+        dense_norms = []
         d = obs_dim + design_dim
         for h in hidden_dim:
             dense.append(nnx.Linear(d, h, rngs=rngs))
+            dense_norms.append(nnx.LayerNorm(h, rngs=rngs))
             d = h
 
         self.dense = nnx.List(dense)
+        self.dense_norms = nnx.List(dense_norms)
 
         gru = []
         for size in cell_dim:
@@ -200,8 +333,8 @@ class HistoryEncoder(nnx.Module):
                 (..., cell_dim[-1]).
         """
         y = jnp.concatenate([observation, design], axis=-1)
-        for layer in self.dense:
-            y = nnx.gelu(layer(y))
+        for layer, norm in zip(self.dense, self.dense_norms):
+            y = nnx.relu(norm(layer(y)))
 
         next_carry = []
         for cell, c in zip(self.gru, carry):
@@ -256,6 +389,106 @@ class HistoryEncoder(nnx.Module):
         return self.cell_dim[-1]
 
 
+class PooledHistoryEncoder(nnx.Module):
+    """Permutation-invariant deep-set encoder over (design, observation) history pairs.
+
+    Each (design, observation) pair is encoded by a shared per-pair MLP. The
+    per-pair encodings are masked and sum-pooled across the time axis to yield
+    a fixed-size history representation. Permutation-invariant by construction:
+    the order of past pairs does not affect the output.
+
+    Mirrors the encoder used by iDAD (Foster et al., 2021) and RL-BOED's
+    ``AdaptiveTanhGaussianPolicy``: per-pair MLP + masked sum-pool, no
+    attention or recurrence. The pair-level MLP can learn arbitrary sufficient
+    statistics; sum-pool combines them additively, the same shape as
+    log-likelihood accumulation under exchangeable observations.
+    """
+
+    def __init__(
+        self,
+        obs_dim: int,
+        design_dim: int,
+        hidden_dim: Sequence[int],
+        pooling_dim: int,
+        *,
+        normalizer: Normalizer | None = None,
+        rngs: nnx.Rngs,
+    ):
+        """Build the per-pair MLP and optionally store an obs normaliser.
+
+        Args:
+            obs_dim: int
+                Observation dimensionality at each step.
+            design_dim: int
+                Design dimensionality at each step.
+            hidden_dim: Sequence[int]
+                Widths of the per-pair MLP's hidden layers.
+            pooling_dim: int
+                Width of the per-pair output and the pooled history vector.
+            normalizer: Normalizer | None
+                Constant per-dim affine layer applied to observations before
+                the per-pair MLP. ``None`` disables observation rescaling.
+                Designs are passed through unchanged (they already lie in
+                ``[-1, 1]^design_dim`` from the policy's Tanh squash).
+            rngs: nnx.Rngs
+                Parameter RNG keys.
+        """
+        self.pooling_dim = int(pooling_dim)
+        self.normalizer = normalizer
+        self.encoder = MLP(
+            input_dim=obs_dim + design_dim,
+            hidden_dim=hidden_dim,
+            output_dim=pooling_dim,
+            rngs=rngs,
+        )
+
+    def encode(self, observations: Array, designs: Array) -> Array:
+        """Per-pair encoding without pooling.
+
+        Args:
+            observations: Array
+                Per-pair observations, shape ``(..., obs_dim)``.
+            designs: Array
+                Per-pair designs, shape ``(..., design_dim)``.
+
+        Returns:
+            Array
+                Per-pair encodings, shape ``(..., pooling_dim)``.
+        """
+        if self.normalizer is not None:
+            observations = self.normalizer(observations)
+        pair = jnp.concatenate([designs, observations], axis=-1)
+        return self.encoder(pair)
+
+    def __call__(
+        self,
+        observations: Array,
+        designs: Array,
+        mask: Array,
+    ) -> Array:
+        """Encode and sum-pool a batch of variable-length history pairs.
+
+        Args:
+            observations: Array
+                Outcome observations, shape ``(..., T, obs_dim)``.
+            designs: Array
+                Chosen designs, shape ``(..., T, design_dim)``.
+            mask: Array
+                Per-pair validity mask, shape ``(..., T)``. 1.0 for valid
+                pairs, 0.0 for padded slots.
+
+        Returns:
+            Array
+                Sum-pooled history encoding, shape ``(..., pooling_dim)``.
+        """
+        per_pair = self.encode(observations, designs)
+        return jnp.sum(per_pair * mask[..., None], axis=-2)
+
+    @property
+    def dim(self) -> int:
+        return self.pooling_dim
+
+
 class SetAttentionBlock(nnx.Module):
     """Pre-norm self-attention block over a set of feature vectors.
 
@@ -297,7 +530,7 @@ class SetAttentionBlock(nnx.Module):
     def __call__(self, x: Array, mask: Array | None = None) -> Array:
         normed = self.norm1(x)
         x = x + self.attention(normed, mask=mask)
-        x = x + nnx.gelu(self.ff(self.norm2(x)))
+        x = x + nnx.relu(self.ff(self.norm2(x)))
         return x
 
 
@@ -395,7 +628,7 @@ class WeightedPMA(nnx.Module):
         pooled = self.o_proj(pooled)
 
         out = q + pooled
-        out = out + nnx.gelu(self.ff(self.norm_ff(out)))
+        out = out + nnx.relu(self.ff(self.norm_ff(out)))
         out = out.squeeze(1)
         if squeeze_batch:
             out = out.squeeze(0)

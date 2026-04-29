@@ -73,6 +73,13 @@ class BeliefGaussPolicy(nnx.Module):
         belief_hidden = self.encoder(belief.particles, belief.weights, nominal_weights)
         return jnp.concatenate([belief_hidden, observation], axis=-1)
 
+    def pathwise_hidden(
+        self,
+        beliefs: SMCBelief,
+        observations: Array,
+    ) -> Array:
+        raise NotImplementedError
+
     def _dist(self, hidden: Array) -> tuple[Transformed, Array]:
         mean, log_std = self.decoder(hidden)
         base = MultivariateNormalDiag(loc=mean, scale_diag=jnp.exp(log_std))
@@ -265,7 +272,7 @@ class UniformBeliefPolicy(nnx.Module):
 
 
 @nnx.jit
-def train_gauss_belief_policy(
+def train_belief_gauss_policy(
     policy: BeliefGaussPolicy,
     optimizer: nnx.Optimizer,
     designs: Array,
