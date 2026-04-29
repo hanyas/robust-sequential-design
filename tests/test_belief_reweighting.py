@@ -4,7 +4,7 @@ import jax
 import jax.numpy as jnp
 from jax import Array, random
 
-from rsed.envs import create_linear_ssm
+from rsed.envs import create_pendulum_ssm
 from rsed.inference import (
     effective_sample_size,
     nominal_log_weights_from_alpha,
@@ -151,7 +151,7 @@ def test_smc_nominal_belief_deterministic_reweighting() -> None:
     alpha = 0.35
     num_particles = 1024
 
-    ssm = create_linear_ssm(num_time_steps=5)
+    ssm = create_pendulum_ssm(num_time_steps=5)
 
     policy = create_uniform_recurrent_policy(
         low=jnp.array([-1.0]),
@@ -170,7 +170,7 @@ def test_smc_nominal_belief_deterministic_reweighting() -> None:
         prior=ssm.prior,
         likelihood=ssm.likelihood,
         policy=policy,
-        init_obs=ssm.init_obs,
+        init_obs=ssm.likelihood.init(random.PRNGKey(0)),
         num_time_steps=ssm.num_time_steps,
     )
 
@@ -182,7 +182,7 @@ def test_smc_nominal_belief_deterministic_reweighting() -> None:
         kernel=kernel,
         observations=observations,
         designs=designs,
-        init_obs=ssm.init_obs,
+        init_obs=ssm.likelihood.init(random.PRNGKey(0)),
         num_time_steps=ssm.num_time_steps,
         num_particles=num_particles,
         ess_threshold=0.75,

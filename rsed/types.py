@@ -43,6 +43,8 @@ class Likelihood(Protocol):
     design_dim: int
     param_dim: int
 
+    def init(self, rng_key: PRNGKey) -> Array: ...
+
     def sample(
         self,
         rng_key: PRNGKey,

@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import jax
+from jax import Array
+from jax import random
 import jax.numpy as jnp
-from jax import Array, random
 
-from rsed.types import Likelihood, Prior, PRNGKey, SMCBelief
+from rsed.types import Likelihood
+from rsed.types import Prior
+from rsed.types import PRNGKey
+from rsed.types import SMCBelief
 
 
 def log_path_likelihood(

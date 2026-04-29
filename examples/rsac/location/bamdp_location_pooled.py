@@ -134,7 +134,6 @@ def main():
             policy=policy,
             dynamics=env.dynamics,
             reward_fn=env.reward_fn,
-            init_obs=env.init_obs,
             num_sim_envs=args.num_eval_envs,
             num_time_steps=env.num_time_steps,
             stochastic=True,
@@ -156,7 +155,6 @@ def main():
     rng_key, sub_key = random.split(rng_key)
     policy = actor_critic(
         rng_key=sub_key,
-        init_obs=env.init_obs,
         dynamics=env.dynamics,
         reward_fn=env.reward_fn,
         policy=policy,

@@ -7,7 +7,12 @@ from typing import NamedTuple
 from jax import Array
 
 from rsed.policy.arch import Normalizer
-from rsed.types import BAMDPReward, BeliefDynamics, Dynamics, Likelihood, MDPReward, Prior
+from rsed.types import BAMDPReward
+from rsed.types import BeliefDynamics
+from rsed.types import Dynamics
+from rsed.types import Likelihood
+from rsed.types import MDPReward
+from rsed.types import Prior
 
 
 class SSM(NamedTuple):
@@ -15,7 +20,6 @@ class SSM(NamedTuple):
 
     likelihood: Likelihood
     prior: Prior
-    init_obs: Array
     num_time_steps: int
 
     @property
@@ -36,7 +40,6 @@ class MDP(NamedTuple):
 
     dynamics: Dynamics
     reward_fn: MDPReward
-    init_obs: Array
     num_time_steps: int
 
     @property
@@ -53,7 +56,6 @@ class BAMDP(NamedTuple):
 
     dynamics: BeliefDynamics
     reward_fn: BAMDPReward
-    init_obs: Array
     num_time_steps: int
     normalizer: Normalizer | None = None
 

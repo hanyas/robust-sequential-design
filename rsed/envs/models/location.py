@@ -6,13 +6,15 @@ from functools import partial
 from typing import Callable, NamedTuple
 
 import distrax
-import jax.numpy as jnp
-from distrax import Block, ScalarAffine
+from distrax import Block
+from distrax import ScalarAffine
 from jax import Array
+import jax.numpy as jnp
 
-from rsed.envs.models.linear import GaussianPrior
+from rsed.envs.models.pendulum import GaussianPrior
 from rsed.inference.utils import systematic_resampling
-from rsed.types import Kernel, PRNGKey
+from rsed.types import Kernel
+from rsed.types import PRNGKey
 
 _DESIGN_SHIFT = 0.0
 _DESIGN_SCALE = 4.0
@@ -53,12 +55,15 @@ class LocationLikelihood(NamedTuple):
     def _intensity(self, theta: Array, design: Array) -> Array:
         u = self._bijector().forward(design)
         sources = theta.reshape(self.num_sources, self.design_dim)
-        sq_dist = jnp.sum((sources - u)**2, axis=-1)
+        sq_dist = jnp.sum((sources - u) ** 2, axis=-1)
         return self.base + jnp.sum(self.amplitude / (self.smoothing + sq_dist))
 
     def _dist(self, theta: Array, obs: Array, design: Array) -> distrax.Normal:
         log_mu = jnp.log(self._intensity(theta, design))
         return distrax.Normal(loc=log_mu, scale=self.noise_scale)
+
+    def init(self, rng_key: PRNGKey) -> Array:
+        return jnp.zeros(1)
 
     @partial(jnp.vectorize, signature="(k),(p),(o),(d)->(o)", excluded={0})
     def sample(self, rng_key: PRNGKey, theta: Array, obs: Array, design: Array) -> Array:
@@ -83,7 +88,6 @@ def create_location_ssm(num_time_steps: int = 10):
     return SSM(
         likelihood=LocationLikelihood(),
         prior=GaussianPrior(mean=_DEFAULT_PRIOR_MEAN, cov=_DEFAULT_PRIOR_COV),
-        init_obs=jnp.zeros(1),
         num_time_steps=num_time_steps,
     )
 
@@ -116,7 +120,6 @@ def create_location_bamdp(
     return BAMDP(
         dynamics=dynamics,
         reward_fn=reward_fn,
-        init_obs=jnp.zeros(1),
         num_time_steps=num_time_steps,
         normalizer=normalizer,
     )

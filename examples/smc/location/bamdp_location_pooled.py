@@ -4,17 +4,22 @@ Score-climbing deep-set history policy for the location-finding BA-MDP.
 
 import argparse
 
-import jax
-import jax.numpy as jnp
-import matplotlib.pyplot as plt
 from distrax import Block
 from flax import nnx
+import jax
 from jax import random
+import jax.numpy as jnp
+import matplotlib.pyplot as plt
 
-from rsed.bamdp.smc import score_climbing, smc_for_bamdp
+from rsed.bamdp.smc import score_climbing
+from rsed.bamdp.smc import smc_for_bamdp
 from rsed.envs import create_location_bamdp
-from rsed.inference.rwmh import create_random_walk_kernel, make_cov_proposal
-from rsed.policy import GaussDecoder, PooledGaussPolicy, PooledHistoryEncoder, Tanh
+from rsed.inference.rwmh import create_random_walk_kernel
+from rsed.inference.rwmh import make_cov_proposal
+from rsed.policy import GaussDecoder
+from rsed.policy import PooledGaussPolicy
+from rsed.policy import PooledHistoryEncoder
+from rsed.policy import Tanh
 
 # jax.config.update("jax_enable_x64", True)
 
@@ -93,7 +98,6 @@ def main():
             num_particles=args.num_eval_episodes,
             alpha=args.alpha,
             policy=policy,
-            init_obs=env.init_obs,
             dynamics=env.dynamics,
             reward_fn=env.reward_fn,
             slew_rate=0.0,
@@ -119,7 +123,6 @@ def main():
         num_particles=args.num_history_particles,
         alpha=args.alpha,
         policy=policy,
-        init_obs=env.init_obs,
         dynamics=env.dynamics,
         reward_fn=env.reward_fn,
         slew_rate=args.slew_rate,

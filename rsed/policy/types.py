@@ -6,7 +6,8 @@ from typing import Any, Protocol, runtime_checkable
 
 from jax import Array
 
-from rsed.types import PRNGKey, SMCBelief
+from rsed.types import PRNGKey
+from rsed.types import SMCBelief
 
 
 @runtime_checkable
@@ -83,6 +84,63 @@ class RecurrentPolicy(Protocol):
         observations: Array,
         designs: Array,
     ) -> Array: ...
+
+
+@runtime_checkable
+class PooledPolicy(Protocol):
+    r"""Permutation-invariant deep-set design policy
+    $\pi_\phi(\xi_t \mid \{(\xi_k, x_{k+1})\}_{k<t})$.
+
+    Stateless across timesteps: the policy reads the full cached history at
+    every call rather than maintaining a recurrent carry. The ``mask``
+    selects which ``(design, observation)`` pairs are valid (1.0) vs
+    padding (0.0). Sampling/scoring methods return a leading ``None`` slot
+    in their tuples to mirror the ``RecurrentPolicy`` carry interface.
+    """
+
+    dim: int
+
+    def reset(self, batch_size: int) -> None: ...
+
+    def encode(
+        self,
+        observations: Array,
+        designs: Array,
+        mask: Array,
+    ) -> Array: ...
+
+    def sample(
+        self,
+        rng_key: PRNGKey,
+        observations: Array,
+        designs: Array,
+        mask: Array,
+    ) -> tuple[None, Array, Array]: ...
+
+    def log_prob(
+        self,
+        next_design: Array,
+        observations: Array,
+        designs: Array,
+        mask: Array,
+    ) -> Array: ...
+
+    def sample_and_log_prob(
+        self,
+        rng_key: PRNGKey,
+        observations: Array,
+        designs: Array,
+        mask: Array,
+    ) -> tuple[None, Array, Array, Array]: ...
+
+    def mean(
+        self,
+        observations: Array,
+        designs: Array,
+        mask: Array,
+    ) -> tuple[None, Array]: ...
+
+    def entropy(self) -> Array: ...
 
 
 @runtime_checkable

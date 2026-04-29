@@ -1,4 +1,4 @@
-"""Linear-Gaussian generative model with affine design transform."""
+"""Damped pendulum generative model: linear-in-θ Gaussian transitions over (q, dq) with an affine-mapped torque control."""
 
 from __future__ import annotations
 
@@ -6,12 +6,19 @@ from functools import partial
 from typing import Callable, NamedTuple
 
 import distrax
-import jax.numpy as jnp
-from distrax import Block, MultivariateNormalDiag, ScalarAffine
+from distrax import Block
+from distrax import MultivariateNormalDiag
+from distrax import ScalarAffine
 from jax import Array
+import jax.numpy as jnp
 
 from rsed.inference.utils import systematic_resampling
-from rsed.types import KalmanBelief, Kernel, PRNGKey
+from rsed.types import KalmanBelief
+from rsed.types import Kernel
+from rsed.types import PRNGKey
+
+_DESIGN_SHIFT = 0.0
+_DESIGN_SCALE = 1.0
 
 
 class GaussianPrior(NamedTuple):
@@ -36,17 +43,15 @@ class GaussianPrior(NamedTuple):
         return KalmanBelief(mean=self.mean, cov=self.cov)
 
 
-class LinearGaussianLikelihood(NamedTuple):
+class PendulumLikelihood(NamedTuple):
     obs_dim: int = 2
     design_dim: int = 1
     param_dim: int = 3
     step_size: float = 0.05
     noise_scale: float = 0.1
-    design_shift: float = 0.0
-    design_scale: float = 1.0
 
     def _bijector(self):
-        return Block(ScalarAffine(shift=self.design_shift, scale=self.design_scale), ndims=1)
+        return Block(ScalarAffine(shift=_DESIGN_SHIFT, scale=_DESIGN_SCALE), ndims=1)
 
     def _feature(self, obs: Array, design: Array) -> Array:
         q, dq = obs
@@ -64,6 +69,9 @@ class LinearGaussianLikelihood(NamedTuple):
     def _dist(self, theta: Array, obs: Array, design: Array) -> MultivariateNormalDiag:
         loc = obs + self._drift(theta, obs, design)
         return MultivariateNormalDiag(loc=loc, scale_diag=self._noise_std())
+
+    def init(self, rng_key: PRNGKey) -> Array:
+        return jnp.zeros(2)
 
     @partial(jnp.vectorize, signature="(k),(p),(o),(d)->(o)", excluded={0})
     def sample(self, rng_key: PRNGKey, theta: Array, obs: Array, design: Array) -> Array:
@@ -90,21 +98,20 @@ _DEFAULT_GOAL_COST = jnp.array([1.0, 0.1])
 _DEFAULT_DESIGN_COST = jnp.array([1e-3])
 
 
-def create_linear_ssm(num_time_steps: int = 50):
+def create_pendulum_ssm(num_time_steps: int = 50):
     from rsed.envs.types import SSM
 
     return SSM(
-        likelihood=LinearGaussianLikelihood(design_scale=1.0),
+        likelihood=PendulumLikelihood(),
         prior=GaussianPrior(
             mean=_DEFAULT_PRIOR_MEAN,
             cov=jnp.diag(_DEFAULT_PRIOR_SCALE**2),
         ),
-        init_obs=jnp.zeros(2),
         num_time_steps=num_time_steps,
     )
 
 
-def create_linear_mdp(
+def create_pendulum_mdp(
     theta: Array,
     num_time_steps: int = 100,
     goal: Array = _DEFAULT_GOAL,
@@ -115,19 +122,18 @@ def create_linear_mdp(
     from rsed.envs.rewards import quadratic_reward
     from rsed.envs.types import MDP
 
-    likelihood = LinearGaussianLikelihood(design_scale=2.5)
+    likelihood = PendulumLikelihood()
     dynamics = ParametricDynamics(likelihood=likelihood, theta=theta)
     reward_fn = quadratic_reward(goal=goal, goal_cost=goal_cost, design_cost=design_cost)
 
     return MDP(
         dynamics=dynamics,
         reward_fn=reward_fn,
-        init_obs=jnp.zeros(2),
         num_time_steps=num_time_steps,
     )
 
 
-def create_linear_bamdp(
+def create_pendulum_bamdp(
     kernel: Kernel,
     num_time_steps: int = 50,
     num_particles: int = 128,
@@ -138,7 +144,7 @@ def create_linear_bamdp(
     from rsed.envs.rewards import robust_info_gain_reward
     from rsed.envs.types import BAMDP
 
-    likelihood = LinearGaussianLikelihood()
+    likelihood = PendulumLikelihood()
     prior = GaussianPrior(
         mean=_DEFAULT_PRIOR_MEAN,
         cov=jnp.diag(_DEFAULT_PRIOR_SCALE**2),
@@ -156,17 +162,16 @@ def create_linear_bamdp(
     return BAMDP(
         dynamics=dynamics,
         reward_fn=reward_fn,
-        init_obs=jnp.zeros(2),
         num_time_steps=num_time_steps,
     )
 
 
-def create_linear_kalman_bamdp(num_time_steps: int = 50):
+def create_pendulum_kalman_bamdp(num_time_steps: int = 50):
     from rsed.envs.dynamics import KalmanBeliefDynamics
     from rsed.envs.rewards import kalman_robust_info_gain_reward
     from rsed.envs.types import BAMDP
 
-    likelihood = LinearGaussianLikelihood(design_scale=1.0)
+    likelihood = PendulumLikelihood()
     prior = GaussianPrior(
         mean=_DEFAULT_PRIOR_MEAN,
         cov=jnp.diag(_DEFAULT_PRIOR_SCALE**2),
@@ -177,6 +182,5 @@ def create_linear_kalman_bamdp(num_time_steps: int = 50):
     return BAMDP(
         dynamics=dynamics,
         reward_fn=reward_fn,
-        init_obs=jnp.zeros(2),
         num_time_steps=num_time_steps,
     )

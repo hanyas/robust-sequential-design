@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-import math
 from functools import partial
+import math
 
 import jax
+from jax import Array
+from jax import random
 import jax.numpy as jnp
-from jax import Array, random
 
 from rsed.inference.types import Particles
-from rsed.types import PRNGKey, SMCBelief
+from rsed.types import PRNGKey
+from rsed.types import SMCBelief
 
 
 @partial(jax.jit, static_argnames=("data_size", "batch_size", "skip_last"))
@@ -98,7 +100,7 @@ def flatten_belief_triples(
 
 
 @jax.jit
-def flatten_set_triples(
+def flatten_pooled_triples(
     traced_particles: Particles,
 ) -> tuple[Array, Array, Array, Array]:
     r"""Build aligned ``(T * N)`` decision-triple arrays for set-policy training.

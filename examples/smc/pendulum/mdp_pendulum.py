@@ -4,15 +4,19 @@ Score-climbing control of the linear MDP.
 
 import argparse
 
-import jax.numpy as jnp
-import matplotlib.pyplot as plt
 from distrax import Block
 from flax import nnx
 from jax import random
+import jax.numpy as jnp
+import matplotlib.pyplot as plt
 
-from rsed.envs import create_linear_mdp
-from rsed.mdp.smc import score_climbing, smc_for_mdp
-from rsed.policy import GaussDecoder, HistoryEncoder, RecurrentGaussPolicy, Tanh
+from rsed.envs import create_pendulum_mdp
+from rsed.mdp.smc import score_climbing
+from rsed.mdp.smc import smc_for_mdp
+from rsed.policy import GaussDecoder
+from rsed.policy import GruHistoryEncoder
+from rsed.policy import RecurrentGaussPolicy
+from rsed.policy import Tanh
 
 
 def plot_trajectories(observations, designs):
@@ -64,11 +68,11 @@ def main():
     args = p.parse_args()
 
     TRUE_THETA = jnp.array([14.7, 0.0, 3.0])
-    mdp = create_linear_mdp(theta=TRUE_THETA, num_time_steps=args.num_time_steps)
+    mdp = create_pendulum_mdp(theta=TRUE_THETA, num_time_steps=args.num_time_steps)
 
     rngs = nnx.Rngs(args.seed)
 
-    encoder = HistoryEncoder(
+    encoder = GruHistoryEncoder(
         obs_dim=mdp.obs_dim,
         design_dim=mdp.design_dim,
         hidden_dim=args.encoder_hidden,
@@ -96,7 +100,6 @@ def main():
             num_time_steps=mdp.num_time_steps,
             num_particles=args.num_eval_rollouts,
             policy=policy,
-            init_obs=mdp.init_obs,
             dynamics=mdp.dynamics,
             reward_fn=mdp.reward_fn,
             temperature=args.temperature,
@@ -119,7 +122,6 @@ def main():
         num_time_steps=mdp.num_time_steps,
         num_particles=args.num_particles,
         policy=policy,
-        init_obs=mdp.init_obs,
         dynamics=mdp.dynamics,
         reward_fn=mdp.reward_fn,
         temperature=args.temperature,
@@ -140,7 +142,6 @@ def main():
         num_time_steps=mdp.num_time_steps,
         num_particles=args.num_eval_rollouts,
         policy=policy,
-        init_obs=mdp.init_obs,
         dynamics=mdp.dynamics,
         reward_fn=mdp.reward_fn,
         temperature=args.temperature,

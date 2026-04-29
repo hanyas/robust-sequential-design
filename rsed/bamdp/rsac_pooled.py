@@ -95,7 +95,6 @@ def rollout_policy(
     policy: PooledGaussPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
-    init_obs: Array,
     num_sim_envs: int,
     num_time_steps: int,
     stochastic: bool = True,
@@ -179,16 +178,17 @@ def rollout_policy(
         )
         return next_state, transition
 
-    obs_dim = init_obs.shape[-1]
     design_dim = policy.dim
+
+    rng_key, belief_init_key, init_subkey, scan_key = random.split(rng_key, 4)
+    init_keys = random.split(init_subkey, num_sim_envs)
+    init_obs = jax.vmap(dynamics.likelihood.init)(init_keys)
+    obs_dim = init_obs.shape[-1]
 
     designs = jnp.zeros((num_sim_envs, num_time_steps, design_dim))
     observations = jnp.zeros((num_sim_envs, num_time_steps + 1, obs_dim))
+    observations = observations.at[:, 0].set(init_obs)
 
-    init_obs_batch = jnp.broadcast_to(init_obs, (num_sim_envs, obs_dim))
-    observations = observations.at[:, 0].set(init_obs_batch)
-
-    rng_key, belief_init_key, scan_key = random.split(rng_key, 3)
     belief_keys = random.split(belief_init_key, num_sim_envs)
     belief = jax.vmap(dynamics.init_belief)(belief_keys)
 
@@ -510,7 +510,6 @@ def update_target(
 
 def actor_critic(
     rng_key: PRNGKey,
-    init_obs: Array,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     policy: PooledGaussPolicy,
@@ -553,8 +552,6 @@ def actor_critic(
             Random key.
         num_time_steps: int
             Episode horizon ``T``.
-        init_obs: Array
-            Initial observation, shape ``(obs_dim,)``.
         dynamics: BeliefDynamics
             Belief-conditioned transition.
         reward_fn: BAMDPReward
@@ -647,7 +644,6 @@ def actor_critic(
             policy=policy,
             dynamics=dynamics,
             reward_fn=reward_fn,
-            init_obs=init_obs,
             num_sim_envs=num_sim_envs,
             num_time_steps=num_time_steps,
         )
@@ -665,7 +661,6 @@ def actor_critic(
             policy=policy,
             dynamics=dynamics,
             reward_fn=reward_fn,
-            init_obs=init_obs,
             num_sim_envs=num_sim_envs,
             num_time_steps=num_time_steps,
         )

@@ -3,13 +3,19 @@ from __future__ import annotations
 from typing import Callable
 
 import jax
-import jax.numpy as jnp
 from jax import Array
+import jax.numpy as jnp
 
-from rsed.types import KalmanBelief, GaussianLikelihood, Likelihood, Prior, PRNGKey, SMCBelief
+from rsed.types import GaussianLikelihood
+from rsed.types import KalmanBelief
+from rsed.types import Likelihood
+from rsed.types import Prior
+from rsed.types import PRNGKey
+from rsed.types import SMCBelief
 from rsed.utils import tree_take
 
-from .utils import effective_sample_size, normalize_log_weights
+from .utils import effective_sample_size
+from .utils import normalize_log_weights
 
 
 def initialize_smc_belief(
@@ -121,9 +127,8 @@ def update_smc_belief(
         SMCBelief
             Updated belief with reweighted particles.
     """
-    log_likelihoods = jax.vmap(lambda theta: likelihood.log_prob(next_observation, theta, observation, design))(
-        belief.particles
-    )
+    _log_prob_fn = lambda theta: likelihood.log_prob(next_observation, theta, observation, design)
+    log_likelihoods = jax.vmap(_log_prob_fn)(belief.particles)
 
     raw_log_weights = belief.log_weights + alpha * log_likelihoods
     log_weights, weights = normalize_log_weights(raw_log_weights)
@@ -217,10 +222,13 @@ def nominal_kalman_belief(belief: KalmanBelief, prior, alpha: float) -> KalmanBe
     """
     prior_prec = jnp.linalg.inv(prior.cov)
     alpha_prec = jnp.linalg.inv(belief.cov)
+
     nominal_prec = prior_prec + (alpha_prec - prior_prec) / alpha
     nominal_cov = jnp.linalg.inv(nominal_prec)
+
     prior_info = prior_prec @ prior.mean
     alpha_info = alpha_prec @ belief.mean
+
     nominal_info = prior_info + (alpha_info - prior_info) / alpha
     nominal_mean = nominal_cov @ nominal_info
     return KalmanBelief(mean=nominal_mean, cov=nominal_cov)

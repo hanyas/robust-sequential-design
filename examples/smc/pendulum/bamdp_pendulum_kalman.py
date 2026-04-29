@@ -5,16 +5,20 @@ Kalman belief updates.
 
 import argparse
 
-import jax
-import jax.numpy as jnp
-import matplotlib.pyplot as plt
 from distrax import Block
 from flax import nnx
+import jax
 from jax import random
+import jax.numpy as jnp
+import matplotlib.pyplot as plt
 
-from rsed.bamdp.smc import score_climbing, smc_for_bamdp
-from rsed.envs import create_linear_kalman_bamdp, create_linear_mdp, create_linear_ssm
-from rsed.policy import GaussDecoder, HistoryEncoder, RecurrentGaussPolicy, Tanh
+from rsed.bamdp.smc import score_climbing
+from rsed.bamdp.smc import smc_for_bamdp
+from rsed.envs import create_pendulum_kalman_bamdp
+from rsed.policy import GaussDecoder
+from rsed.policy import GruHistoryEncoder
+from rsed.policy import RecurrentGaussPolicy
+from rsed.policy import Tanh
 
 # jax.config.update("jax_enable_x64", True)
 
@@ -44,12 +48,10 @@ def main():
 
     args = p.parse_args()
 
-    ssm = create_linear_ssm(num_time_steps=args.num_time_steps)
-    env = create_linear_kalman_bamdp(num_time_steps=ssm.num_time_steps)
+    env = create_pendulum_kalman_bamdp(num_time_steps=args.num_time_steps)
 
     rngs = nnx.Rngs(args.seed)
-
-    encoder = HistoryEncoder(
+    encoder = GruHistoryEncoder(
         obs_dim=env.obs_dim,
         design_dim=env.design_dim,
         hidden_dim=args.encoder_hidden,
@@ -78,7 +80,6 @@ def main():
             num_particles=args.num_eval_episodes,
             alpha=args.alpha,
             policy=policy,
-            init_obs=env.init_obs,
             dynamics=env.dynamics,
             reward_fn=env.reward_fn,
             slew_rate=0.0,
@@ -100,7 +101,6 @@ def main():
     rng_key, sub_key = random.split(rng_key)
     policy = score_climbing(
         rng_key=sub_key,
-        init_obs=env.init_obs,
         dynamics=env.dynamics,
         reward_fn=env.reward_fn,
         alpha=args.alpha,

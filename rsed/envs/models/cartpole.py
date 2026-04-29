@@ -6,12 +6,20 @@ from functools import partial
 from typing import Callable, NamedTuple
 
 import distrax
-import jax.numpy as jnp
-from distrax import Block, Lambda, MultivariateNormalDiag, ScalarAffine, Transformed
+from distrax import Block
+from distrax import Lambda
+from distrax import MultivariateNormalDiag
+from distrax import ScalarAffine
+from distrax import Transformed
 from jax import Array
+import jax.numpy as jnp
 
 from rsed.inference.utils import systematic_resampling
-from rsed.types import Kernel, PRNGKey
+from rsed.types import Kernel
+from rsed.types import PRNGKey
+
+_DESIGN_SHIFT = 0.0
+_DESIGN_SCALE = 5.0
 
 
 class LogNormalPrior(NamedTuple):
@@ -45,11 +53,9 @@ class CartpoleLikelihood(NamedTuple):
     param_dim: int = 3
     step_size: float = 0.05
     noise_scale: float = 0.1
-    design_shift: float = 0.0
-    design_scale: float = 5.0
 
     def _bijector(self):
-        return Block(ScalarAffine(shift=self.design_shift, scale=self.design_scale), ndims=1)
+        return Block(ScalarAffine(shift=_DESIGN_SHIFT, scale=_DESIGN_SCALE), ndims=1)
 
     def _drift(self, theta: Array, obs: Array, design: Array) -> Array:
         s, q, ds, dq = obs
@@ -87,6 +93,9 @@ class CartpoleLikelihood(NamedTuple):
         loc = obs + self._drift(theta, obs, design)
         return MultivariateNormalDiag(loc=loc, scale_diag=self._noise_std())
 
+    def init(self, rng_key: PRNGKey) -> Array:
+        return jnp.zeros(4)
+
     @partial(jnp.vectorize, signature="(k),(p),(o),(d)->(o)", excluded={0})
     def sample(self, rng_key: PRNGKey, theta: Array, obs: Array, design: Array) -> Array:
         return self._dist(theta, obs, design).sample(seed=rng_key)
@@ -109,7 +118,6 @@ def create_cartpole_ssm(num_time_steps: int = 50):
             log_mean=_DEFAULT_LOG_PRIOR_MEAN,
             log_cov=_DEFAULT_LOG_PRIOR_COV,
         ),
-        init_obs=jnp.zeros(4),
         num_time_steps=num_time_steps,
     )
 
@@ -143,6 +151,5 @@ def create_cartpole_bamdp(
     return BAMDP(
         dynamics=dynamics,
         reward_fn=reward_fn,
-        init_obs=jnp.zeros(4),
         num_time_steps=num_time_steps,
     )

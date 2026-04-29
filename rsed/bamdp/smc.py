@@ -8,21 +8,36 @@ from __future__ import annotations
 from functools import partial
 from typing import Callable
 
+from flax import nnx
 import jax
+from jax import Array
+from jax import random
 import jax.numpy as jnp
 import optax
-from flax import nnx
-from jax import Array, random
-from optax import losses
 
-from rsed.inference.types import Cache, History, Particles
-from rsed.inference.utils import effective_sample_size, normalize_log_weights, systematic_resampling
-from rsed.policy import train_gauss_belief_policy, train_gauss_recurrent_policy
+from rsed.inference.types import Cache
+from rsed.inference.types import History
+from rsed.inference.types import Particles
+from rsed.inference.utils import effective_sample_size
+from rsed.inference.utils import normalize_log_weights
+from rsed.inference.utils import systematic_resampling
+from rsed.policy import train_belief_gauss_policy
+from rsed.policy import train_pooled_gauss_policy
+from rsed.policy import train_recurrent_gauss_policy
 from rsed.policy.belief import BeliefGaussPolicy
+from rsed.policy.pooled import PooledGaussPolicy
 from rsed.policy.types import RecurrentPolicy
-from rsed.policy.utils import batch_data, flatten_decision_triples
-from rsed.types import BAMDPReward, Belief, BeliefDynamics, PRNGKey, SMCBelief
-from rsed.utils import append_tree, prepend_tree, tree_take
+from rsed.policy.utils import batch_data
+from rsed.policy.utils import flatten_belief_triples
+from rsed.policy.utils import flatten_pooled_triples
+from rsed.types import BAMDPReward
+from rsed.types import Belief
+from rsed.types import BeliefDynamics
+from rsed.types import PRNGKey
+from rsed.types import SMCBelief
+from rsed.utils import append_tree
+from rsed.utils import prepend_tree
+from rsed.utils import tree_take
 
 
 def resample_history(
@@ -54,10 +69,12 @@ def resample_history(
 
     def do_resample(current: History) -> History:
         indices = resample_fn(rng_key, current.weights)
+        weights = jnp.ones(num_particles) / num_particles
+        log_weights = jnp.log(weights)
         return current._replace(
             particles=tree_take(current.particles, indices),
-            log_weights=jnp.full((num_particles,), -jnp.log(num_particles)),
-            weights=jnp.ones(num_particles) / num_particles,
+            log_weights=log_weights,
+            weights=weights,
             ancestors=indices,
         )
 
@@ -78,6 +95,7 @@ def smc_step(
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     slew_rate: float,
+    entropy_mult: float,
     ess_threshold: float,
     resample_fn: Callable,
     stochastic: bool,
@@ -106,13 +124,17 @@ def smc_step(
         policy: RecurrentPolicy
             Recurrent design policy.
         reward_fn: BAMDPReward
-            ``reward_fn(next_obs, belief, obs, design) -> g_t^alpha``.
+            ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t^alpha``.
         alpha: float
             Robustness parameter in (0, 1). The per-step log-potential
             is ``log Psi_t = risk_param * g_t^alpha`` with
             ``risk_param = (alpha - 1) / alpha``.
         slew_rate: float
             Penalty on design changes.
+        entropy_mult: float
+            Per-step entropy bonus weight. Adds ``-entropy_mult * log_prob``
+            to the log-weight increment when ``stochastic=True``; ignored
+            otherwise.
         ess_threshold: float
             ESS threshold for history resampling. ``0.0`` disables resampling.
         resample_fn: Callable
@@ -143,67 +165,73 @@ def smc_step(
 
     belief = tree_take(belief, ancestors)
     cache = Cache(
-        observations=cache.observations[:, ancestors],
-        designs=cache.designs[:, ancestors],
+        observations=cache.observations[ancestors],
+        designs=cache.designs[ancestors],
     )
 
     rng_key, sub_key = random.split(rng_key)
     if isinstance(policy, BeliefGaussPolicy):
-        next_carry, design_sample, design_mean = policy.sample(
+        next_carry, design_sample, log_probs, design_mean = policy.sample_and_log_prob(
             rng_key=sub_key,
             belief=belief,
             observation=particles.observations,
         )
+    elif isinstance(policy, PooledGaussPolicy):
+        mask = (jnp.arange(cache.designs.shape[-2]) < (time_index - 1)).astype(cache.designs.dtype)
+        next_carry, design_sample, log_probs, design_mean = policy.sample_and_log_prob(
+            rng_key=sub_key,
+            observations=cache.observations,
+            designs=cache.designs,
+            mask=mask,
+        )
     else:
-        next_carry, design_sample, design_mean = policy.sample(
+        next_carry, design_sample, log_probs, design_mean = policy.sample_and_log_prob(
             rng_key=sub_key,
             carry=particles.carry,
             observation=particles.observations,
             design=particles.designs,
         )
     designs = jax.lax.select(stochastic, design_sample, design_mean)
+    log_probs = jax.lax.select(stochastic, log_probs, jnp.zeros_like(log_probs))
 
     rng_key, sub_key = random.split(rng_key)
     pred_keys = random.split(sub_key, num_particles)
     next_observations = dynamics.sample(
-        pred_keys,
-        alpha,
-        belief,
-        particles.observations,
-        designs,
+        rng_key=pred_keys,
+        alpha=alpha,
+        belief=belief,
+        observation=particles.observations,
+        design=designs,
     )
 
     rewards = reward_fn(
-        next_observations,
-        alpha,
-        belief,
-        particles.observations,
-        designs,
+        alpha=alpha,
+        next_observation=next_observations,
+        belief=belief,
+        observation=particles.observations,
+        design=designs,
     )
     slew = jax.vmap(jnp.dot)(designs - particles.designs, designs - particles.designs)
 
-    log_w_inc = risk_param * rewards - slew_rate * slew
+    log_w_inc = risk_param * rewards - slew_rate * slew - entropy_mult * log_probs
     log_evidence_inc = jax.nn.logsumexp(history.log_weights + log_w_inc) - jax.nn.logsumexp(history.log_weights)
     next_log_weights, next_weights = normalize_log_weights(history.log_weights + log_w_inc)
 
     next_cache = Cache(
-        observations=cache.observations.at[time_index].set(next_observations),
-        designs=cache.designs.at[time_index - 1].set(designs),
+        observations=cache.observations.at[:, time_index].set(next_observations),
+        designs=cache.designs.at[:, time_index - 1].set(designs),
     )
 
     rng_key, sub_key = random.split(rng_key)
     update_keys = random.split(sub_key, num_particles)
 
-    per_particle_obs = jnp.transpose(next_cache.observations, (1, 0, 2))
-    per_particle_designs = jnp.transpose(next_cache.designs, (1, 0, 2))
-
     next_belief = dynamics.update_belief(
-        update_keys,
-        alpha,
-        belief,
-        per_particle_obs,
-        per_particle_designs,
-        time_index,
+        rng_key=update_keys,
+        alpha=alpha,
+        belief=belief,
+        observations=next_cache.observations,
+        designs=next_cache.designs,
+        time_index=time_index,
     )
     next_particles = Particles(
         carry=next_carry,
@@ -236,10 +264,10 @@ def smc_for_bamdp(
     num_particles: int,
     alpha: float,
     policy: RecurrentPolicy,
-    init_obs: Array,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     slew_rate: float = 0.0,
+    entropy_mult: float = 0.2,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
     stochastic: bool = True,
@@ -256,13 +284,11 @@ def smc_for_bamdp(
     Args:
         rng_key: PRNGKey
             Random key.
-        init_obs: Array
-            Initial observation $x_0$.
         dynamics: BeliefDynamics
             Belief-conditioned transition object (``sample`` /
             ``init_belief`` / ``update_belief``).
         reward_fn: BAMDPReward
-            ``reward_fn(next_obs, belief, obs, design) -> g_t^alpha``.
+            ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t^alpha``.
         alpha: float
             Robustness parameter in (0, 1).
         num_time_steps: int
@@ -273,6 +299,10 @@ def smc_for_bamdp(
             Recurrent design policy (frozen during the sweep).
         slew_rate: float
             Penalty on design changes.
+        entropy_mult: float
+            Per-step entropy bonus weight. Adds ``-entropy_mult * log_prob``
+            to the log-weight increment when ``stochastic=True``; ignored
+            otherwise. Pass ``0.0`` for unbiased evaluation.
         ess_threshold: float
             ESS threshold for history resampling. ``0.0`` disables resampling.
         resample_fn: Callable
@@ -288,14 +318,15 @@ def smc_for_bamdp(
             log-evidence estimate.
     """
     design_dim = policy.dim
-    obs_dim = init_obs.shape[-1]
 
-    rng_key, sub_key = random.split(rng_key)
-    belief_keys = random.split(sub_key, num_particles)
+    rng_key, belief_subkey, init_subkey = random.split(rng_key, 3)
+    belief_keys = random.split(belief_subkey, num_particles)
     init_belief = jax.vmap(dynamics.init_belief)(belief_keys)
 
     init_carry = policy.reset(num_particles)
-    init_obs = jnp.broadcast_to(init_obs, (num_particles, *init_obs.shape))
+    init_keys = random.split(init_subkey, num_particles)
+    init_obs = jax.vmap(dynamics.likelihood.init)(init_keys)
+    obs_dim = init_obs.shape[-1]
     init_designs = jnp.zeros((num_particles, policy.dim))
 
     init_particles = Particles(
@@ -311,9 +342,9 @@ def smc_for_bamdp(
         rewards=jnp.zeros(num_particles),
     )
 
-    design_cache = jnp.zeros((num_time_steps, num_particles, design_dim))
-    observation_cache = jnp.zeros((num_time_steps + 1, num_particles, obs_dim))
-    observation_cache = observation_cache.at[0].set(init_obs)
+    design_cache = jnp.zeros((num_particles, num_time_steps, design_dim))
+    observation_cache = jnp.zeros((num_particles, num_time_steps + 1, obs_dim))
+    observation_cache = observation_cache.at[:, 0].set(init_obs)
     init_cache = Cache(
         observations=observation_cache,
         designs=design_cache,
@@ -332,6 +363,7 @@ def smc_for_bamdp(
             dynamics=dynamics,
             reward_fn=reward_fn,
             slew_rate=slew_rate,
+            entropy_mult=entropy_mult,
             ess_threshold=ess_threshold,
             resample_fn=resample_fn,
             stochastic=stochastic,
@@ -342,14 +374,14 @@ def smc_for_bamdp(
     keys = random.split(rng_key, num_time_steps)
     time_indices = jnp.arange(1, num_time_steps + 1, dtype=jnp.int32)
 
-    (_, _, final_belief), (all_history, all_beliefs, log_evidence_steps) = jax.lax.scan(
+    (_, _, last_belief), (all_history, all_beliefs, log_evidence_steps) = jax.lax.scan(
         f=smc_loop,
         init=(init_history, init_cache, init_belief),
         xs=(keys, time_indices),
     )
 
     history = prepend_tree(init_history, all_history)
-    beliefs = append_tree(all_beliefs, final_belief)
+    beliefs = append_tree(all_beliefs, last_belief)
     log_evidence = jnp.sum(log_evidence_steps)
     return history, beliefs, log_evidence
 
@@ -423,12 +455,12 @@ def score_climbing(
     num_particles: int,
     alpha: float,
     policy: RecurrentPolicy,
-    init_obs: Array,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     slew_rate: float,
     num_epochs: int,
     batch_size: int,
+    entropy_mult: float = 0.0,
     learning_rate: float = 3e-4,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
@@ -442,12 +474,10 @@ def score_climbing(
     Args:
         rng_key: PRNGKey
             Random key.
-        init_obs: Array
-            Initial observation $x_0$.
         dynamics: BeliefDynamics
             Belief-conditioned transition object.
         reward_fn: BAMDPReward
-            ``reward_fn(next_obs, belief, obs, design) -> g_t^alpha``.
+            ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t^alpha``.
         alpha: float
             Robustness parameter in (0, 1).
         num_time_steps: int
@@ -464,6 +494,8 @@ def score_climbing(
             Mini-batch size for M-step gradient updates.
         learning_rate: float
             Adam learning rate used for the M-step.
+        entropy_mult: float
+            Per-step entropy bonus weight passed to the E-step SMC sweep.
         ess_threshold: float
             ESS threshold for resampling.
         resample_fn: Callable
@@ -490,10 +522,10 @@ def score_climbing(
             num_particles=num_particles,
             alpha=alpha,
             policy=policy,
-            init_obs=init_obs,
             dynamics=dynamics,
             reward_fn=reward_fn,
             slew_rate=slew_rate,
+            entropy_mult=entropy_mult,
             ess_threshold=ess_threshold,
             resample_fn=resample_fn,
             stochastic=True,
@@ -508,7 +540,7 @@ def score_climbing(
         )
 
         if isinstance(policy, BeliefGaussPolicy):
-            flat_designs, flat_observations, flat_beliefs = flatten_decision_triples(
+            flat_designs, flat_observations, flat_beliefs = flatten_belief_triples(
                 traced_particles=traced_particles,
                 traced_beliefs=traced_beliefs,
             )
@@ -521,12 +553,33 @@ def score_climbing(
                 beliefs = jax.tree.map(lambda x: x[batch_idx, ...], flat_beliefs)
                 designs = jax.tree.map(lambda x: x[batch_idx, ...], flat_designs)
                 observations = jax.tree.map(lambda x: x[batch_idx, ...], flat_observations)
-                loss = train_gauss_belief_policy(
+                loss = train_belief_gauss_policy(
                     policy=policy,
                     optimizer=optimizer,
                     designs=designs,
                     beliefs=beliefs,
                     observations=observations,
+                    sign=sign,
+                )
+                losses.append(loss)
+        elif isinstance(policy, PooledGaussPolicy):
+            flat_obs, flat_designs, flat_time, flat_targets = flatten_pooled_triples(
+                traced_particles=traced_particles,
+            )
+            num_triples = flat_targets.shape[0]
+            flat_masks = (jnp.arange(flat_designs.shape[-2]) < (flat_time[..., None] - 1)).astype(flat_designs.dtype)
+
+            losses = []
+            rng_key, sub_key = random.split(rng_key)
+            batch_indices = batch_data(sub_key, num_triples, batch_size)
+            for batch_idx in batch_indices:
+                loss = train_pooled_gauss_policy(
+                    policy=policy,
+                    optimizer=optimizer,
+                    observations=flat_obs[batch_idx],
+                    designs=flat_designs[batch_idx],
+                    masks=flat_masks[batch_idx],
+                    targets=flat_targets[batch_idx],
                     sign=sign,
                 )
                 losses.append(loss)
@@ -537,7 +590,7 @@ def score_climbing(
             for batch_idx in batch_indices:
                 designs = jax.tree.map(lambda x: x[:, batch_idx], traced_particles.designs)
                 observations = jax.tree.map(lambda x: x[:, batch_idx], traced_particles.observations)
-                loss = train_gauss_recurrent_policy(
+                loss = train_recurrent_gauss_policy(
                     policy=policy,
                     optimizer=optimizer,
                     observations=observations,

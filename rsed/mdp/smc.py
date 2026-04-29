@@ -6,18 +6,27 @@ from __future__ import annotations
 
 from typing import Callable
 
+from flax import nnx
 import jax
+from jax import Array
+from jax import random
 import jax.numpy as jnp
 import optax
-from flax import nnx
-from jax import Array, random
 
-from rsed.inference.types import History, Particles
-from rsed.inference.utils import effective_sample_size, normalize_log_weights, systematic_resampling
-from rsed.policy import RecurrentGaussPolicy, train_recurrent_gauss_policy
+from rsed.inference.types import History
+from rsed.inference.types import Particles
+from rsed.inference.utils import effective_sample_size
+from rsed.inference.utils import normalize_log_weights
+from rsed.inference.utils import systematic_resampling
+from rsed.policy import RecurrentGaussPolicy
+from rsed.policy import train_recurrent_gauss_policy
 from rsed.policy.utils import batch_data
-from rsed.types import Dynamics, MDPReward, PRNGKey
-from rsed.utils import append_tree, prepend_tree, tree_take
+from rsed.types import Dynamics
+from rsed.types import MDPReward
+from rsed.types import PRNGKey
+from rsed.utils import append_tree
+from rsed.utils import prepend_tree
+from rsed.utils import tree_take
 
 
 def resample_history(
@@ -48,10 +57,12 @@ def resample_history(
 
     def do_resample(current: History) -> History:
         indices = resample_fn(rng_key, current.weights)
+        weights = jnp.ones(num_particles) / num_particles
+        log_weights = jnp.log(weights)
         return current._replace(
             particles=tree_take(current.particles, indices),
-            log_weights=jnp.zeros(num_particles),
-            weights=jnp.ones(num_particles) / num_particles,
+            log_weights=log_weights,
+            weights=weights,
             ancestors=indices,
         )
 
@@ -124,10 +135,10 @@ def smc_step(
 
     # --- propagate dynamics ---
     dyn_keys = random.split(rng_key, num_particles)
-    next_observations = dynamics.sample(dyn_keys, particles.observations, designs)
+    next_observations = dynamics.sample(rng_key=dyn_keys, observation=particles.observations, design=designs)
 
     # --- reward and weight update ---
-    rewards = reward_fn(particles.observations, designs)
+    rewards = reward_fn(observation=particles.observations, design=designs)
     next_log_weights, next_weights = normalize_log_weights(
         history.log_weights + temperature * rewards,
     )
@@ -152,7 +163,6 @@ def smc_for_mdp(
     num_time_steps: int,
     num_particles: int,
     policy: RecurrentGaussPolicy,
-    init_obs: Array,
     dynamics: Dynamics,
     reward_fn: MDPReward,
     temperature: float = 0.1,
@@ -165,8 +175,6 @@ def smc_for_mdp(
     Args:
         rng_key: PRNGKey
             Random key.
-        init_obs: Array
-            Initial observation, shape ``(obs_dim,)``.
         dynamics: Dynamics
             Sample-able transition.
         reward_fn: MDPReward
@@ -195,7 +203,9 @@ def smc_for_mdp(
             designs (T, N, action_dim), and weights/ancestors/rewards.
     """
     init_carry = policy.reset(num_particles)
-    init_obs = jnp.broadcast_to(init_obs, (num_particles, *init_obs.shape))
+    rng_key, init_subkey = random.split(rng_key)
+    init_keys = random.split(init_subkey, num_particles)
+    init_obs = jax.vmap(dynamics.likelihood.init)(init_keys)
     init_designs = jnp.zeros((num_particles, policy.dim))
 
     init_particles = Particles(
@@ -291,7 +301,6 @@ def score_climbing(
     num_time_steps: int,
     num_particles: int,
     policy: RecurrentGaussPolicy,
-    init_obs: Array,
     dynamics: Dynamics,
     reward_fn: MDPReward,
     temperature: float,
@@ -310,8 +319,6 @@ def score_climbing(
     Args:
         rng_key: PRNGKey
             Random key.
-        init_obs: Array
-            Initial observation, shape ``(obs_dim,)``.
         dynamics: Dynamics
             Sample-able transition.
         reward_fn: MDPReward
@@ -356,7 +363,6 @@ def score_climbing(
             num_time_steps=num_time_steps,
             num_particles=num_particles,
             policy=policy,
-            init_obs=init_obs,
             dynamics=dynamics,
             reward_fn=reward_fn,
             temperature=temperature,

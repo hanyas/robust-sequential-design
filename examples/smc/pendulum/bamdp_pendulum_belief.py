@@ -1,63 +1,44 @@
 """
-Score-climbing history-based policy for the linear BA-MDP.
+Score-climbing belief-conditioned policy for the linear BA-MDP.
 """
 
 import argparse
 
-import jax
-import jax.numpy as jnp
-import matplotlib.pyplot as plt
 from distrax import Block
 from flax import nnx
+import jax
 from jax import random
+import jax.numpy as jnp
+import matplotlib.pyplot as plt
 
-from rsed.bamdp.smc import score_climbing, smc_for_bamdp
-from rsed.envs import create_linear_bamdp, create_linear_ssm
-from rsed.inference.rwmh import create_random_walk_kernel, make_cov_proposal
-from rsed.policy import GaussDecoder, HistoryEncoder, RecurrentGaussPolicy, Tanh
+from rsed.bamdp.smc import score_climbing
+from rsed.bamdp.smc import smc_for_bamdp
+from rsed.envs import create_pendulum_bamdp
+from rsed.inference.rwmh import create_random_walk_kernel
+from rsed.inference.rwmh import make_cov_proposal
+from rsed.policy import BeliefGaussPolicy
+from rsed.policy import GaussDecoder
+from rsed.policy import MCBeliefEncoder
+from rsed.policy import Tanh
 
 # jax.config.update("jax_enable_x64", True)
 
 
-def plot_trajectories(observations, designs):
-    obs_dim = observations.shape[2]
-    design_dim = designs.shape[2]
-    n_rows = obs_dim + design_dim
-
-    fig, axes = plt.subplots(n_rows, 1, figsize=(8, 2.5 * n_rows), sharex=False)
-    if n_rows == 1:
-        axes = [axes]
-
-    for i in range(obs_dim):
-        axes[i].plot(observations[:, :, i].T, color="steelblue", alpha=0.4, lw=1)
-        axes[i].set_ylabel(f"state[{i}]")
-        axes[i].grid(True)
-
-    for i in range(design_dim):
-        axes[obs_dim + i].plot(designs[:, :, i].T, color="darkorange", alpha=0.4, lw=1)
-        axes[obs_dim + i].set_ylabel(f"design[{i}]")
-        axes[obs_dim + i].grid(True)
-
-    axes[-1].set_xlabel("time step")
-    fig.suptitle(f"BA-MDP history policy on true system", fontsize=10)
-    fig.tight_layout()
-    plt.show()
-
-
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--seed", type=int, default=1)
 
     p.add_argument("--num-time-steps", type=int, default=50)
     p.add_argument("--num-history-particles", type=int, default=256)
     p.add_argument("--num-belief-particles", type=int, default=128)
 
-    p.add_argument("--encoder-hidden", type=int, nargs="+", default=(256, 256))
-    p.add_argument("--encoder-cells", type=int, nargs="+", default=(64, 64))
+    p.add_argument("--encoder-hidden", type=int, default=128)
+    p.add_argument("--encoder-num-heads", type=int, default=16)
+    p.add_argument("--encoder-num-blocks", type=int, default=1)
     p.add_argument("--head-hidden", type=int, nargs="+", default=(256, 256))
     p.add_argument("--init-log-std", type=float, default=0.0)
 
-    p.add_argument("--alpha", type=float, default=9.0)
+    p.add_argument("--alpha", type=float, default=1.65)
     p.add_argument("--slew-rate", type=float, default=0.01)
     p.add_argument("--ess-threshold", type=float, default=0.75)
 
@@ -65,45 +46,51 @@ def main():
     p.add_argument("--rwmh-num-moves", type=int, default=3)
 
     p.add_argument("--num-epochs", type=int, default=100)
-    p.add_argument("--batch-size", type=int, default=64)
-    p.add_argument("--learning-rate", type=float, default=1e-3)
+    p.add_argument("--batch-size", type=int, default=256)
+    p.add_argument("--learning-rate", type=float, default=3e-4)
 
     p.add_argument("--num-eval-episodes", type=int, default=1024)
+    p.add_argument("--no-plot", action="store_true")
 
     args = p.parse_args()
 
-    ssm = create_linear_ssm(num_time_steps=args.num_time_steps)
     kernel = create_random_walk_kernel(
         proposal_fn=make_cov_proposal(scale=args.rwmh_scale),
         num_moves=args.rwmh_num_moves,
     )
-    env = create_linear_bamdp(
+    env = create_pendulum_bamdp(
         kernel=kernel,
-        num_time_steps=ssm.num_time_steps,
+        num_time_steps=args.num_time_steps,
         num_particles=args.num_belief_particles,
         ess_threshold=args.ess_threshold,
     )
 
-    rngs = nnx.Rngs(args.seed)
+    prior_mean = env.dynamics.prior.mean
+    prior_std = jnp.sqrt(jnp.diag(env.dynamics.prior.cov))
 
-    encoder = HistoryEncoder(
-        obs_dim=env.obs_dim,
-        design_dim=env.design_dim,
+    rngs = nnx.Rngs(args.seed)
+    encoder = MCBeliefEncoder(
+        particle_dim=env.param_dim,
         hidden_dim=args.encoder_hidden,
-        cell_dim=args.encoder_cells,
+        num_heads=args.encoder_num_heads,
+        num_blocks=args.encoder_num_blocks,
+        output_dim=args.encoder_hidden,
+        prior_mean=prior_mean,
+        prior_std=prior_std,
         rngs=rngs,
     )
     decoder = GaussDecoder(
-        input_dim=args.encoder_cells[-1],
+        input_dim=args.encoder_hidden + env.obs_dim,
         hidden_dim=args.head_hidden,
         output_dim=env.design_dim,
         init_log_std=args.init_log_std,
         rngs=rngs,
     )
-    policy = RecurrentGaussPolicy(
+    policy = BeliefGaussPolicy(
         encoder=encoder,
         decoder=decoder,
         bijector=Block(Tanh(), ndims=1),
+        alpha=args.alpha,
     )
 
     rng_key = random.PRNGKey(args.seed)
@@ -115,7 +102,6 @@ def main():
             num_particles=args.num_eval_episodes,
             alpha=args.alpha,
             policy=policy,
-            init_obs=env.init_obs,
             dynamics=env.dynamics,
             reward_fn=env.reward_fn,
             slew_rate=0.0,
@@ -141,7 +127,6 @@ def main():
         num_particles=args.num_history_particles,
         alpha=args.alpha,
         policy=policy,
-        init_obs=env.init_obs,
         dynamics=env.dynamics,
         reward_fn=env.reward_fn,
         slew_rate=args.slew_rate,
