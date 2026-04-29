@@ -39,7 +39,7 @@ class RecurrentCritic(Protocol):
 
 
 @runtime_checkable
-class SetCritic(Protocol):
+class PooledCritic(Protocol):
     r"""Permutation-invariant deep-set Q-critic ensemble.
 
     Same hidden / evaluate signatures as ``RecurrentCritic`` — the
@@ -49,12 +49,6 @@ class SetCritic(Protocol):
     """
 
     num_heads: int
-
-    def pathwise_hidden(
-        self,
-        observations: Array,
-        designs: Array,
-    ) -> Array: ...
 
     def evaluate_ensemble(
         self,
@@ -79,13 +73,6 @@ class BeliefCritic(Protocol):
     """
 
     num_heads: int
-    alpha: float
-
-    def pathwise_hidden(
-        self,
-        beliefs: SMCBelief,
-        observations: Array,
-    ) -> Array: ...
 
     def evaluate_ensemble(
         self,

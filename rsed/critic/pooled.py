@@ -6,11 +6,12 @@ from __future__ import annotations
 
 from typing import Callable
 
-import jax.numpy as jnp
 from flax import nnx
 from jax import Array
+import jax.numpy as jnp
 
-from rsed.critic.recurrent import QHead, _ens_evaluate
+from rsed.critic.recurrent import QHead
+from rsed.critic.recurrent import _ens_evaluate
 from rsed.policy.arch import PooledHistoryEncoder
 
 

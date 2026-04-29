@@ -6,12 +6,13 @@ from __future__ import annotations
 
 from typing import Callable
 
-import jax
-import jax.numpy as jnp
 from flax import nnx
+import jax
 from jax import Array
+import jax.numpy as jnp
 
-from rsed.policy.arch import MLP, GruHistoryEncoder
+from rsed.policy.arch import MLP
+from rsed.policy.arch import GruHistoryEncoder
 
 
 class QHead(nnx.Module):
