@@ -1,4 +1,4 @@
-from rsed.buffer import EpisodeBatch, EpisodeReplayBuffer
+from rsed.buffer import HistoryBatch, HistoryBuffer, PooledBatch, PooledBuffer
 from rsed.critic import QHead, RecurrentCriticEnsemble, create_critic_ensemble
 from rsed.envs import (
     BAMDP,
@@ -38,16 +38,21 @@ from rsed.inference import (
 )
 from rsed.policy import (
     BeliefGaussPolicy,
+    EntropyMult,
     GaussDecoder,
-    HistoryEncoder,
+    GruHistoryEncoder,
+    PooledHistoryEncoder,
     MCBeliefEncoder,
     MomentsBeliefEncoder,
+    MultiHeadGaussDecoder,
     RecurrentGaussPolicy,
+    PooledGaussPolicy,
     Tanh,
     UniformBeliefPolicy,
     UniformPolicy,
-    train_gauss_belief_policy,
-    train_gauss_recurrent_policy,
+    train_belief_gauss_policy,
+    train_recurrent_gauss_policy,
+    train_pooled_gauss_policy,
 )
 from rsed.critic.types import RecurrentCritic
 from rsed.inference.types import BeliefInfo, BeliefMoments, Cache, History, HistoryInfo, Particles
@@ -71,15 +76,17 @@ __all__ = [
     "Cache",
     "CartpoleLikelihood",
     "Dynamics",
-    "EpisodeBatch",
-    "EpisodeReplayBuffer",
+    "EntropyMult",
+    "HistoryBatch",
+    "HistoryBuffer",
     "GaussDecoder",
     "KalmanBelief",
     "GaussianLikelihood",
     "GaussianPrior",
     "History",
-    "HistoryEncoder",
+    "GruHistoryEncoder",
     "HistoryInfo",
+    "PooledHistoryEncoder",
     "Kernel",
     "Likelihood",
     "LinearGaussianLikelihood",
@@ -88,8 +95,12 @@ __all__ = [
     "MCBeliefEncoder",
     "MDP",
     "MomentsBeliefEncoder",
+    "MultiHeadGaussDecoder",
     "ParametricDynamics",
     "Particles",
+    "PooledGaussPolicy",
+    "PooledBatch",
+    "PooledBuffer",
     "Prior",
     "QHead",
     "RecurrentCritic",
@@ -121,8 +132,9 @@ __all__ = [
     "quadratic_reward",
     "resample_smc_belief",
     "robust_info_gain_reward",
-    "train_gauss_belief_policy",
-    "train_gauss_recurrent_policy",
+    "train_belief_gauss_policy",
+    "train_recurrent_gauss_policy",
+    "train_pooled_gauss_policy",
     "update_kalman_belief",
     "update_smc_belief",
 ]

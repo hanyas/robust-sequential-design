@@ -48,7 +48,7 @@ def batch_data(
 
 
 @jax.jit
-def flatten_decision_triples(
+def flatten_belief_triples(
     traced_particles: Particles,
     traced_beliefs: SMCBelief,
 ) -> tuple[Array, Array, SMCBelief]:
@@ -95,3 +95,43 @@ def flatten_decision_triples(
         traced_beliefs,
     )
     return flat_designs, flat_obs, flat_beliefs
+
+
+@jax.jit
+def flatten_set_triples(
+    traced_particles: Particles,
+) -> tuple[Array, Array, Array, Array]:
+    r"""Build aligned ``(T * N)`` decision-triple arrays for set-policy training.
+
+    For each ``(n, t)`` decision triple (with ``t`` 1-indexed in ``1..T``), the
+    aligned row contains the trajectory's full observation/design cache, the
+    1-indexed step, and the chosen design at that step. Trajectory data is
+    materialised once per step (``T`` repeats per trajectory) so that every
+    array shares a leading ``T * N`` axis indexable by a single batch slice.
+
+    Triple ordering is row-major over ``(t, n)``: row ``t * N + n`` corresponds
+    to step ``t + 1`` in trajectory ``n``.
+
+    Args:
+        traced_particles: Particles
+            Backward-traced particle history, leading shape ``(T + 1, N, ...)``.
+
+    Returns:
+        tuple[Array, Array, Array, Array]
+            ``(observations, designs, time_indices, targets)``:
+                - ``observations``: ``(T * N, T + 1, obs_dim)`` cache per row.
+                - ``designs``: ``(T * N, T, design_dim)`` cache per row.
+                - ``time_indices``: ``(T * N,)`` 1-indexed step per row.
+                - ``targets``: ``(T * N, design_dim)`` chosen design per row.
+    """
+    obs_per_traj = jnp.swapaxes(traced_particles.observations, 0, 1)
+    designs_per_traj = jnp.swapaxes(traced_particles.designs[1:], 0, 1)
+    num_particles, num_steps = designs_per_traj.shape[:2]
+    flat_size = num_steps * num_particles
+
+    observations = jnp.tile(obs_per_traj, (num_steps, 1, 1))
+    designs = jnp.tile(designs_per_traj, (num_steps, 1, 1))
+    time_indices = jnp.repeat(jnp.arange(1, num_steps + 1, dtype=jnp.int32), num_particles)
+    targets = jnp.swapaxes(designs_per_traj, 0, 1).reshape(flat_size, -1)
+
+    return observations, designs, time_indices, targets

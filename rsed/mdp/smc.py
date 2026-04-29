@@ -14,7 +14,7 @@ from jax import Array, random
 
 from rsed.inference.types import History, Particles
 from rsed.inference.utils import effective_sample_size, normalize_log_weights, systematic_resampling
-from rsed.policy import RecurrentGaussPolicy, train_gauss_recurrent_policy
+from rsed.policy import RecurrentGaussPolicy, train_recurrent_gauss_policy
 from rsed.policy.utils import batch_data
 from rsed.types import Dynamics, MDPReward, PRNGKey
 from rsed.utils import append_tree, prepend_tree, tree_take
@@ -374,7 +374,7 @@ def score_climbing(
             designs = jax.tree.map(lambda x: x[:, batch_idx], particles.designs)
             observations = jax.tree.map(lambda x: x[:, batch_idx], particles.observations)
 
-            train_gauss_recurrent_policy(
+            train_recurrent_gauss_policy(
                 policy=policy,
                 optimizer=optimizer,
                 observations=observations,
