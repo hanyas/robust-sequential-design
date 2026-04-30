@@ -6,24 +6,24 @@ encoder on the location-finding BA-MDP.
 import argparse
 import math
 
-import jax.numpy as jnp
-import matplotlib.pyplot as plt
 from distrax import Block
 from flax import nnx
 from jax import random
+import jax.numpy as jnp
 from jax.scipy.special import logsumexp
+import matplotlib.pyplot as plt
 
-from rsed.bamdp.rsac_pooled import actor_critic, rollout_policy
-from rsed.critic import QHead, create_pooled_critic_ensemble
+from rsed.bamdp import actor_critic
+from rsed.bamdp import execute_policy
+from rsed.critic import QHead
+from rsed.critic import create_pooled_critic_ensemble
 from rsed.envs import create_location_bamdp
 from rsed.inference.mala import create_mala_kernel
-from rsed.policy import (
-    MLP,
-    MultiHeadGaussDecoder,
-    PooledHistoryEncoder,
-    PooledGaussPolicy,
-    Tanh,
-)
+from rsed.policy import MLP
+from rsed.policy import MultiHeadGaussDecoder
+from rsed.policy import PooledGaussPolicy
+from rsed.policy import PooledHistoryEncoder
+from rsed.policy import Tanh
 
 
 def main():
@@ -128,17 +128,17 @@ def main():
     def callback(epoch):
         if epoch % args.eval_every != 0:
             return
-        _, transitions = rollout_policy(
+        results = execute_policy(
             rng_key=random.fold_in(rng_key, epoch),
-            alpha=args.alpha,
             policy=policy,
             dynamics=env.dynamics,
             reward_fn=env.reward_fn,
-            num_sim_envs=args.num_eval_envs,
+            alpha=args.alpha,
             num_time_steps=env.num_time_steps,
+            num_episodes=args.num_eval_envs,
             stochastic=True,
         )
-        returns = transitions.reward.sum(axis=0)
+        returns = results["rewards"].sum(axis=1)
         N = returns.shape[0]
         risk_param = (args.alpha - 1.0) / args.alpha
         J_alpha = (logsumexp(risk_param * returns) - jnp.log(N)) / risk_param
