@@ -22,18 +22,18 @@ into the underscored modules directly.
 
 from __future__ import annotations
 
-from rsed.bamdp import _rsac_belief, _rsac_history, _rsac_pooled
-from rsed.critic import (
-    BeliefCriticEnsemble,
-    PooledCriticEnsemble,
-    RecurrentCriticEnsemble,
-)
-from rsed.policy import (
-    BeliefGaussPolicy,
-    PooledGaussPolicy,
-    RecurrentGaussPolicy,
-)
-from rsed.types import BAMDPReward, BeliefDynamics, PRNGKey
+from rsed.bamdp import _rsac_belief
+from rsed.bamdp import _rsac_history
+from rsed.bamdp import _rsac_pooled
+from rsed.critic import BeliefCriticEnsemble
+from rsed.critic import PooledCriticEnsemble
+from rsed.critic import RecurrentCriticEnsemble
+from rsed.policy import BeliefGaussPolicy
+from rsed.policy import PooledGaussPolicy
+from rsed.policy import RecurrentGaussPolicy
+from rsed.types import BAMDPReward
+from rsed.types import BeliefDynamics
+from rsed.types import PRNGKey
 
 
 def _route(policy, critics):
@@ -44,23 +44,16 @@ def _route(policy, critics):
     """
     if isinstance(policy, BeliefGaussPolicy):
         if critics is not None and not isinstance(critics, BeliefCriticEnsemble):
-            raise TypeError(
-                "BeliefGaussPolicy requires a BeliefCriticEnsemble; "
-                f"got {type(critics).__name__}."
-            )
+            raise TypeError("BeliefGaussPolicy requires a BeliefCriticEnsemble; " f"got {type(critics).__name__}.")
         return _rsac_belief
     if isinstance(policy, PooledGaussPolicy):
         if critics is not None and not isinstance(critics, PooledCriticEnsemble):
-            raise TypeError(
-                "PooledGaussPolicy requires a PooledCriticEnsemble; "
-                f"got {type(critics).__name__}."
-            )
+            raise TypeError("PooledGaussPolicy requires a PooledCriticEnsemble; " f"got {type(critics).__name__}.")
         return _rsac_pooled
     if isinstance(policy, RecurrentGaussPolicy):
         if critics is not None and not isinstance(critics, RecurrentCriticEnsemble):
             raise TypeError(
-                "RecurrentGaussPolicy requires a RecurrentCriticEnsemble; "
-                f"got {type(critics).__name__}."
+                "RecurrentGaussPolicy requires a RecurrentCriticEnsemble; " f"got {type(critics).__name__}."
             )
         return _rsac_history
     raise TypeError(

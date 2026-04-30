@@ -13,19 +13,23 @@ from __future__ import annotations
 from functools import partial
 from typing import Callable
 
+from flax import nnx
 import jax
+from jax import Array
+from jax import random
 import jax.numpy as jnp
+from jax.scipy.special import logsumexp
 import numpy as np
 import optax
-from flax import nnx
-from jax import Array, random
-from jax.scipy.special import logsumexp
 
-from rsed.buffer import BeliefBatch, BeliefBuffer
+from rsed.buffer import BeliefBatch
+from rsed.buffer import BeliefBuffer
 from rsed.critic import BeliefCriticEnsemble
 from rsed.policy import BeliefGaussPolicy
 from rsed.policy.arch import EntropyMult
-from rsed.types import BAMDPReward, BeliefDynamics, PRNGKey
+from rsed.types import BAMDPReward
+from rsed.types import BeliefDynamics
+from rsed.types import PRNGKey
 from rsed.utils import prepend_tree
 
 
@@ -95,15 +99,11 @@ def _env_step(
     policy_key, dyn_key, belief_key = random.split(rng_key, 3)
     time_index = t + 1
 
-    _, design_sample, design_mean = policy.sample(
-        rng_key=policy_key, belief=belief, observation=obs
-    )
+    _, design_sample, design_mean = policy.sample(rng_key=policy_key, belief=belief, observation=obs)
     design = jnp.where(stochastic, design_sample, design_mean)
 
     dyn_keys = random.split(dyn_key, num_sim_envs)
-    next_obs = dynamics.sample(
-        rng_key=dyn_keys, alpha=alpha, belief=belief, observation=obs, design=design
-    )
+    next_obs = dynamics.sample(rng_key=dyn_keys, alpha=alpha, belief=belief, observation=obs, design=design)
     reward = reward_fn(
         alpha=alpha,
         next_observation=next_obs,
@@ -183,15 +183,11 @@ def execute_policy(
         policy_key, dyn_key, belief_key = random.split(step_key, 3)
         time_index = t + 1
 
-        _, design_sample, design_mean = policy.sample(
-            rng_key=policy_key, belief=belief, observation=obs
-        )
+        _, design_sample, design_mean = policy.sample(rng_key=policy_key, belief=belief, observation=obs)
         design = jnp.where(stochastic, design_sample, design_mean)
 
         dyn_keys = random.split(dyn_key, num_episodes)
-        next_obs = dynamics.sample(
-            rng_key=dyn_keys, alpha=alpha, belief=belief, observation=obs, design=design
-        )
+        next_obs = dynamics.sample(rng_key=dyn_keys, alpha=alpha, belief=belief, observation=obs, design=design)
         reward = reward_fn(
             alpha=alpha,
             next_observation=next_obs,
@@ -289,9 +285,7 @@ def evaluate_target(
     h_policy_next = policy._hidden(batch.next_belief, batch.next_observation)
 
     dist_next, _ = policy._dist(h_policy_next)
-    design_next, log_prob_next = dist_next.sample_and_log_prob(
-        seed=rng_key, sample_shape=(num_design_samples,)
-    )
+    design_next, log_prob_next = dist_next.sample_and_log_prob(seed=rng_key, sample_shape=(num_design_samples,))
 
     q_all_next = targets.evaluate_ensemble_batched(h_target_next, design_next)
     q_min_next = jnp.min(q_all_next, axis=0)
@@ -369,9 +363,7 @@ def policy_loss(
     """
     h_policy = policy._hidden(batch.belief, batch.observation)
     dist, _ = policy._dist(h_policy)
-    design_curr, log_prob_curr = dist.sample_and_log_prob(
-        seed=rng_key, sample_shape=(num_design_samples,)
-    )
+    design_curr, log_prob_curr = dist.sample_and_log_prob(seed=rng_key, sample_shape=(num_design_samples,))
 
     h_crit = critics._hidden(batch.belief, batch.observation)
     q_all = critics.evaluate_ensemble_batched(h_crit, design_curr)
@@ -439,9 +431,7 @@ def update_policy(
             num_design_samples=num_design_samples,
         )
 
-    (loss, log_prob_mean), grads = nnx.value_and_grad(
-        f=_loss, argnums=0, has_aux=True
-    )(policy, critics)
+    (loss, log_prob_mean), grads = nnx.value_and_grad(f=_loss, argnums=0, has_aux=True)(policy, critics)
     policy_opt.update(policy, grads)
     return loss, log_prob_mean
 
@@ -452,9 +442,7 @@ def entropy_loss(
     log_prob: Array,
 ) -> Array:
     """SAC v2 dual loss for the entropy multiplier (rlkit form)."""
-    return -entropy_mult.log_value.value * jax.lax.stop_gradient(
-        log_prob + entropy_target
-    )
+    return -entropy_mult.log_value.value * jax.lax.stop_gradient(log_prob + entropy_target)
 
 
 @nnx.jit
@@ -467,9 +455,7 @@ def update_entropy(
     """One Adam step on ``log entropy_mult`` against the SAC v2 dual loss."""
 
     def _loss(m):
-        return entropy_loss(
-            entropy_mult=m, entropy_target=entropy_target, log_prob=log_prob
-        )
+        return entropy_loss(entropy_mult=m, entropy_target=entropy_target, log_prob=log_prob)
 
     loss, grads = nnx.value_and_grad(_loss)(entropy_mult)
     entropy_opt.update(entropy_mult, grads)
@@ -618,11 +604,7 @@ def actor_critic(
 
     entropy_mult = EntropyMult(init_value=entropy_mult)
     entropy_target = jnp.asarray(-design_dim, jnp.float32)
-    entropy_opt = (
-        nnx.Optimizer(entropy_mult, optax.adam(entropy_lr), wrt=nnx.Param)
-        if entropy_lr is not None
-        else None
-    )
+    entropy_opt = nnx.Optimizer(entropy_mult, optax.adam(entropy_lr), wrt=nnx.Param) if entropy_lr is not None else None
 
     rng_key, template_key = random.split(rng_key)
     belief_template = dynamics.init_belief(template_key)
@@ -635,9 +617,7 @@ def actor_critic(
     )
 
     rng_key, np_sub = random.split(rng_key)
-    np_rng = np.random.default_rng(
-        int(random.randint(np_sub, (), 0, 2**31 - 1))
-    )
+    np_rng = np.random.default_rng(int(random.randint(np_sub, (), 0, 2**31 - 1)))
 
     def _init_episode(rng_key):
         rng_key, init_key, obs_key = random.split(rng_key, 3)
