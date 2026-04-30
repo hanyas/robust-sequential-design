@@ -21,9 +21,12 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 from jax import Array
+
+from rsed.types import KalmanBelief, SMCBelief
 
 
 class HistoryBatch(NamedTuple):
@@ -358,5 +361,177 @@ class PooledBuffer:
             mask=jnp.asarray(self._mask[idx]),
             next_mask=jnp.asarray(self._next_mask[idx]),
             reward=jnp.asarray(self._reward[idx]),
+            terminal=jnp.asarray(self._terminal[idx]),
+        )
+
+
+class BeliefBatch(NamedTuple):
+    """A flat batch of belief-space transitions.
+
+    Each row is a single ``(belief, observation, design, reward,
+    next_belief, next_observation, terminal)`` tuple. Used by the
+    belief-conditioned RSAC variant where the network forward sees only
+    one decision time at a time, with no history dimension.
+
+    Fields:
+        belief: SMCBelief | KalmanBelief
+            Belief at the current decision time. Each leaf has leading
+            shape ``(B, ...)``.
+        observation: Array
+            Observation entering the current decision time, shape
+            ``(B, obs_dim)``.
+        design: Array
+            Design chosen at the current decision time, shape
+            ``(B, design_dim)``.
+        reward: Array
+            Per-step reward, shape ``(B,)``.
+        next_belief: SMCBelief | KalmanBelief
+            Belief after the env step, leaves with leading shape
+            ``(B, ...)``.
+        next_observation: Array
+            Observation after the env step, shape ``(B, obs_dim)``.
+        terminal: Array
+            ``1.0`` if the episode terminates after this step, shape
+            ``(B,)``.
+    """
+
+    belief: SMCBelief | KalmanBelief
+    observation: Array
+    design: Array
+    reward: Array
+    next_belief: SMCBelief | KalmanBelief
+    next_observation: Array
+    terminal: Array
+
+
+class BeliefBuffer:
+    """Fixed-capacity numpy ring buffer over flat belief-space transitions.
+
+    Mirrors ``PooledBuffer``'s API (``ready`` / ``push`` / ``sample``)
+    plus tree-mapped allocation for the per-row belief leaves, copied
+    from the legacy ``BeliefEpisodeReplayBuffer``.
+    """
+
+    def __init__(
+        self,
+        capacity: int,
+        obs_dim: int,
+        design_dim: int,
+        belief_template: SMCBelief | KalmanBelief,
+    ):
+        """Allocate the per-leaf storage.
+
+        Args:
+            capacity: int
+                Maximum number of transitions stored.
+            obs_dim: int
+                Observation dimensionality.
+            design_dim: int
+                Design dimensionality.
+            belief_template: SMCBelief | KalmanBelief
+                A single belief instance with no leading batch axis (e.g.
+                produced by ``dynamics.init_belief`` for one episode).
+                Used to size the per-row belief storage; leaves' shapes
+                and dtypes are preserved.
+        """
+        self.capacity = int(capacity)
+        self.obs_dim = int(obs_dim)
+        self.design_dim = int(design_dim)
+
+        self._observation = np.zeros((self.capacity, self.obs_dim), dtype=np.float32)
+        self._design = np.zeros((self.capacity, self.design_dim), dtype=np.float32)
+        self._reward = np.zeros((self.capacity,), dtype=np.float32)
+        self._next_observation = np.zeros((self.capacity, self.obs_dim), dtype=np.float32)
+        self._terminal = np.zeros((self.capacity,), dtype=np.float32)
+
+        def _alloc(leaf):
+            arr = np.asarray(leaf)
+            return np.zeros((self.capacity, *arr.shape), dtype=arr.dtype)
+
+        self._belief = jax.tree.map(_alloc, belief_template)
+        self._next_belief = jax.tree.map(_alloc, belief_template)
+
+        self._size = 0
+        self._ptr = 0
+
+    def __len__(self) -> int:
+        return self._size
+
+    def ready(self, min_transitions: int) -> bool:
+        """Whether the buffer holds at least ``min_transitions`` rows.
+
+        Args:
+            min_transitions: int
+                Required transition count.
+
+        Returns:
+            bool
+                True if the buffer has enough transitions to sample from.
+        """
+        return self._size >= int(min_transitions)
+
+    def push(self, transitions: BeliefBatch) -> None:
+        """Insert a batch of transitions in ring order.
+
+        Args:
+            transitions: BeliefBatch
+                Per-leaf arrays with leading axis ``B``. All leaves must
+                share the same leading size.
+        """
+        obs = np.asarray(transitions.observation, dtype=np.float32)
+        des = np.asarray(transitions.design, dtype=np.float32)
+        rew = np.asarray(transitions.reward, dtype=np.float32)
+        next_obs = np.asarray(transitions.next_observation, dtype=np.float32)
+        term = np.asarray(transitions.terminal, dtype=np.float32)
+
+        belief_leaves_src = [np.asarray(leaf) for leaf in transitions.belief]
+        next_belief_leaves_src = [np.asarray(leaf) for leaf in transitions.next_belief]
+        belief_leaves_buf = list(self._belief)
+        next_belief_leaves_buf = list(self._next_belief)
+
+        n = obs.shape[0]
+        for i in range(n):
+            j = self._ptr
+            self._observation[j] = obs[i]
+            self._design[j] = des[i]
+            self._reward[j] = rew[i]
+            self._next_observation[j] = next_obs[i]
+            self._terminal[j] = term[i]
+            for buf_leaf, src_leaf in zip(belief_leaves_buf, belief_leaves_src):
+                buf_leaf[j] = src_leaf[i]
+            for buf_leaf, src_leaf in zip(next_belief_leaves_buf, next_belief_leaves_src):
+                buf_leaf[j] = src_leaf[i]
+            self._ptr = (self._ptr + 1) % self.capacity
+            self._size = min(self._size + 1, self.capacity)
+
+    def sample(self, batch_size: int, rng: np.random.Generator) -> BeliefBatch:
+        """Draw ``batch_size`` transitions uniformly at random.
+
+        Args:
+            batch_size: int
+                Number of rows to draw.
+            rng: np.random.Generator
+                Source of randomness.
+
+        Returns:
+            BeliefBatch
+                Stacked transitions, all leaves with leading axis
+                ``batch_size``.
+        """
+        idx = rng.integers(0, self._size, size=batch_size)
+
+        def _gather(leaf: np.ndarray) -> Array:
+            return jnp.asarray(leaf[idx])
+
+        belief_b = jax.tree.map(_gather, self._belief)
+        next_belief_b = jax.tree.map(_gather, self._next_belief)
+
+        return BeliefBatch(
+            belief=belief_b,
+            observation=jnp.asarray(self._observation[idx]),
+            design=jnp.asarray(self._design[idx]),
+            reward=jnp.asarray(self._reward[idx]),
+            next_belief=next_belief_b,
+            next_observation=jnp.asarray(self._next_observation[idx]),
             terminal=jnp.asarray(self._terminal[idx]),
         )

@@ -7,19 +7,24 @@ from __future__ import annotations
 from functools import partial
 from typing import Callable, NamedTuple
 
+from flax import nnx
 import jax
+from jax import Array
+from jax import random
 import jax.numpy as jnp
+from jax.scipy.special import logsumexp
 import numpy as np
 import optax
-from flax import nnx
-from jax import Array, random
-from jax.scipy.special import logsumexp
 
-from rsed.buffer import PooledBatch, PooledBuffer
-from rsed.critic.pooled import PooledCriticEnsemble
-from rsed.policy.arch import EntropyMult
-from rsed.policy.pooled import PooledGaussPolicy
-from rsed.types import BAMDPReward, BeliefDynamics, PRNGKey, SMCBelief
+from rsed.buffer import PooledBatch
+from rsed.buffer import PooledBuffer
+from rsed.critic import PooledCriticEnsemble
+from rsed.policy import EntropyMult
+from rsed.policy import PooledGaussPolicy
+from rsed.types import BAMDPReward
+from rsed.types import BeliefDynamics
+from rsed.types import PRNGKey
+from rsed.types import SMCBelief
 
 
 class Rollout(NamedTuple):
@@ -178,12 +183,12 @@ def rollout_policy(
         )
         return next_state, transition
 
-    design_dim = policy.dim
+    design_dim = dynamics.design_dim
+    obs_dim = dynamics.obs_dim
 
     rng_key, belief_init_key, init_subkey, scan_key = random.split(rng_key, 4)
     init_keys = random.split(init_subkey, num_sim_envs)
     init_obs = jax.vmap(dynamics.likelihood.init)(init_keys)
-    obs_dim = init_obs.shape[-1]
 
     designs = jnp.zeros((num_sim_envs, num_time_steps, design_dim))
     observations = jnp.zeros((num_sim_envs, num_time_steps + 1, obs_dim))
@@ -192,9 +197,7 @@ def rollout_policy(
     belief_keys = random.split(belief_init_key, num_sim_envs)
     belief = jax.vmap(dynamics.init_belief)(belief_keys)
 
-    init_state = Rollout(
-        observations=observations, designs=designs, belief=belief
-    )
+    init_state = Rollout(observations=observations, designs=designs, belief=belief)
 
     rollout, transitions = jax.lax.scan(
         f=step_fn,
@@ -206,6 +209,69 @@ def rollout_policy(
     )
 
     return rollout, transitions
+
+
+def execute_policy(
+    rng_key: PRNGKey,
+    policy: PooledGaussPolicy,
+    dynamics: BeliefDynamics,
+    reward_fn: BAMDPReward,
+    alpha: float,
+    num_time_steps: int,
+    num_episodes: int,
+    *,
+    stochastic: bool = True,
+) -> dict:
+    """Eval-only rollout, dict layout for symmetry with the other variants.
+
+    Thin adapter over ``rollout_policy`` that drops the trajectory caches
+    of ``Rollout`` / ``PooledBatch`` and returns just
+    ``observations`` / ``designs`` / ``rewards``.
+
+    Note: ``designs`` here has shape ``(N, T, design_dim)`` (the per-step
+    designs, no leading zero) — different from the recurrent / belief
+    variants which return ``(N, T+1, design_dim)`` (an extra zero design
+    prepended at index 0).
+
+    Args:
+        rng_key: PRNGKey
+            Random key.
+        policy: PooledGaussPolicy
+            Set-encoder Gaussian policy.
+        dynamics: BeliefDynamics
+            Belief-conditioned transition.
+        reward_fn: BAMDPReward
+            Per-step reward.
+        alpha: float
+            Sibson robustness parameter.
+        num_time_steps: int
+            Episode horizon ``T``.
+        num_episodes: int
+            Number of parallel episodes (``N``).
+        stochastic: bool
+            If ``True``, sample from the policy; otherwise use the mean.
+
+    Returns:
+        dict
+            ``observations`` of shape ``(N, T+1, obs_dim)``,
+            ``designs`` of shape ``(N, T, design_dim)``,
+            ``rewards`` of shape ``(N, T)``.
+    """
+    rollout, transitions = rollout_policy(
+        rng_key=rng_key,
+        alpha=alpha,
+        policy=policy,
+        dynamics=dynamics,
+        reward_fn=reward_fn,
+        num_sim_envs=num_episodes,
+        num_time_steps=num_time_steps,
+        stochastic=stochastic,
+    )
+    return {
+        "observations": rollout.observations,
+        "designs": rollout.designs,
+        "rewards": jnp.swapaxes(transitions.reward, 0, 1),
+    }
 
 
 @partial(
@@ -254,18 +320,14 @@ def evaluate_targets(
         mask=batch.next_mask,
     )
     dist_next, _ = policy._dist(h_policy_next)
-    design_next, log_prob_next = dist_next.sample_and_log_prob(
-        seed=rng_key, sample_shape=(num_design_samples,)
-    )
+    design_next, log_prob_next = dist_next.sample_and_log_prob(seed=rng_key, sample_shape=(num_design_samples,))
 
     h_target_next = targets.encode(
         observations=batch.observations,
         designs=batch.designs,
         mask=batch.next_mask,
     )
-    q_all_next = targets.evaluate_ensemble_batched(
-        hidden=h_target_next, design=design_next
-    )
+    q_all_next = targets.evaluate_ensemble_batched(hidden=h_target_next, designs=design_next)
     q_min_next = jnp.min(q_all_next, axis=0)
 
     Y_next = q_min_next - entropy_mult * log_prob_next
@@ -297,12 +359,8 @@ def critic_loss(
         Array
             Scalar critic loss.
     """
-    h_curr = critics.encode(
-        observations=batch.observations, designs=batch.designs, mask=batch.mask
-    )
-    design = jnp.sum(
-        (batch.next_mask - batch.mask)[..., None] * batch.designs, axis=-2
-    )
+    h_curr = critics.encode(observations=batch.observations, designs=batch.designs, mask=batch.mask)
+    design = jnp.sum((batch.next_mask - batch.mask)[..., None] * batch.designs, axis=-2)
     q_pred = critics.evaluate_ensemble(hidden=h_curr, design=design)
     pred_T = exp_transform(q_pred, risk_param)
     return jnp.mean((pred_T - values[None, :]) ** 2)
@@ -344,18 +402,12 @@ def policy_loss(
             log-probability of the sampled designs, used by the entropy
             update.
     """
-    h_policy = policy.encode(
-        observations=batch.observations, designs=batch.designs, mask=batch.mask
-    )
+    h_policy = policy.encode(observations=batch.observations, designs=batch.designs, mask=batch.mask)
     dist, _ = policy._dist(h_policy)
-    design_curr, log_prob_curr = dist.sample_and_log_prob(
-        seed=rng_key, sample_shape=(num_design_samples,)
-    )
+    design_curr, log_prob_curr = dist.sample_and_log_prob(seed=rng_key, sample_shape=(num_design_samples,))
 
-    h_crit = critics.encode(
-        observations=batch.observations, designs=batch.designs, mask=batch.mask
-    )
-    q_all = critics.evaluate_ensemble_batched(hidden=h_crit, design=design_curr)
+    h_crit = critics.encode(observations=batch.observations, designs=batch.designs, mask=batch.mask)
+    q_all = critics.evaluate_ensemble_batched(hidden=h_crit, designs=design_curr)
     q_min = jnp.min(q_all, axis=0)
 
     Y = q_min - entropy_mult * log_prob_curr
@@ -383,9 +435,7 @@ def update_critic(
     """
 
     def _loss(c):
-        return critic_loss(
-            values=values, batch=batch, critics=c, risk_param=risk_param
-        )
+        return critic_loss(values=values, batch=batch, critics=c, risk_param=risk_param)
 
     loss, grads = nnx.value_and_grad(_loss)(critics)
     critic_opt.update(critics, grads)
@@ -432,9 +482,7 @@ def update_policy(
             num_design_samples=num_design_samples,
         )
 
-    (loss, log_pi_mean), grads = nnx.value_and_grad(
-        f=_loss, argnums=0, has_aux=True
-    )(policy, critics)
+    (loss, log_pi_mean), grads = nnx.value_and_grad(f=_loss, argnums=0, has_aux=True)(policy, critics)
     policy_opt.update(policy, grads)
     return loss, log_pi_mean
 
@@ -452,9 +500,7 @@ def entropy_loss(
     multiplier drifts; both ``log_prob`` and ``entropy_target`` are
     treated as constants via ``stop_gradient``.
     """
-    return -entropy_mult.log_value.value * jax.lax.stop_gradient(
-        log_prob + entropy_target
-    )
+    return -entropy_mult.log_value.value * jax.lax.stop_gradient(log_prob + entropy_target)
 
 
 @nnx.jit
@@ -618,11 +664,7 @@ def actor_critic(
 
     entropy_mult = EntropyMult(init_value=entropy_mult)
     entropy_target = jnp.asarray(-design_dim, jnp.float32)
-    entropy_opt = (
-        nnx.Optimizer(entropy_mult, optax.adam(entropy_lr), wrt=nnx.Param)
-        if entropy_lr is not None
-        else None
-    )
+    entropy_opt = nnx.Optimizer(entropy_mult, optax.adam(entropy_lr), wrt=nnx.Param) if entropy_lr is not None else None
 
     buffer = PooledBuffer(
         obs_dim=obs_dim,
@@ -632,9 +674,7 @@ def actor_critic(
     )
 
     rng_key, np_sub = random.split(rng_key)
-    np_rng = np.random.default_rng(
-        int(random.randint(np_sub, (), 0, 2**31 - 1))
-    )
+    np_rng = np.random.default_rng(int(random.randint(np_sub, (), 0, 2**31 - 1)))
 
     while not buffer.ready(min_buffer_size):
         rng_key, rollout_key = random.split(rng_key)

@@ -245,6 +245,15 @@ jax.tree_util.register_pytree_node(
 )
 
 
+def _kalman_flatten(x):
+    return (x.prior,), (x.likelihood,)
+
+
+def _kalman_unflatten(aux, children):
+    (likelihood,) = aux
+    return KalmanBeliefDynamics(prior=children[0], likelihood=likelihood)
+
+
 class KalmanBeliefDynamics(NamedTuple):
     r"""Closed-form belief-conditioned transition for the linear-Gaussian case."""
 
@@ -353,3 +362,8 @@ class KalmanBeliefDynamics(NamedTuple):
         return distrax.MultivariateNormalFullCovariance(
             loc=pred_mean, covariance_matrix=pred_cov
         ).log_prob(next_observation)
+
+
+jax.tree_util.register_pytree_node(
+    KalmanBeliefDynamics, _kalman_flatten, _kalman_unflatten
+)
