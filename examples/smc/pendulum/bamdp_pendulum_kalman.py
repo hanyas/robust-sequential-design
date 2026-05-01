@@ -19,6 +19,7 @@ from rsed.policy import GaussDecoder
 from rsed.policy import GruHistoryEncoder
 from rsed.policy import RecurrentGaussPolicy
 from rsed.policy import Tanh
+from rsed.policy.arch import MultiHeadGaussDecoder
 
 # jax.config.update("jax_enable_x64", True)
 
@@ -30,14 +31,16 @@ def main():
     p.add_argument("--num-time-steps", type=int, default=50)
     p.add_argument("--num-history-particles", type=int, default=256)
 
+    p.add_argument("--alpha", type=float, default=1.65)
+    p.add_argument("--slew-rate", type=float, default=0.01)
+    p.add_argument("--ess-threshold", type=float, default=0.75)
+
     p.add_argument("--encoder-hidden", type=int, nargs="+", default=(256, 256))
     p.add_argument("--encoder-cells", type=int, nargs="+", default=(64, 64))
     p.add_argument("--head-hidden", type=int, nargs="+", default=(256, 256))
     p.add_argument("--init-log-std", type=float, default=0.0)
-
-    p.add_argument("--alpha", type=float, default=9.0)
-    p.add_argument("--slew-rate", type=float, default=0.01)
-    p.add_argument("--ess-threshold", type=float, default=0.75)
+    p.add_argument("--min-log-std", type=float, default=-5.0)
+    p.add_argument("--max-log-std", type=float, default=2.0)
 
     p.add_argument("--num-epochs", type=int, default=100)
     p.add_argument("--batch-size", type=int, default=64)
@@ -58,11 +61,22 @@ def main():
         cell_dim=args.encoder_cells,
         rngs=rngs,
     )
-    decoder = GaussDecoder(
+    # decoder = GaussDecoder(
+    #     input_dim=args.encoder_cells[-1],
+    #     hidden_dim=args.head_hidden,
+    #     output_dim=env.design_dim,
+    #     init_log_std=args.init_log_std,
+    #     min_log_std=args.min_log_std,
+    #     max_log_std=args.max_log_std,
+    #     rngs=rngs,
+    # )
+    decoder = MultiHeadGaussDecoder(
         input_dim=args.encoder_cells[-1],
         hidden_dim=args.head_hidden,
         output_dim=env.design_dim,
         init_log_std=args.init_log_std,
+        min_log_std=args.min_log_std,
+        max_log_std=args.max_log_std,
         rngs=rngs,
     )
     policy = RecurrentGaussPolicy(
@@ -73,8 +87,8 @@ def main():
 
     rng_key = random.PRNGKey(args.seed)
 
-    def callback(epoch):
-        history, _, log_evidence = smc_for_bamdp(
+    def callback(epoch, diagnostics=None):
+        history, _, log_evidence, _, _ = smc_for_bamdp(
             rng_key=random.fold_in(rng_key, epoch),
             num_time_steps=env.num_time_steps,
             num_particles=args.num_eval_episodes,
@@ -101,12 +115,12 @@ def main():
     rng_key, sub_key = random.split(rng_key)
     policy = score_climbing(
         rng_key=sub_key,
-        dynamics=env.dynamics,
-        reward_fn=env.reward_fn,
-        alpha=args.alpha,
         num_time_steps=env.num_time_steps,
         num_particles=args.num_history_particles,
+        alpha=args.alpha,
         policy=policy,
+        dynamics=env.dynamics,
+        reward_fn=env.reward_fn,
         slew_rate=args.slew_rate,
         num_epochs=args.num_epochs,
         batch_size=args.batch_size,

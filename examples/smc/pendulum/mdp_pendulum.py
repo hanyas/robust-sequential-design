@@ -17,6 +17,7 @@ from rsed.policy import GaussDecoder
 from rsed.policy import GruHistoryEncoder
 from rsed.policy import RecurrentGaussPolicy
 from rsed.policy import Tanh
+from rsed.policy.arch import MultiHeadGaussDecoder
 
 
 def plot_trajectories(observations, designs):
@@ -57,6 +58,8 @@ def main():
     p.add_argument("--encoder-cells", type=int, nargs="+", default=(32, 32))
     p.add_argument("--head-hidden", type=int, nargs="+", default=(256, 256))
     p.add_argument("--init-log-std", type=float, default=0.0)
+    p.add_argument("--min-log-std", type=float, default=-5.0)
+    p.add_argument("--max-log-std", type=float, default=2.0)
 
     p.add_argument("--num-epochs", type=int, default=100)
     p.add_argument("--batch-size", type=int, default=32)
@@ -79,11 +82,22 @@ def main():
         cell_dim=args.encoder_cells,
         rngs=rngs,
     )
-    decoder = GaussDecoder(
+    # decoder = GaussDecoder(
+    #     input_dim=args.encoder_cells[-1],
+    #     hidden_dim=args.head_hidden,
+    #     output_dim=mdp.design_dim,
+    #     init_log_std=args.init_log_std,
+    #     min_log_std=args.min_log_std,
+    #     max_log_std=args.max_log_std,
+    #     rngs=rngs,
+    # )
+    decoder = MultiHeadGaussDecoder(
         input_dim=args.encoder_cells[-1],
         hidden_dim=args.head_hidden,
         output_dim=mdp.design_dim,
         init_log_std=args.init_log_std,
+        min_log_std=args.min_log_std,
+        max_log_std=args.max_log_std,
         rngs=rngs,
     )
     policy = RecurrentGaussPolicy(

@@ -17,6 +17,7 @@ from rsed.inference.rwmh import make_cov_proposal
 from rsed.policy import BeliefGaussPolicy
 from rsed.policy import GaussDecoder
 from rsed.policy import MCBeliefEncoder
+from rsed.policy import MultiHeadGaussDecoder
 from rsed.policy import Tanh
 
 
@@ -28,22 +29,25 @@ def main():
     p.add_argument("--num-history-particles", type=int, default=4096)
     p.add_argument("--num-belief-particles", type=int, default=128)
 
+    p.add_argument("--alpha", type=float, default=1.05)
+    p.add_argument("--slew-rate", type=float, default=0.0)
+
+    p.add_argument("--rwmh-scale", type=float, default=1.0)
+    p.add_argument("--rwmh-num-moves", type=int, default=3)
+    p.add_argument("--ess-threshold", type=float, default=0.75)
+
     p.add_argument("--encoder-hidden", type=int, default=128)
     p.add_argument("--encoder-num-heads", type=int, default=16)
     p.add_argument("--encoder-num-blocks", type=int, default=1)
     p.add_argument("--head-hidden", type=int, nargs="+", default=(128, 128))
-    p.add_argument("--init-log-std", type=float, default=0.0)
-
-    p.add_argument("--alpha", type=float, default=1.25)
-    p.add_argument("--slew-rate", type=float, default=0.0)
-    p.add_argument("--ess-threshold", type=float, default=0.75)
-
-    p.add_argument("--rwmh-scale", type=float, default=1.0)
-    p.add_argument("--rwmh-num-moves", type=int, default=3)
+    p.add_argument("--init-log-std", type=float, default=-0.5)
+    p.add_argument("--min-log-std", type=float, default=-20.0)
+    p.add_argument("--max-log-std", type=float, default=0.0)
 
     p.add_argument("--num-epochs", type=int, default=20_000)
     p.add_argument("--batch-size", type=int, default=4096)
     p.add_argument("--learning-rate", type=float, default=3e-4)
+    p.add_argument("--entropy-mult", type=float, default=0.1)
 
     p.add_argument("--eval-every", type=int, default=10)
     p.add_argument("--num-eval-episodes", type=int, default=16384)
@@ -77,11 +81,22 @@ def main():
         prior_std=prior_std,
         rngs=rngs,
     )
-    decoder = GaussDecoder(
+    # decoder = GaussDecoder(
+    #     input_dim=args.encoder_hidden + env.obs_dim,
+    #     hidden_dim=args.head_hidden,
+    #     output_dim=env.design_dim,
+    #     init_log_std=args.init_log_std,
+    #     min_log_std=args.min_log_std,
+    #     max_log_std=args.max_log_std,
+    #     rngs=rngs,
+    # )
+    decoder = MultiHeadGaussDecoder(
         input_dim=args.encoder_hidden + env.obs_dim,
         hidden_dim=args.head_hidden,
         output_dim=env.design_dim,
         init_log_std=args.init_log_std,
+        min_log_std=args.min_log_std,
+        max_log_std=args.max_log_std,
         rngs=rngs,
     )
     policy = BeliefGaussPolicy(
@@ -93,10 +108,10 @@ def main():
 
     rng_key = random.PRNGKey(args.seed)
 
-    def callback(epoch):
+    def callback(epoch, diagnostics=None):
         if epoch % args.eval_every != 0:
             return
-        history, _, log_evidence = smc_for_bamdp(
+        history, _, log_evidence, _, _ = smc_for_bamdp(
             rng_key=random.fold_in(rng_key, epoch),
             num_time_steps=env.num_time_steps,
             num_particles=args.num_eval_episodes,
@@ -132,6 +147,7 @@ def main():
         slew_rate=args.slew_rate,
         num_epochs=args.num_epochs,
         batch_size=args.batch_size,
+        entropy_mult=args.entropy_mult,
         learning_rate=args.learning_rate,
         ess_threshold=args.ess_threshold,
         callback=callback,
