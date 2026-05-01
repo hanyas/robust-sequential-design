@@ -158,7 +158,7 @@ class BeliefDynamics(Protocol):
         observations: Array,
         designs: Array,
         time_index: int,
-    ) -> "SMCBelief | KalmanBelief": ...
+    ) -> tuple["SMCBelief | KalmanBelief", "BeliefInfo"]: ...
 
 
 class SMCBelief(NamedTuple):

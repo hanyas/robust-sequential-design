@@ -24,6 +24,7 @@ from rsed.inference.utils import (
     systematic_resampling,
 )
 from rsed.types import (
+    BeliefInfo,
     GaussianLikelihood,
     KalmanBelief,
     Kernel,
@@ -183,7 +184,7 @@ class SMCBeliefDynamics(NamedTuple):
         observations: Array,
         designs: Array,
         time_index: int,
-    ) -> SMCBelief:
+    ) -> tuple[SMCBelief, BeliefInfo]:
         return self._update_belief_vmapped(
             rng_key, alpha, belief, observations, designs, time_index
         )
@@ -197,7 +198,7 @@ class SMCBeliefDynamics(NamedTuple):
         observations: Array,
         designs: Array,
         time_index: int,
-    ) -> SMCBelief:
+    ) -> tuple[SMCBelief, BeliefInfo]:
         next_obs = observations[time_index]
         obs = observations[time_index - 1]
         design = designs[time_index - 1]
@@ -217,7 +218,7 @@ class SMCBeliefDynamics(NamedTuple):
 
         resample_key, move_key = random.split(rng_key)
 
-        def do_move(current: SMCBelief) -> SMCBelief:
+        def do_move(current: SMCBelief) -> tuple[SMCBelief, Array]:
             current = resample_smc_belief(
                 rng_key=resample_key,
                 belief=current,
@@ -232,12 +233,20 @@ class SMCBeliefDynamics(NamedTuple):
                 observations=observations,
                 designs=designs,
                 time_index=time_index,
-            )[0]
+            )
 
-        def no_move(current: SMCBelief) -> SMCBelief:
-            return current
+        def no_move(current: SMCBelief) -> tuple[SMCBelief, Array]:
+            return current, jnp.nan
 
-        return jax.lax.cond(should_move, do_move, no_move, belief)
+        next_belief, move_acceptance = jax.lax.cond(
+            should_move, do_move, no_move, belief
+        )
+        info = BeliefInfo(
+            ess=ess,
+            resampled=should_move,
+            move_acceptance=move_acceptance,
+        )
+        return next_belief, info
 
 
 jax.tree_util.register_pytree_node(
@@ -283,7 +292,7 @@ class KalmanBeliefDynamics(NamedTuple):
         observations: Array,
         designs: Array,
         time_index: int,
-    ) -> KalmanBelief:
+    ) -> tuple[KalmanBelief, BeliefInfo]:
         return self._update_belief_vmapped(
             rng_key, alpha, belief, observations, designs, time_index
         )
@@ -297,11 +306,11 @@ class KalmanBeliefDynamics(NamedTuple):
         observations: Array,
         designs: Array,
         time_index: int,
-    ) -> KalmanBelief:
+    ) -> tuple[KalmanBelief, BeliefInfo]:
         next_obs = observations[time_index]
         obs = observations[time_index - 1]
         design = designs[time_index - 1]
-        return update_kalman_belief(
+        next_belief = update_kalman_belief(
             alpha=alpha,
             belief=belief,
             likelihood=self.likelihood,
@@ -309,6 +318,12 @@ class KalmanBeliefDynamics(NamedTuple):
             observation=obs,
             design=design,
         )
+        info = BeliefInfo(
+            ess=jnp.nan,
+            resampled=jnp.zeros((), dtype=bool),
+            move_acceptance=jnp.nan,
+        )
+        return next_belief, info
 
     def sample(
         self,

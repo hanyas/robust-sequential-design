@@ -12,6 +12,7 @@ import jax
 from jax import Array
 from jax import random
 import jax.numpy as jnp
+import optax
 
 from rsed.policy.arch import GaussDecoder
 from rsed.policy.arch import GruHistoryEncoder
@@ -391,7 +392,7 @@ def train_recurrent_gauss_policy(
     observations: Array,
     designs: Array,
     sign: float = 1.0,
-) -> Array:
+) -> tuple[Array, Array]:
     """Take a single Adam step on the pathwise log-probability.
 
     The policy and optimizer state are mutated in place.
@@ -411,8 +412,9 @@ def train_recurrent_gauss_policy(
             (e.g. when the risk parameter $\\eta_\\alpha$ is negative).
 
     Returns:
-        Array
-            Scalar M-step loss.
+        tuple[Array, Array]
+            Scalar M-step loss and the global L2 gradient norm before the
+            optimizer update.
     """
 
     def loss_fn(p: RecurrentGaussPolicy) -> Array:
@@ -420,5 +422,6 @@ def train_recurrent_gauss_policy(
         return -1.0 * sign * jnp.mean(log_probs)
 
     loss, grads = nnx.value_and_grad(loss_fn)(policy)
+    grad_norm = optax.global_norm(grads)
     optimizer.update(policy, grads)
-    return loss
+    return loss, grad_norm

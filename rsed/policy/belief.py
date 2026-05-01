@@ -11,6 +11,7 @@ from flax import nnx
 from jax import Array
 from jax import random
 import jax.numpy as jnp
+import optax
 
 from rsed.inference.utils import nominal_log_weights_from_alpha
 from rsed.policy.arch import GaussDecoder
@@ -188,20 +189,26 @@ class BeliefGaussPolicy(nnx.Module):
         return self.bijector.forward(m)
 
     def entropy(self) -> Array:
-        """Return the entropy of the base Gaussian at the head.
+        """Return the entropy of the base Gaussian at zero decoder input.
 
-        The decoder's ``log_std`` is state-independent, so the base entropy
-        is a single scalar that ignores the bijector's volume change.
+        Routing through ``decoder(zeros)`` rather than reading a fixed
+        ``log_std`` Param keeps the method correct for both
+        ``GaussDecoder`` (state-independent log-std) and
+        ``MultiHeadGaussDecoder`` (state-dependent log-std). For the
+        former this is the constant base entropy; for the latter it
+        reports the log-std at zero hidden — i.e. the bias of the
+        log-std head, which is also the value at initialisation.
+
+        The decoder's input is the concatenation of the belief encoding
+        and the current observation, so the zero hidden has shape
+        ``(decoder.input_dim,) == (encoder.output_dim + obs_dim,)``.
 
         Returns:
             Array
                 Scalar base entropy.
         """
-        log_std = jnp.clip(
-            self.decoder.log_std.value,
-            self.decoder.min_log_std,
-            self.decoder.max_log_std,
-        )
+        zero_hidden = jnp.zeros((self.decoder.input_dim,))
+        _, log_std = self.decoder(zero_hidden)
         base = MultivariateNormalDiag(loc=jnp.zeros_like(log_std), scale_diag=jnp.exp(log_std))
         return base.entropy()
 
@@ -284,7 +291,7 @@ def train_belief_gauss_policy(
     beliefs: SMCBelief,
     observations: Array,
     sign: float = 1.0,
-) -> Array:
+) -> tuple[Array, Array]:
     """Maximise the log-probability of sampled designs via a single Adam step.
 
     The policy and optimizer state are mutated in place.
@@ -302,8 +309,9 @@ def train_belief_gauss_policy(
             Flat batch of observations $x_t$, shape (B, obs_dim).
 
     Returns:
-        Array
-            Scalar M-step loss (negative mean log-prob over the batch).
+        tuple[Array, Array]
+            Scalar M-step loss and the global L2 gradient norm before the
+            optimizer update (``optax.global_norm``).
     """
 
     def loss_fn(p: BeliefGaussPolicy) -> Array:
@@ -311,5 +319,6 @@ def train_belief_gauss_policy(
         return -1.0 * sign * jnp.mean(log_probs)
 
     loss, grads = nnx.value_and_grad(loss_fn)(policy)
+    grad_norm = optax.global_norm(grads)
     optimizer.update(policy, grads)
-    return loss
+    return loss, grad_norm

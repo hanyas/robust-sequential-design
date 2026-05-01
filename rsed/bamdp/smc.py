@@ -15,9 +15,6 @@ from jax import random
 import jax.numpy as jnp
 import optax
 
-from rsed.inference.types import Cache
-from rsed.inference.types import History
-from rsed.inference.types import Particles
 from rsed.inference.utils import effective_sample_size
 from rsed.inference.utils import normalize_log_weights
 from rsed.inference.utils import systematic_resampling
@@ -33,6 +30,11 @@ from rsed.policy.utils import flatten_pooled_triples
 from rsed.types import BAMDPReward
 from rsed.types import Belief
 from rsed.types import BeliefDynamics
+from rsed.types import BeliefInfo
+from rsed.types import Cache
+from rsed.types import History
+from rsed.types import HistoryInfo
+from rsed.types import Particles
 from rsed.types import PRNGKey
 from rsed.types import SMCBelief
 from rsed.utils import append_tree
@@ -45,7 +47,7 @@ def resample_history(
     history: History,
     resample_fn: Callable,
     ess_threshold: float = 0.75,
-) -> History:
+) -> tuple[History, HistoryInfo]:
     """Adaptively resample history particles when ESS drops below threshold.
 
     Args:
@@ -60,8 +62,9 @@ def resample_history(
             outer resampling entirely.
 
     Returns:
-        History
-            Resampled history with ancestor indices recorded.
+        tuple[History, HistoryInfo]
+            Resampled history with ancestor indices recorded, and the
+            pre-resample diagnostics for this step.
     """
     num_particles = history.log_weights.shape[0]
     ess = effective_sample_size(history.log_weights)
@@ -82,7 +85,9 @@ def resample_history(
         indices = jnp.arange(num_particles, dtype=jnp.int32)
         return current._replace(ancestors=indices)
 
-    return jax.lax.cond(should_resample, do_resample, no_resample, history)
+    next_history = jax.lax.cond(should_resample, do_resample, no_resample, history)
+    info = HistoryInfo(ess=ess, resampled=should_resample)
+    return next_history, info
 
 
 def smc_step(
@@ -100,7 +105,7 @@ def smc_step(
     resample_fn: Callable,
     stochastic: bool,
     time_index: int,
-) -> tuple[History, Cache, Belief, Array]:
+) -> tuple[History, Cache, Belief, Array, HistoryInfo, BeliefInfo]:
     """A single BA-MDP SMC step.
 
     Accumulates the per-step log-evidence contribution
@@ -146,15 +151,16 @@ def smc_step(
             deterministic mean.
 
     Returns:
-        tuple[History, Cache, SMCBelief, Array]
-            Updated history, cache, belief, and the scalar log-evidence
-            increment for this step.
+        tuple[History, Cache, SMCBelief, Array, HistoryInfo, BeliefInfo]
+            Updated history, cache, belief, the scalar log-evidence
+            increment for this step, and the per-step outer/inner SMC
+            diagnostics.
     """
     risk_param = (alpha - 1.0) / alpha
     num_particles = history.log_weights.shape[0]
 
     rng_key, sub_key = random.split(rng_key)
-    history = resample_history(
+    history, history_info = resample_history(
         rng_key=sub_key,
         history=history,
         resample_fn=resample_fn,
@@ -225,7 +231,7 @@ def smc_step(
     rng_key, sub_key = random.split(rng_key)
     update_keys = random.split(sub_key, num_particles)
 
-    next_belief = dynamics.update_belief(
+    next_belief, belief_info = dynamics.update_belief(
         rng_key=update_keys,
         alpha=alpha,
         belief=belief,
@@ -245,7 +251,7 @@ def smc_step(
         ancestors=ancestors,
         rewards=rewards,
     )
-    return next_history, next_cache, next_belief, log_evidence_inc
+    return next_history, next_cache, next_belief, log_evidence_inc, history_info, belief_info
 
 
 @partial(
@@ -271,7 +277,7 @@ def smc_for_bamdp(
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
     stochastic: bool = True,
-) -> tuple[History, Belief, Array]:
+) -> tuple[History, Belief, Array, HistoryInfo, BeliefInfo]:
     """Run the nested SMC forward sweep for BA-MDP trajectory sampling.
 
     Returns a scalar log-evidence estimate ``log Z_T`` in addition to the
@@ -312,10 +318,11 @@ def smc_for_bamdp(
             deterministic mean.
 
     Returns:
-        tuple[History, SMCBelief, Array]
+        tuple[History, SMCBelief, Array, HistoryInfo, BeliefInfo]
             Time-major history (T+1, N, ...), decision-time beliefs
-            (T, N, ...) at each step before the IBIS update, and a scalar
-            log-evidence estimate.
+            (T, N, ...) at each step before the IBIS update, a scalar
+            log-evidence estimate, and per-step outer/inner SMC
+            diagnostics stacked along the leading time axis (T, ...).
     """
     design_dim = policy.dim
 
@@ -353,7 +360,7 @@ def smc_for_bamdp(
     def smc_loop(carry, args):
         history, cache, belief = carry
         key, time_idx = args
-        next_history, next_cache, next_belief, log_evidence_step = smc_step(
+        next_history, next_cache, next_belief, log_evidence_step, history_info, belief_info = smc_step(
             rng_key=key,
             history=history,
             belief=belief,
@@ -369,12 +376,21 @@ def smc_for_bamdp(
             stochastic=stochastic,
             time_index=time_idx,
         )
-        return (next_history, next_cache, next_belief), (next_history, belief, log_evidence_step)
+        return (
+            (next_history, next_cache, next_belief),
+            (next_history, belief, log_evidence_step, history_info, belief_info),
+        )
 
     keys = random.split(rng_key, num_time_steps)
     time_indices = jnp.arange(1, num_time_steps + 1, dtype=jnp.int32)
 
-    (_, _, last_belief), (all_history, all_beliefs, log_evidence_steps) = jax.lax.scan(
+    (_, _, last_belief), (
+        all_history,
+        all_beliefs,
+        log_evidence_steps,
+        history_info,
+        belief_info,
+    ) = jax.lax.scan(
         f=smc_loop,
         init=(init_history, init_cache, init_belief),
         xs=(keys, time_indices),
@@ -383,7 +399,7 @@ def smc_for_bamdp(
     history = prepend_tree(init_history, all_history)
     beliefs = append_tree(all_beliefs, last_belief)
     log_evidence = jnp.sum(log_evidence_steps)
-    return history, beliefs, log_evidence
+    return history, beliefs, log_evidence, history_info, belief_info
 
 
 @partial(nnx.jit, static_argnames=("resample", "resample_fn"))
@@ -393,7 +409,7 @@ def backward_tracing(
     beliefs: SMCBelief,
     resample: bool = True,
     resample_fn: Callable = systematic_resampling,
-) -> tuple[Particles, SMCBelief]:
+) -> tuple[Particles, SMCBelief, Array]:
     """Genealogy tracking to recover smoothed trajectories and beliefs.
 
     Args:
@@ -409,8 +425,11 @@ def backward_tracing(
             Resampling function.
 
     Returns:
-        tuple[Particles, SMCBelief]
-            traced_particles (T+1, N, ...) and traced_beliefs (T, N, ...).
+        tuple[Particles, SMCBelief, Array]
+            traced_particles (T+1, N, ...), traced_beliefs (T, N, ...),
+            and traced_indices (T+1, N) — the per-step ancestor index at
+            which each surviving final particle was located. Useful for
+            measuring genealogy depth via ``len(unique(traced_indices[t]))``.
     """
     _, num_particles = history.weights.shape
 
@@ -430,7 +449,7 @@ def backward_tracing(
         a = ancestors[idx]
         return a, (a, tree_take(particles, a))
 
-    _, (traced_indices, traced_particles) = jax.lax.scan(
+    _, (traced_indices_inner, traced_particles) = jax.lax.scan(
         f=tracing_fn,
         init=ancestor,
         xs=(
@@ -443,10 +462,13 @@ def backward_tracing(
     traced_particles = append_tree(traced_particles, last_particles)
     traced_beliefs = jax.vmap(tree_take, in_axes=(0, 0))(
         jax.tree.map(lambda x: x[:-1], beliefs),
-        traced_indices,
+        traced_indices_inner,
+    )
+    traced_indices = jnp.concatenate(
+        [traced_indices_inner, ancestor[None, :]], axis=0
     )
 
-    return traced_particles, traced_beliefs
+    return traced_particles, traced_beliefs, traced_indices
 
 
 def score_climbing(
@@ -462,6 +484,7 @@ def score_climbing(
     batch_size: int,
     entropy_mult: float = 0.0,
     learning_rate: float = 3e-4,
+    grad_clip: float = 10.0,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
     callback: Callable | None = None,
@@ -494,6 +517,8 @@ def score_climbing(
             Mini-batch size for M-step gradient updates.
         learning_rate: float
             Adam learning rate used for the M-step.
+        grad_clip: float
+            Global L2 gradient-norm clip applied before the Adam update.
         entropy_mult: float
             Per-step entropy bonus weight passed to the E-step SMC sweep.
         ess_threshold: float
@@ -507,16 +532,23 @@ def score_climbing(
         RecurrentPolicy
             The updated policy module.
     """
-    optimizer = nnx.Optimizer(policy, optax.adamw(learning_rate), wrt=nnx.Param)
+    optimizer = nnx.Optimizer(
+        policy,
+        optax.chain(
+            optax.clip_by_global_norm(grad_clip),
+            optax.adam(learning_rate),
+        ),
+        wrt=nnx.Param,
+    )
     sign = 1.0 if alpha > 1.0 else -1.0
+
+    if callback is not None:
+        callback(0, None)
 
     for epoch in range(num_epochs):
 
-        if callback is not None:
-            callback(epoch)
-
         rng_key, sub_key = random.split(rng_key)
-        history, beliefs, _ = smc_for_bamdp(
+        history, beliefs, _, history_info, belief_info = smc_for_bamdp(
             rng_key=sub_key,
             num_time_steps=num_time_steps,
             num_particles=num_particles,
@@ -532,12 +564,15 @@ def score_climbing(
         )
 
         rng_key, sub_key = random.split(rng_key)
-        traced_particles, traced_beliefs = backward_tracing(
+        traced_particles, traced_beliefs, traced_indices = backward_tracing(
             rng_key=sub_key,
             history=history,
             beliefs=beliefs,
             resample_fn=resample_fn,
         )
+
+        losses: list[Array] = []
+        grad_norms: list[Array] = []
 
         if isinstance(policy, BeliefGaussPolicy):
             flat_designs, flat_observations, flat_beliefs = flatten_belief_triples(
@@ -546,14 +581,13 @@ def score_climbing(
             )
             num_triples = flat_designs.shape[0]
 
-            losses = []
             rng_key, sub_key = random.split(rng_key)
             batch_indices = batch_data(sub_key, num_triples, batch_size)
             for batch_idx in batch_indices:
                 beliefs = jax.tree.map(lambda x: x[batch_idx, ...], flat_beliefs)
                 designs = jax.tree.map(lambda x: x[batch_idx, ...], flat_designs)
                 observations = jax.tree.map(lambda x: x[batch_idx, ...], flat_observations)
-                loss = train_belief_gauss_policy(
+                loss, grad_norm = train_belief_gauss_policy(
                     policy=policy,
                     optimizer=optimizer,
                     designs=designs,
@@ -562,6 +596,7 @@ def score_climbing(
                     sign=sign,
                 )
                 losses.append(loss)
+                grad_norms.append(grad_norm)
         elif isinstance(policy, PooledGaussPolicy):
             flat_obs, flat_designs, flat_time, flat_targets = flatten_pooled_triples(
                 traced_particles=traced_particles,
@@ -569,11 +604,10 @@ def score_climbing(
             num_triples = flat_targets.shape[0]
             flat_masks = (jnp.arange(flat_designs.shape[-2]) < (flat_time[..., None] - 1)).astype(flat_designs.dtype)
 
-            losses = []
             rng_key, sub_key = random.split(rng_key)
             batch_indices = batch_data(sub_key, num_triples, batch_size)
             for batch_idx in batch_indices:
-                loss = train_pooled_gauss_policy(
+                loss, grad_norm = train_pooled_gauss_policy(
                     policy=policy,
                     optimizer=optimizer,
                     observations=flat_obs[batch_idx],
@@ -583,14 +617,14 @@ def score_climbing(
                     sign=sign,
                 )
                 losses.append(loss)
+                grad_norms.append(grad_norm)
         else:
-            losses = []
             rng_key, sub_key = random.split(rng_key)
             batch_indices = batch_data(sub_key, num_particles, batch_size)
             for batch_idx in batch_indices:
                 designs = jax.tree.map(lambda x: x[:, batch_idx], traced_particles.designs)
                 observations = jax.tree.map(lambda x: x[:, batch_idx], traced_particles.observations)
-                loss = train_recurrent_gauss_policy(
+                loss, grad_norm = train_recurrent_gauss_policy(
                     policy=policy,
                     optimizer=optimizer,
                     observations=observations,
@@ -598,8 +632,16 @@ def score_climbing(
                     sign=sign,
                 )
                 losses.append(loss)
+                grad_norms.append(grad_norm)
 
-    if callback is not None:
-        callback(epoch)
+        diagnostics = {
+            "history_info": history_info,
+            "belief_info": belief_info,
+            "traced_indices": traced_indices,
+            "losses": jnp.stack(losses) if losses else jnp.zeros((0,)),
+            "grad_norms": jnp.stack(grad_norms) if grad_norms else jnp.zeros((0,)),
+        }
+        if callback is not None:
+            callback(epoch + 1, diagnostics)
 
     return policy

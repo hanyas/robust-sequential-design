@@ -11,6 +11,7 @@ from flax import nnx
 from jax import Array
 from jax import random
 import jax.numpy as jnp
+import optax
 
 from rsed.policy.arch import GaussDecoder
 from rsed.policy.arch import PooledHistoryEncoder
@@ -316,7 +317,7 @@ def train_pooled_gauss_policy(
     masks: Array,
     targets: Array,
     sign: float = 1.0,
-) -> Array:
+) -> tuple[Array, Array]:
     """Take a single Adam step on a batch of decision triples.
 
     Each row is one ``(trajectory, step)`` decision triple: the encoder sees
@@ -344,8 +345,9 @@ def train_pooled_gauss_policy(
             (e.g. when the risk parameter $\\eta_\\alpha$ is negative).
 
     Returns:
-        Array
-            Scalar M-step loss.
+        tuple[Array, Array]
+            Scalar M-step loss and the global L2 gradient norm before the
+            optimizer update (``optax.global_norm``).
     """
 
     def loss_fn(p: PooledGaussPolicy) -> Array:
@@ -353,5 +355,6 @@ def train_pooled_gauss_policy(
         return -1.0 * sign * jnp.mean(log_probs)
 
     loss, grads = nnx.value_and_grad(loss_fn)(policy)
+    grad_norm = optax.global_norm(grads)
     optimizer.update(policy, grads)
-    return loss
+    return loss, grad_norm
