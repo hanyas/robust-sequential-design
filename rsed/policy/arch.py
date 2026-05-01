@@ -15,14 +15,7 @@ from rsed.inference.utils import weighted_quantiles
 
 
 class Normalizer(nnx.Module):
-    """Constant per-dim affine layer mapping ``[low, high] -> [-1, 1]``.
-
-    ``forward(x) = (x - center) / half_span`` and
-    ``inverse(y) = center + y * half_span``, where ``center = (low + high) / 2``
-    and ``half_span = (high - low) / 2``. Bounds are stored as ``nnx.data``
-    leaves — non-trainable but tracked in the pytree so they ride with the
-    module under jit and are invisible to an ``nnx.Param``-keyed optimiser.
-    """
+    """Constant per-dim affine layer mapping ``[low, high] -> [-1, 1]``."""
 
     def __init__(self, low: Array, high: Array):
         low = jnp.asarray(low)
@@ -86,13 +79,7 @@ class MLP(nnx.Module):
 
 
 class GaussDecoder(nnx.Module):
-    """Maps a hidden state to a Gaussian with a state-independent log-std.
-
-    Shared dense trunk + a single ``Linear`` mean head. The log-std is one
-    learnable ``Param`` vector shared across all inputs, clamped to
-    ``[min_log_std, max_log_std]`` after lookup. See
-    ``MultiHeadGaussDecoder`` for the state-dependent variant.
-    """
+    """Maps a hidden state to a Gaussian with a state-independent log-std."""
 
     def __init__(
         self,
@@ -136,6 +123,7 @@ class GaussDecoder(nnx.Module):
 
         self.min_log_std = min_log_std
         self.max_log_std = max_log_std
+        self.input_dim = input_dim
         self.output_dim = output_dim
 
     def __call__(self, x: Array) -> tuple[Array, Array]:
@@ -163,16 +151,7 @@ class GaussDecoder(nnx.Module):
 
 
 class MultiHeadGaussDecoder(nnx.Module):
-    """Maps a hidden state to a Gaussian with a state-dependent log-std.
-
-    Same shared-trunk shape as ``GaussDecoder`` but with two ``Linear``
-    heads on top: one for the mean, one for the log-std. The log-std head
-    bias is initialised to ``init_log_std``, so with the kernel near zero
-    the initial std is ``exp(init_log_std)`` regardless of input. The
-    log-std is clamped to ``[min_log_std, max_log_std]``. Mirrors the
-    two-headed parameterisation of RL-BOED's
-    ``GaussianMLPTwoHeadedModule``.
-    """
+    """Maps a hidden state to a Gaussian with a state-dependent log-std."""
 
     def __init__(
         self,
@@ -220,6 +199,7 @@ class MultiHeadGaussDecoder(nnx.Module):
 
         self.min_log_std = min_log_std
         self.max_log_std = max_log_std
+        self.input_dim = input_dim
         self.output_dim = output_dim
 
     def __call__(self, x: Array) -> tuple[Array, Array]:
@@ -245,14 +225,7 @@ class MultiHeadGaussDecoder(nnx.Module):
 
 
 class EntropyMult(nnx.Module):
-    """Learnable scalar SAC entropy multiplier, log-parameterised.
-
-    State-only module wrapping a single ``Param`` ``log_value``; the
-    multiplier itself is recovered as ``exp(log_value)`` via the ``value``
-    property. Optimising in log-space keeps the multiplier strictly
-    positive and produces well-scaled gradients for the SAC v2 dual
-    update.
-    """
+    """Learnable scalar SAC entropy multiplier, log-parameterised."""
 
     def __init__(self, init_value: float = 1.0):
         self.log_value = nnx.Param(jnp.asarray(jnp.log(init_value), dtype=jnp.float32))
@@ -263,11 +236,7 @@ class EntropyMult(nnx.Module):
 
 
 class GruHistoryEncoder(nnx.Module):
-    """Recurrent encoder over (observation, design) pairs.
-
-    At each step the observation is concatenated with the previous design,
-    passed through a dense stack, then through a stack of GRU cells.
-    """
+    """Recurrent encoder over (observation, design) pairs."""
 
     def __init__(
         self,
@@ -390,19 +359,7 @@ class GruHistoryEncoder(nnx.Module):
 
 
 class PooledHistoryEncoder(nnx.Module):
-    """Permutation-invariant deep-set encoder over (design, observation) history pairs.
-
-    Each (design, observation) pair is encoded by a shared per-pair MLP. The
-    per-pair encodings are masked and sum-pooled across the time axis to yield
-    a fixed-size history representation. Permutation-invariant by construction:
-    the order of past pairs does not affect the output.
-
-    Mirrors the encoder used by iDAD (Foster et al., 2021) and RL-BOED's
-    ``AdaptiveTanhGaussianPolicy``: per-pair MLP + masked sum-pool, no
-    attention or recurrence. The pair-level MLP can learn arbitrary sufficient
-    statistics; sum-pool combines them additively, the same shape as
-    log-likelihood accumulation under exchangeable observations.
-    """
+    """Permutation-invariant deep-set encoder over (design, observation) history pairs."""
 
     def __init__(
         self,
@@ -490,13 +447,7 @@ class PooledHistoryEncoder(nnx.Module):
 
 
 class SetAttentionBlock(nnx.Module):
-    """Pre-norm self-attention block over a set of feature vectors.
-
-    Applies layer-normalised multihead self-attention with a residual connection,
-    followed by a layer-normalised row-wise feedforward with another residual.
-    The feedforward is a single ``Linear + ReLU``, matching the ``rFF`` used in
-    the Set Transformer reference implementation (Lee et al., 2019).
-    """
+    """Pre-norm self-attention block over a set of feature vectors."""
 
     def __init__(
         self,
@@ -535,21 +486,7 @@ class SetAttentionBlock(nnx.Module):
 
 
 class WeightedPMA(nnx.Module):
-    r"""Pooling by Multi-head Attention with importance-weight modulation.
-
-    A single learnable seed vector $s \in \mathbb{R}^d$ cross-attends to the
-    set features. Attention logits are augmented with $\log w_i$ so that
-    elements with negligible importance weight contribute negligibly to the
-    pooled output:
-
-    $$
-        \text{attn}_i \;\propto\; \exp\!\big( q^\top k_i / \sqrt{d_h} \,+\, \log w_i \big)
-        \;=\; w_i \cdot \exp\!\big(q^\top k_i / \sqrt{d_h}\big).
-    $$
-
-    Pre-norm + residual + row-wise feed-forward, matching the PMA block of
-    the Set Transformer (Lee et al., 2019).
-    """
+    r"""Pooling by Multi-head Attention with importance-weight modulation."""
 
     def __init__(
         self,
@@ -636,21 +573,7 @@ class WeightedPMA(nnx.Module):
 
 
 class MCBeliefEncoder(nnx.Module):
-    """Set-Transformer encoder for weighted SMC belief states.
-
-    Particles are projected to ``hidden_dim`` and contextualised by a stack of
-    self-attention blocks (symmetric in particle index, no weight info). Two
-    weight-aware ``WeightedPMA`` heads then aggregate the contextualised
-    particles using the alpha-tilted and nominal weights respectively, giving
-    the policy access to both the risk-tilted and risk-neutral views of the
-    posterior. The two pooled vectors are concatenated and projected to
-    ``output_dim``.
-
-    Replaces the earlier sum-pool aggregator with the textbook Set-Transformer
-    recipe (Lee et al., 2019, Sec. 3.2): SAB stack for contextualisation,
-    PMA for aggregation. Importance weights enter only at PMA, which is the
-    aggregation step.
-    """
+    """Set-Transformer encoder for weighted SMC belief states."""
 
     def __init__(
         self,
@@ -748,20 +671,7 @@ class MCBeliefEncoder(nnx.Module):
 
 
 class MomentsBeliefEncoder(nnx.Module):
-    r"""Closed-form summary encoder for weighted SMC belief states.
-
-    For each of the $\alpha$-tilted and nominal posteriors, computes the
-    weighted mean, weighted std, and weighted quantiles of the particles
-    (default 10/50/95 percentiles). Means and quantiles live on the same
-    scale as the particles, so they are centred and scaled by the prior:
-    ``(x - prior_mean) / prior_std``. The std is invariant under shift, so
-    only the scale is applied: ``std / prior_std``. The concatenated feature
-    vector is mapped to ``output_dim`` by a ReLU MLP.
-
-    Cheaper and lighter than the attention-based ``MCBeliefEncoder``;
-    appropriate when a few weighted summary statistics already capture the
-    decision-relevant content of the posterior.
-    """
+    r"""Closed-form summary encoder for weighted SMC belief states."""
 
     def __init__(
         self,

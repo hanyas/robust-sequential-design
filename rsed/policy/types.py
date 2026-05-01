@@ -12,14 +12,7 @@ from rsed.types import SMCBelief
 
 @runtime_checkable
 class RecurrentPolicy(Protocol):
-    r"""Recurrent design policy $\pi_\phi(\xi_t \mid x_t, \xi_{t-1}, h_{t-1})$.
-
-    The carry ``h`` is an opaque per-policy state; callers treat it as
-    transparent data and round-trip it through ``reset``, ``encode``, and
-    ``sample``. Implementations expose both stepwise scoring (``log_prob``,
-    ``sample_and_log_prob``) and full-trajectory scoring
-    (``pathwise_log_prob``, ``pathwise_hidden``).
-    """
+    r"""Recurrent design policy $\pi_\phi(\xi_t \mid x_t, \xi_{t-1}, h_{t-1})$."""
 
     dim: int
 
@@ -88,15 +81,7 @@ class RecurrentPolicy(Protocol):
 
 @runtime_checkable
 class PooledPolicy(Protocol):
-    r"""Permutation-invariant deep-set design policy
-    $\pi_\phi(\xi_t \mid \{(\xi_k, x_{k+1})\}_{k<t})$.
-
-    Stateless across timesteps: the policy reads the full cached history at
-    every call rather than maintaining a recurrent carry. The ``mask``
-    selects which ``(design, observation)`` pairs are valid (1.0) vs
-    padding (0.0). Sampling/scoring methods return a leading ``None`` slot
-    in their tuples to mirror the ``RecurrentPolicy`` carry interface.
-    """
+    r"""Permutation-invariant deep-set design policy"""
 
     dim: int
 
@@ -145,14 +130,7 @@ class PooledPolicy(Protocol):
 
 @runtime_checkable
 class BeliefPolicy(Protocol):
-    r"""Belief-conditioned design policy $\pi_\phi(\xi_t \mid b_t, x_t)$.
-
-    The belief $b_t$ is the particle posterior over $\theta$ after
-    incorporating observations up to $x_t$. Because the BA-MDP transition
-    depends on $x_t$ alongside $\theta$, the policy also conditions on the
-    current observation. Stateless wrt. the policy's internal carry:
-    the belief and the observation are the memory.
-    """
+    r"""Belief-conditioned design policy $\pi_\phi(\xi_t \mid b_t, x_t)$."""
 
     dim: int
 
