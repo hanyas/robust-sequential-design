@@ -10,7 +10,7 @@ from jax import Array
 from jax import random
 import jax.numpy as jnp
 
-from rsed.inference.types import Particles
+from rsed.types import Particles
 from rsed.types import PRNGKey
 from rsed.types import SMCBelief
 

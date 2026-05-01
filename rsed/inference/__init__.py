@@ -1,5 +1,6 @@
-from rsed.inference.types import BeliefInfo
-from rsed.inference.types import HistoryInfo
+from rsed.types import BeliefInfo
+from rsed.types import Cache
+from rsed.types import HistoryInfo
 from rsed.utils import append_tree
 from rsed.utils import prepend_tree
 
@@ -29,6 +30,7 @@ from .utils import weighted_variance
 __all__ = [
     "BeliefInfo",
     "HistoryInfo",
+    "Cache",
     "alpha_expectation",
     "append_tree",
     "create_mala_kernel",

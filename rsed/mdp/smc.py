@@ -13,8 +13,8 @@ from jax import random
 import jax.numpy as jnp
 import optax
 
-from rsed.inference.types import History
-from rsed.inference.types import Particles
+from rsed.types import History
+from rsed.types import Particles
 from rsed.inference.utils import effective_sample_size
 from rsed.inference.utils import normalize_log_weights
 from rsed.inference.utils import systematic_resampling
@@ -351,11 +351,10 @@ def score_climbing(
     """
     optimizer = nnx.Optimizer(policy, optax.adamw(learning_rate), wrt=nnx.Param)
 
+    if callback is not None:
+        callback(0)
+
     for epoch in range(num_epochs):
-
-        if callback is not None:
-            callback(epoch)
-
         # --- E-step: SMC forward sweep ---
         rng_key, sub_key = random.split(rng_key, 2)
         history = smc_for_mdp(
@@ -387,7 +386,7 @@ def score_climbing(
                 designs=designs,
             )
 
-    if callback is not None:
-        callback(num_epochs)
+        if callback is not None:
+            callback(epoch + 1)
 
     return policy
