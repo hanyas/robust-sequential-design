@@ -91,13 +91,16 @@ def quadratic_reward(
     deviation from ``goal``.
     """
 
-    @partial(jnp.vectorize, signature="(o),(d)->()")
-    def reward_fn(observation: Array, design: Array) -> Array:
+    @partial(jax.vmap, in_axes=(0, 0))
+    def _vmapped_fn(observation: Array, design: Array) -> Array:
         q, dq = observation
         x = jnp.array([q % (2.0 * jnp.pi), dq])
         goal_penalty = jnp.sum(goal_cost * jnp.square(x - goal))
         design_penalty = jnp.sum(design_cost * jnp.square(design))
         return -0.5 * (goal_penalty + design_penalty)
+
+    def reward_fn(observation: Array, design: Array) -> Array:
+        return _vmapped_fn(observation, design)
 
     return reward_fn
 
@@ -110,7 +113,7 @@ def robust_info_gain_reward(likelihood: Likelihood) -> BAMDPReward:
     """
 
     @partial(jax.vmap, in_axes=(None, 0, 0, 0, 0))
-    def _vmapped(
+    def _vmapped_fn(
         alpha: float,
         next_observation: Array,
         belief: SMCBelief,
@@ -130,7 +133,7 @@ def robust_info_gain_reward(likelihood: Likelihood) -> BAMDPReward:
         observation: Array,
         design: Array,
     ) -> Array:
-        return _vmapped(alpha, next_observation, belief, observation, design)
+        return _vmapped_fn(alpha, next_observation, belief, observation, design)
 
     return reward_fn
 
@@ -192,7 +195,7 @@ def kalman_info_gain_reward(likelihood: Likelihood) -> BAMDPReward:
     """
 
     @partial(jax.vmap, in_axes=(None, 0, 0, 0, 0))
-    def _vmapped(
+    def _vmapped_fn(
         alpha: float,
         next_observation: Array,
         belief: KalmanBelief,
@@ -208,7 +211,7 @@ def kalman_info_gain_reward(likelihood: Likelihood) -> BAMDPReward:
         observation: Array,
         design: Array,
     ) -> Array:
-        return _vmapped(alpha, next_observation, belief, observation, design)
+        return _vmapped_fn(alpha, next_observation, belief, observation, design)
 
     return reward_fn
 
@@ -290,7 +293,7 @@ def kalman_robust_info_gain_reward(
     linear-Gaussian case. ``alpha`` is supplied at call time."""
 
     @partial(jax.vmap, in_axes=(None, 0, 0, 0, 0))
-    def _vmapped(
+    def _vmapped_fn(
         alpha: float,
         next_observation: Array,
         belief: KalmanBelief,
@@ -314,6 +317,6 @@ def kalman_robust_info_gain_reward(
         observation: Array,
         design: Array,
     ) -> Array:
-        return _vmapped(alpha, next_observation, belief, observation, design)
+        return _vmapped_fn(alpha, next_observation, belief, observation, design)
 
     return reward_fn
