@@ -49,8 +49,8 @@ class LogNormalPrior(NamedTuple):
 
 class CartpoleLikelihood(NamedTuple):
     obs_dim: int = 4
-    design_dim: int = 1
     param_dim: int = 3
+    design_dim: int = 1
     step_size: float = 0.05
     noise_scale: float = 0.1
 

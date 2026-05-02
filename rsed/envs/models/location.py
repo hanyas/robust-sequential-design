@@ -19,6 +19,7 @@ from rsed.types import PRNGKey
 _DESIGN_SHIFT = 0.0
 _DESIGN_SCALE = 4.0
 _OBSERVATION_LOW = -3.0
+# _OBSERVATION_LOW = -10.0
 _OBSERVATION_HIGH = 10.0
 
 
@@ -41,11 +42,11 @@ class LocationLikelihood(NamedTuple):
     """
 
     obs_dim: int = 1
-    design_dim: int = 2
     param_dim: int = 4
+    design_dim: int = 2
     num_sources: int = 2
-    amplitude: float = 1.0
     base: float = 0.1
+    amplitude: float = 1.0
     smoothing: float = 1e-4
     noise_scale: float = 0.5
 

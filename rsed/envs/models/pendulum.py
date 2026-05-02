@@ -45,8 +45,8 @@ class GaussianPrior(NamedTuple):
 
 class PendulumLikelihood(NamedTuple):
     obs_dim: int = 2
-    design_dim: int = 1
     param_dim: int = 3
+    design_dim: int = 1
     step_size: float = 0.05
     noise_scale: float = 0.1
 
