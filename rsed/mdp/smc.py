@@ -18,8 +18,8 @@ from rsed.types import Particles
 from rsed.inference.utils import effective_sample_size
 from rsed.inference.utils import normalize_log_weights
 from rsed.inference.utils import systematic_resampling
-from rsed.policy import RecurrentGaussPolicy
-from rsed.policy import train_recurrent_gauss_policy
+from rsed.policy import RecurrentHistoryGaussPolicy
+from rsed.policy import train_recurrent_history_gauss_policy
 from rsed.policy.utils import batch_data
 from rsed.types import Dynamics
 from rsed.types import MDPReward
@@ -76,7 +76,7 @@ def resample_history(
 def smc_step(
     rng_key: PRNGKey,
     history: History,
-    policy: RecurrentGaussPolicy,
+    policy: RecurrentHistoryGaussPolicy,
     dynamics: Dynamics,
     reward_fn: MDPReward,
     temperature: float,
@@ -93,7 +93,7 @@ def smc_step(
             Current particle cloud.
         dynamics: Dynamics
             Sample-able transition.
-        policy: RecurrentGaussPolicy
+        policy: RecurrentHistoryGaussPolicy
             Recurrent policy.
         reward_fn: MDPReward
             ``reward_fn(obs, design) -> reward``.
@@ -162,7 +162,7 @@ def smc_for_mdp(
     rng_key: PRNGKey,
     num_time_steps: int,
     num_particles: int,
-    policy: RecurrentGaussPolicy,
+    policy: RecurrentHistoryGaussPolicy,
     dynamics: Dynamics,
     reward_fn: MDPReward,
     temperature: float = 0.1,
@@ -183,7 +183,7 @@ def smc_for_mdp(
             Number of time steps T.
         num_particles: int
             Number of trajectory particles N.
-        policy: RecurrentGaussPolicy
+        policy: RecurrentHistoryGaussPolicy
             Recurrent policy (frozen during the sweep).
         temperature: float
             Inverse temperature on reward.
@@ -300,7 +300,7 @@ def score_climbing(
     rng_key: PRNGKey,
     num_time_steps: int,
     num_particles: int,
-    policy: RecurrentGaussPolicy,
+    policy: RecurrentHistoryGaussPolicy,
     dynamics: Dynamics,
     reward_fn: MDPReward,
     temperature: float,
@@ -310,7 +310,7 @@ def score_climbing(
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
     callback: Callable | None = None,
-) -> RecurrentGaussPolicy:
+) -> RecurrentHistoryGaussPolicy:
     """Score-climbing loop: alternate SMC (E) and policy gradient (M).
 
     The policy is mutated in place by the M-step updates; the same module is
@@ -327,7 +327,7 @@ def score_climbing(
             Trajectory length T.
         num_particles: int
             SMC particle count N.
-        policy: RecurrentGaussPolicy
+        policy: RecurrentHistoryGaussPolicy
             Recurrent policy, updated in place.
         temperature: float
             Inverse temperature.
@@ -346,7 +346,7 @@ def score_climbing(
             once more after the final epoch.
 
     Returns:
-        RecurrentGaussPolicy
+        RecurrentHistoryGaussPolicy
             The updated policy module.
     """
     optimizer = nnx.Optimizer(policy, optax.adamw(learning_rate), wrt=nnx.Param)
@@ -379,7 +379,7 @@ def score_climbing(
             designs = jax.tree.map(lambda x: x[:, batch_idx], particles.designs)
             observations = jax.tree.map(lambda x: x[:, batch_idx], particles.observations)
 
-            train_recurrent_gauss_policy(
+            train_recurrent_history_gauss_policy(
                 policy=policy,
                 optimizer=optimizer,
                 observations=observations,

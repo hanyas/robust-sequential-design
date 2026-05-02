@@ -11,7 +11,7 @@ from rsed.types import SMCBelief
 
 
 @runtime_checkable
-class RecurrentPolicy(Protocol):
+class RecurrentHistoryPolicy(Protocol):
     r"""Recurrent design policy $\pi_\phi(\xi_t \mid x_t, \xi_{t-1}, h_{t-1})$."""
 
     dim: int
@@ -80,7 +80,7 @@ class RecurrentPolicy(Protocol):
 
 
 @runtime_checkable
-class PooledPolicy(Protocol):
+class PooledHistoryPolicy(Protocol):
     r"""Permutation-invariant deep-set design policy"""
 
     dim: int

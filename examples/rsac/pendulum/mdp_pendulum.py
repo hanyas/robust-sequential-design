@@ -12,14 +12,14 @@ from jax.scipy.special import logsumexp
 import matplotlib.pyplot as plt
 
 from rsed.critic import QHead
-from rsed.critic import create_critic_ensemble
+from rsed.critic import create_recurrent_history_critic_ensemble
 from rsed.envs import create_pendulum_mdp
 from rsed.mdp import actor_critic
 from rsed.mdp import execute_policy
 from rsed.policy import MLP
 from rsed.policy import GruHistoryEncoder
 from rsed.policy import MultiHeadGaussDecoder
-from rsed.policy import RecurrentGaussPolicy
+from rsed.policy import RecurrentHistoryGaussPolicy
 from rsed.policy import Tanh
 
 
@@ -112,7 +112,7 @@ def main():
             )
         )
 
-    policy = RecurrentGaussPolicy(
+    policy = RecurrentHistoryGaussPolicy(
         encoder=make_encoder(rngs),
         decoder=MultiHeadGaussDecoder(
             input_dim=args.encoder_cells[-1],
@@ -125,7 +125,7 @@ def main():
         ),
         bijector=Block(Tanh(), ndims=1),
     )
-    critics = create_critic_ensemble(
+    critics = create_recurrent_history_critic_ensemble(
         encoder_factory=make_encoder,
         head_factory=make_head,
         num_heads=args.num_heads,

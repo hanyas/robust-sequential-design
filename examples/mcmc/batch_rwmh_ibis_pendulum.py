@@ -19,7 +19,7 @@ from rsed.inference.belief import update_smc_belief
 from rsed.inference.rwmh import create_random_walk_kernel
 from rsed.inference.rwmh import make_cov_proposal
 from rsed.types import BeliefInfo
-from rsed.policy import RecurrentUniformPolicy
+from rsed.policy import RecurrentHistoryUniformPolicy
 from rsed.types import Kernel
 from rsed.types import Likelihood
 from rsed.types import Prior
@@ -31,7 +31,7 @@ def generate_trajectory(
     rng_key: PRNGKey,
     prior: Prior,
     likelihood: Likelihood,
-    policy: RecurrentUniformPolicy,
+    policy: RecurrentHistoryUniformPolicy,
     init_obs: Array,
     num_time_steps: int,
 ) -> tuple[Array, Array, Array]:
@@ -152,7 +152,7 @@ if __name__ == "__main__":
     init_obs = likelihood.init(random.PRNGKey(0))
     num_time_steps = ssm.num_time_steps
 
-    policy = RecurrentUniformPolicy(
+    policy = RecurrentHistoryUniformPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )

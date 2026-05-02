@@ -18,7 +18,7 @@ from rsed.inference.rwmh import create_random_walk_kernel
 from rsed.inference.rwmh import make_cov_proposal
 from rsed.policy import GaussDecoder
 from rsed.policy import MultiHeadGaussDecoder
-from rsed.policy import PooledGaussPolicy
+from rsed.policy import PooledHistoryGaussPolicy
 from rsed.policy import PooledHistoryEncoder
 from rsed.policy import Tanh
 
@@ -97,7 +97,7 @@ def main():
         max_log_std=args.max_log_std,
         rngs=rngs,
     )
-    policy = PooledGaussPolicy(
+    policy = PooledHistoryGaussPolicy(
         encoder=encoder,
         decoder=decoder,
         bijector=Block(Tanh(), ndims=1),

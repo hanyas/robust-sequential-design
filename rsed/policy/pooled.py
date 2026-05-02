@@ -18,7 +18,7 @@ from rsed.policy.arch import PooledHistoryEncoder
 from rsed.types import PRNGKey
 
 
-class PooledGaussPolicy(nnx.Module):
+class PooledHistoryGaussPolicy(nnx.Module):
     """Permutation-invariant deep-set policy: history encoder -> Gaussian + bijector.
 
     Mirrors RL-BOED's ``AdaptiveTanhGaussianPolicy``: a per-pair MLP encodes
@@ -232,11 +232,11 @@ class PooledGaussPolicy(nnx.Module):
         return base.entropy()
 
 
-class PooledUniformPolicy(nnx.Module):
+class PooledHistoryUniformPolicy(nnx.Module):
     """Paramless uniform sampler over ``[low, high]`` for warm-start collection.
 
     Exposes the same ``reset`` / ``sample`` signatures as
-    ``PooledGaussPolicy`` so the collector can consume either. Holds no
+    ``PooledHistoryGaussPolicy`` so the collector can consume either. Holds no
     Variables.
     """
 
@@ -294,7 +294,7 @@ class PooledUniformPolicy(nnx.Module):
             tuple[None, Array, Array]
                 ``(None, sampled_design, sampled_design)``. The last entry
                 mirrors the "deterministic design" slot of
-                ``PooledGaussPolicy.sample``.
+                ``PooledHistoryGaussPolicy.sample``.
         """
         del designs, mask
         batch_shape = observations.shape[:-2]
@@ -309,8 +309,8 @@ class PooledUniformPolicy(nnx.Module):
 
 
 @nnx.jit
-def train_pooled_gauss_policy(
-    policy: PooledGaussPolicy,
+def train_pooled_history_gauss_policy(
+    policy: PooledHistoryGaussPolicy,
     optimizer: nnx.Optimizer,
     observations: Array,
     designs: Array,
@@ -327,7 +327,7 @@ def train_pooled_gauss_policy(
     The policy and optimizer state are mutated in place.
 
     Args:
-        policy: PooledGaussPolicy
+        policy: PooledHistoryGaussPolicy
             Policy whose parameters will be updated.
         optimizer: nnx.Optimizer
             Optimiser wrapping ``policy``.
@@ -350,7 +350,7 @@ def train_pooled_gauss_policy(
             optimizer update (``optax.global_norm``).
     """
 
-    def loss_fn(p: PooledGaussPolicy) -> Array:
+    def loss_fn(p: PooledHistoryGaussPolicy) -> Array:
         log_probs = p.log_prob(targets, observations, designs, masks)
         return -1.0 * sign * jnp.mean(log_probs)
 

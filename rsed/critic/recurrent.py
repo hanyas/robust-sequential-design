@@ -45,7 +45,7 @@ class QHead(nnx.Module):
         return jnp.squeeze(self.decoder(x), axis=-1)
 
 
-class RecurrentCriticEnsemble(nnx.Module):
+class RecurrentHistoryCriticEnsemble(nnx.Module):
     """Shared ``GruHistoryEncoder`` with an ensemble-axis ``QHead``.
 
     The ``heads`` attribute is a single ``QHead`` instance whose Params carry
@@ -140,13 +140,13 @@ class RecurrentCriticEnsemble(nnx.Module):
         return _evaluate(self.heads, hidden, designs)
 
 
-def create_critic_ensemble(
+def create_recurrent_history_critic_ensemble(
     encoder_factory: Callable[[nnx.Rngs], GruHistoryEncoder],
     head_factory: Callable[[nnx.Rngs], QHead],
     num_heads: int = 2,
     *,
     rngs: nnx.Rngs,
-) -> RecurrentCriticEnsemble:
+) -> RecurrentHistoryCriticEnsemble:
     """Build a shared-encoder critic ensemble.
 
     ``encoder_factory`` is called once; ``head_factory`` is vmapped over
@@ -166,7 +166,7 @@ def create_critic_ensemble(
             Parameter RNG keys.
 
     Returns:
-        RecurrentCriticEnsemble
+        RecurrentHistoryCriticEnsemble
             Shared-encoder ensemble with an ensemble-axis head.
     """
     encoder = encoder_factory(rngs)
@@ -177,4 +177,4 @@ def create_critic_ensemble(
         return head_factory(rngs)
 
     heads = _make_heads(rngs)
-    return RecurrentCriticEnsemble(encoder=encoder, heads=heads, num_heads=num_heads)
+    return RecurrentHistoryCriticEnsemble(encoder=encoder, heads=heads, num_heads=num_heads)

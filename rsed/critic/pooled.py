@@ -14,10 +14,10 @@ from rsed.critic.recurrent import QHead
 from rsed.policy.arch import PooledHistoryEncoder
 
 
-class PooledCriticEnsemble(nnx.Module):
+class PooledHistoryCriticEnsemble(nnx.Module):
     """Shared ``PooledHistoryEncoder`` with an ensemble-axis ``QHead``.
 
-    Mirrors ``RecurrentCriticEnsemble`` but with a permutation-invariant
+    Mirrors ``RecurrentHistoryCriticEnsemble`` but with a permutation-invariant
     deep-set encoder over completed history pairs. The hidden at decision
     step ``t`` is the masked sum-pool of pairs ``0..t-1``; pathwise this is
     a causal cumulative sum.
@@ -47,7 +47,7 @@ class PooledCriticEnsemble(nnx.Module):
     ) -> Array:
         """Pooled history encoding at a single decision time.
 
-        Mirrors ``PooledGaussPolicy.encode``: ``mask`` selects which
+        Mirrors ``PooledHistoryGaussPolicy.encode``: ``mask`` selects which
         ``(design[k], observation[k+1])`` pairs are valid (1.0) vs padding
         (0.0).
 
@@ -114,13 +114,13 @@ class PooledCriticEnsemble(nnx.Module):
         return _evaluate(self.heads, hidden_b, designs)
 
 
-def create_pooled_critic_ensemble(
+def create_pooled_history_critic_ensemble(
     encoder_factory: Callable[[nnx.Rngs], PooledHistoryEncoder],
     head_factory: Callable[[nnx.Rngs], QHead],
     num_heads: int = 2,
     *,
     rngs: nnx.Rngs,
-) -> PooledCriticEnsemble:
+) -> PooledHistoryCriticEnsemble:
     """Build a shared-encoder set-critic ensemble.
 
     ``encoder_factory`` is called once; ``head_factory`` is vmapped over
@@ -138,7 +138,7 @@ def create_pooled_critic_ensemble(
             Parameter RNG keys.
 
     Returns:
-        PooledCriticEnsemble
+        PooledHistoryCriticEnsemble
             Shared-encoder ensemble with an ensemble-axis head.
     """
     encoder = encoder_factory(rngs)
@@ -149,4 +149,4 @@ def create_pooled_critic_ensemble(
         return head_factory(rngs)
 
     heads = _make_heads(rngs)
-    return PooledCriticEnsemble(encoder=encoder, heads=heads, num_heads=num_heads)
+    return PooledHistoryCriticEnsemble(encoder=encoder, heads=heads, num_heads=num_heads)

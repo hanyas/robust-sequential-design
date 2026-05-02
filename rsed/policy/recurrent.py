@@ -19,7 +19,7 @@ from rsed.policy.arch import GruHistoryEncoder
 from rsed.types import PRNGKey
 
 
-class RecurrentGaussPolicy(nnx.Module):
+class RecurrentHistoryGaussPolicy(nnx.Module):
     """Recurrent Gaussian policy: encoder -> (mean, log_std) -> bijector."""
 
     def __init__(
@@ -310,11 +310,11 @@ class RecurrentGaussPolicy(nnx.Module):
         return jnp.sum(log_probs, axis=0)
 
 
-class RecurrentUniformPolicy(nnx.Module):
+class RecurrentHistoryUniformPolicy(nnx.Module):
     """Paramless uniform sampler over ``[low, high]`` for warm-start collection.
 
     Exposes the same ``reset`` / ``sample`` signatures as
-    ``RecurrentGaussPolicy`` so the collector can consume either. Holds no
+    ``RecurrentHistoryGaussPolicy`` so the collector can consume either. Holds no
     Variables.
     """
 
@@ -372,7 +372,7 @@ class RecurrentUniformPolicy(nnx.Module):
             tuple[None, Array, Array]
                 (None, sampled_design, sampled_design). The last entry
                 mirrors the "deterministic design" slot of
-                ``RecurrentGaussPolicy.sample``.
+                ``RecurrentHistoryGaussPolicy.sample``.
         """
         batch_shape = observation.shape[:-1]
         shape = (*batch_shape, self._dim)
@@ -386,8 +386,8 @@ class RecurrentUniformPolicy(nnx.Module):
 
 
 @nnx.jit
-def train_recurrent_gauss_policy(
-    policy: RecurrentGaussPolicy,
+def train_recurrent_history_gauss_policy(
+    policy: RecurrentHistoryGaussPolicy,
     optimizer: nnx.Optimizer,
     observations: Array,
     designs: Array,
@@ -398,7 +398,7 @@ def train_recurrent_gauss_policy(
     The policy and optimizer state are mutated in place.
 
     Args:
-        policy: RecurrentGaussPolicy
+        policy: RecurrentHistoryGaussPolicy
             Policy whose parameters will be updated.
         optimizer: nnx.Optimizer
             Optimiser wrapping ``policy``.
@@ -417,7 +417,7 @@ def train_recurrent_gauss_policy(
             optimizer update.
     """
 
-    def loss_fn(p: RecurrentGaussPolicy) -> Array:
+    def loss_fn(p: RecurrentHistoryGaussPolicy) -> Array:
         log_probs = p.pathwise_log_prob(observations, designs)
         return -1.0 * sign * jnp.mean(log_probs)
 

@@ -8,7 +8,7 @@ from jax import Array
 
 
 @runtime_checkable
-class RecurrentCritic(Protocol):
+class RecurrentHistoryCritic(Protocol):
     r"""Recurrent Q-critic ensemble with a shared history encoder.
 
     Produces per-step hidden states via ``pathwise_hidden`` and scores
@@ -37,10 +37,10 @@ class RecurrentCritic(Protocol):
 
 
 @runtime_checkable
-class PooledCritic(Protocol):
+class PooledHistoryCritic(Protocol):
     r"""Permutation-invariant deep-set Q-critic ensemble.
 
-    Same evaluate signatures as ``RecurrentCritic``; hidden states are
+    Same evaluate signatures as ``RecurrentHistoryCritic``; hidden states are
     produced externally as masked sum-pools over per-pair encodings.
     """
 

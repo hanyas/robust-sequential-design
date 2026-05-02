@@ -19,7 +19,7 @@ from rsed.inference.rwmh import make_cov_proposal
 from rsed.policy import GaussDecoder
 from rsed.policy import GruHistoryEncoder
 from rsed.policy import MultiHeadGaussDecoder
-from rsed.policy import RecurrentGaussPolicy
+from rsed.policy import RecurrentHistoryGaussPolicy
 from rsed.policy import Tanh
 
 # jax.config.update("jax_enable_x64", True)
@@ -96,7 +96,7 @@ def main():
         max_log_std=args.max_log_std,
         rngs=rngs,
     )
-    policy = RecurrentGaussPolicy(
+    policy = RecurrentHistoryGaussPolicy(
         encoder=encoder,
         decoder=decoder,
         bijector=Block(Tanh(), ndims=1),

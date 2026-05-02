@@ -15,7 +15,7 @@ from rsed.mdp.smc import score_climbing
 from rsed.mdp.smc import smc_for_mdp
 from rsed.policy import GaussDecoder
 from rsed.policy import GruHistoryEncoder
-from rsed.policy import RecurrentGaussPolicy
+from rsed.policy import RecurrentHistoryGaussPolicy
 from rsed.policy import Tanh
 from rsed.policy.arch import MultiHeadGaussDecoder
 
@@ -100,7 +100,7 @@ def main():
         max_log_std=args.max_log_std,
         rngs=rngs,
     )
-    policy = RecurrentGaussPolicy(
+    policy = RecurrentHistoryGaussPolicy(
         encoder=encoder,
         decoder=decoder,
         bijector=Block(Tanh(), ndims=1),

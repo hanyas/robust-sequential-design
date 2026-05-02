@@ -19,11 +19,11 @@ from rsed.inference.utils import effective_sample_size
 from rsed.inference.utils import normalize_log_weights
 from rsed.inference.utils import systematic_resampling
 from rsed.policy import train_belief_gauss_policy
-from rsed.policy import train_pooled_gauss_policy
-from rsed.policy import train_recurrent_gauss_policy
+from rsed.policy import train_pooled_history_gauss_policy
+from rsed.policy import train_recurrent_history_gauss_policy
 from rsed.policy.belief import BeliefGaussPolicy
-from rsed.policy.pooled import PooledGaussPolicy
-from rsed.policy.types import RecurrentPolicy
+from rsed.policy.pooled import PooledHistoryGaussPolicy
+from rsed.policy.types import RecurrentHistoryPolicy
 from rsed.policy.utils import batch_data
 from rsed.policy.utils import flatten_belief_triples
 from rsed.policy.utils import flatten_pooled_triples
@@ -96,7 +96,7 @@ def smc_step(
     belief: SMCBelief,
     cache: Cache,
     alpha: float,
-    policy: RecurrentPolicy,
+    policy: RecurrentHistoryPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     slew_rate: float,
@@ -126,7 +126,7 @@ def smc_step(
         dynamics: BeliefDynamics
             Belief-conditioned transition; ``dynamics.sample`` advances the
             state and ``dynamics.update_belief`` performs the IBIS step.
-        policy: RecurrentPolicy
+        policy: RecurrentHistoryPolicy
             Recurrent design policy.
         reward_fn: BAMDPReward
             ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t^alpha``.
@@ -182,7 +182,7 @@ def smc_step(
             belief=belief,
             observation=particles.observations,
         )
-    elif isinstance(policy, PooledGaussPolicy):
+    elif isinstance(policy, PooledHistoryGaussPolicy):
         mask = (jnp.arange(cache.designs.shape[-2]) < (time_index - 1)).astype(cache.designs.dtype)
         next_carry, design_sample, log_probs, design_mean = policy.sample_and_log_prob(
             rng_key=sub_key,
@@ -269,7 +269,7 @@ def smc_for_bamdp(
     num_time_steps: int,
     num_particles: int,
     alpha: float,
-    policy: RecurrentPolicy,
+    policy: RecurrentHistoryPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     slew_rate: float = 0.0,
@@ -301,7 +301,7 @@ def smc_for_bamdp(
             Number of experimental steps T.
         num_particles: int
             Number of history particles N.
-        policy: RecurrentPolicy
+        policy: RecurrentHistoryPolicy
             Recurrent design policy (frozen during the sweep).
         slew_rate: float
             Penalty on design changes.
@@ -476,7 +476,7 @@ def score_climbing(
     num_time_steps: int,
     num_particles: int,
     alpha: float,
-    policy: RecurrentPolicy,
+    policy: RecurrentHistoryPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     slew_rate: float,
@@ -488,7 +488,7 @@ def score_climbing(
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
     callback: Callable | None = None,
-) -> RecurrentPolicy:
+) -> RecurrentHistoryPolicy:
     r"""Score-climbing loop for the BA-MDP: alternate nested SMC (E) and policy gradient (M).
 
     The policy is mutated in place by the M-step updates; the same module is
@@ -507,7 +507,7 @@ def score_climbing(
             Number of experimental steps T.
         num_particles: int
             Number of history particles N.
-        policy: RecurrentPolicy
+        policy: RecurrentHistoryPolicy
             Recurrent policy, updated in place.
         slew_rate: float
             Penalty on design changes $\|\xi_t - \xi_{t-1}\|^2$.
@@ -529,7 +529,7 @@ def score_climbing(
             Optional fn(epoch) called each epoch.
 
     Returns:
-        RecurrentPolicy
+        RecurrentHistoryPolicy
             The updated policy module.
     """
     optimizer = nnx.Optimizer(
@@ -597,7 +597,7 @@ def score_climbing(
                 )
                 losses.append(loss)
                 grad_norms.append(grad_norm)
-        elif isinstance(policy, PooledGaussPolicy):
+        elif isinstance(policy, PooledHistoryGaussPolicy):
             flat_obs, flat_designs, flat_time, flat_targets = flatten_pooled_triples(
                 traced_particles=traced_particles,
             )
@@ -607,7 +607,7 @@ def score_climbing(
             rng_key, sub_key = random.split(rng_key)
             batch_indices = batch_data(sub_key, num_triples, batch_size)
             for batch_idx in batch_indices:
-                loss, grad_norm = train_pooled_gauss_policy(
+                loss, grad_norm = train_pooled_history_gauss_policy(
                     policy=policy,
                     optimizer=optimizer,
                     observations=flat_obs[batch_idx],
@@ -624,7 +624,7 @@ def score_climbing(
             for batch_idx in batch_indices:
                 designs = jax.tree.map(lambda x: x[:, batch_idx], traced_particles.designs)
                 observations = jax.tree.map(lambda x: x[:, batch_idx], traced_particles.observations)
-                loss, grad_norm = train_recurrent_gauss_policy(
+                loss, grad_norm = train_recurrent_history_gauss_policy(
                     policy=policy,
                     optimizer=optimizer,
                     observations=observations,

@@ -3,9 +3,9 @@ from rsed.buffer import HistoryBuffer
 from rsed.buffer import PooledBatch
 from rsed.buffer import PooledBuffer
 from rsed.critic import QHead
-from rsed.critic import RecurrentCriticEnsemble
-from rsed.critic import create_critic_ensemble
-from rsed.critic.types import RecurrentCritic
+from rsed.critic import RecurrentHistoryCriticEnsemble
+from rsed.critic import create_recurrent_history_critic_ensemble
+from rsed.critic.types import RecurrentHistoryCritic
 from rsed.envs import BAMDP
 from rsed.envs import MDP
 from rsed.envs import SSM
@@ -51,18 +51,18 @@ from rsed.policy import GruHistoryEncoder
 from rsed.policy import MCBeliefEncoder
 from rsed.policy import MomentsBeliefEncoder
 from rsed.policy import MultiHeadGaussDecoder
-from rsed.policy import PooledGaussPolicy
+from rsed.policy import PooledHistoryGaussPolicy
 from rsed.policy import PooledHistoryEncoder
-from rsed.policy import RecurrentGaussPolicy
+from rsed.policy import RecurrentHistoryGaussPolicy
 from rsed.policy import BeliefUniformPolicy
-from rsed.policy import PooledUniformPolicy
-from rsed.policy import RecurrentUniformPolicy
+from rsed.policy import PooledHistoryUniformPolicy
+from rsed.policy import RecurrentHistoryUniformPolicy
 from rsed.policy import Tanh
 from rsed.policy import train_belief_gauss_policy
-from rsed.policy import train_pooled_gauss_policy
-from rsed.policy import train_recurrent_gauss_policy
+from rsed.policy import train_pooled_history_gauss_policy
+from rsed.policy import train_recurrent_history_gauss_policy
 from rsed.policy.types import BeliefPolicy
-from rsed.policy.types import RecurrentPolicy
+from rsed.policy.types import RecurrentHistoryPolicy
 from rsed.types import GaussianLikelihood
 from rsed.types import KalmanBelief
 from rsed.types import Kernel
@@ -102,26 +102,26 @@ __all__ = [
     "MultiHeadGaussDecoder",
     "ParametricDynamics",
     "Particles",
-    "PooledGaussPolicy",
+    "PooledHistoryGaussPolicy",
     "PooledBatch",
     "PooledBuffer",
     "Prior",
     "QHead",
-    "RecurrentCritic",
-    "RecurrentCriticEnsemble",
-    "RecurrentGaussPolicy",
-    "RecurrentPolicy",
+    "RecurrentHistoryCritic",
+    "RecurrentHistoryCriticEnsemble",
+    "RecurrentHistoryGaussPolicy",
+    "RecurrentHistoryPolicy",
     "SMCBelief",
     "SMCBeliefDynamics",
     "SSM",
     "BeliefUniformPolicy",
-    "PooledUniformPolicy",
-    "RecurrentUniformPolicy",
+    "PooledHistoryUniformPolicy",
+    "RecurrentHistoryUniformPolicy",
     "Tanh",
     "alpha_expectation",
     "create_cartpole_bamdp",
     "create_cartpole_ssm",
-    "create_critic_ensemble",
+    "create_recurrent_history_critic_ensemble",
     "create_pendulum_bamdp",
     "create_pendulum_mdp",
     "create_pendulum_ssm",
@@ -138,8 +138,8 @@ __all__ = [
     "resample_smc_belief",
     "robust_info_gain_reward",
     "train_belief_gauss_policy",
-    "train_recurrent_gauss_policy",
-    "train_pooled_gauss_policy",
+    "train_recurrent_history_gauss_policy",
+    "train_pooled_history_gauss_policy",
     "update_kalman_belief",
     "update_smc_belief",
 ]

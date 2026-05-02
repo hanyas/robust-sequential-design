@@ -10,12 +10,12 @@ from rsed.policy.belief import BeliefGaussPolicy
 from rsed.policy.belief import BeliefUniformPolicy
 from rsed.policy.belief import train_belief_gauss_policy
 from rsed.policy.bijector import Tanh
-from rsed.policy.pooled import PooledGaussPolicy
-from rsed.policy.pooled import PooledUniformPolicy
-from rsed.policy.pooled import train_pooled_gauss_policy
-from rsed.policy.recurrent import RecurrentGaussPolicy
-from rsed.policy.recurrent import RecurrentUniformPolicy
-from rsed.policy.recurrent import train_recurrent_gauss_policy
+from rsed.policy.pooled import PooledHistoryGaussPolicy
+from rsed.policy.pooled import PooledHistoryUniformPolicy
+from rsed.policy.pooled import train_pooled_history_gauss_policy
+from rsed.policy.recurrent import RecurrentHistoryGaussPolicy
+from rsed.policy.recurrent import RecurrentHistoryUniformPolicy
+from rsed.policy.recurrent import train_recurrent_history_gauss_policy
 
 __all__ = [
     "BeliefGaussPolicy",
@@ -28,21 +28,21 @@ __all__ = [
     "MLP",
     "MomentsBeliefEncoder",
     "MultiHeadGaussDecoder",
-    "PooledGaussPolicy",
-    "PooledUniformPolicy",
-    "RecurrentGaussPolicy",
-    "RecurrentUniformPolicy",
+    "PooledHistoryGaussPolicy",
+    "PooledHistoryUniformPolicy",
+    "RecurrentHistoryGaussPolicy",
+    "RecurrentHistoryUniformPolicy",
     "Tanh",
     "train_belief_gauss_policy",
-    "train_recurrent_gauss_policy",
-    "train_pooled_gauss_policy",
+    "train_recurrent_history_gauss_policy",
+    "train_pooled_history_gauss_policy",
 ]
 
 Policy = (
-    RecurrentGaussPolicy
-    | RecurrentUniformPolicy
-    | PooledGaussPolicy
-    | PooledUniformPolicy
+    RecurrentHistoryGaussPolicy
+    | RecurrentHistoryUniformPolicy
+    | PooledHistoryGaussPolicy
+    | PooledHistoryUniformPolicy
     | BeliefGaussPolicy
     | BeliefUniformPolicy
 )
