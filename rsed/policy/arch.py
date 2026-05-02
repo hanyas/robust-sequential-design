@@ -11,23 +11,8 @@ import jax
 from jax import Array
 import jax.numpy as jnp
 
+from rsed.envs.types import Normalizer
 from rsed.inference.utils import weighted_quantiles
-
-
-class Normalizer(nnx.Module):
-    """Constant per-dim affine layer mapping ``[low, high] -> [-1, 1]``."""
-
-    def __init__(self, low: Array, high: Array):
-        low = jnp.asarray(low)
-        high = jnp.asarray(high)
-        self.center = nnx.data(0.5 * (low + high))
-        self.half_span = nnx.data(0.5 * (high - low))
-
-    def __call__(self, x: Array) -> Array:
-        return (x - self.center) / self.half_span
-
-    def inverse(self, y: Array) -> Array:
-        return self.center + y * self.half_span
 
 
 class MLP(nnx.Module):

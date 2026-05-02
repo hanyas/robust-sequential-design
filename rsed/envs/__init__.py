@@ -23,6 +23,7 @@ from rsed.envs.rewards import quadratic_reward
 from rsed.envs.rewards import robust_info_gain_reward
 from rsed.envs.types import BAMDP
 from rsed.envs.types import MDP
+from rsed.envs.types import Normalizer
 from rsed.envs.types import SSM
 from rsed.types import BeliefDynamics
 from rsed.types import Dynamics
@@ -44,6 +45,7 @@ __all__ = [
     "LocationLikelihood",
     "LogNormalPrior",
     "MDP",
+    "Normalizer",
     "ParametricDynamics",
     "Prior",
     "SMCBeliefDynamics",

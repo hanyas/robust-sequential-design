@@ -102,7 +102,7 @@ def create_location_bamdp(
     from rsed.envs.dynamics import SMCBeliefDynamics
     from rsed.envs.rewards import robust_info_gain_reward
     from rsed.envs.types import BAMDP
-    from rsed.policy.arch import Normalizer
+    from rsed.envs.types import Normalizer
 
     likelihood = LocationLikelihood()
     prior = GaussianPrior(mean=_DEFAULT_PRIOR_MEAN, cov=_DEFAULT_PRIOR_COV)

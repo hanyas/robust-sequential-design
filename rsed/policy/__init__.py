@@ -5,7 +5,6 @@ from rsed.policy.arch import GruHistoryEncoder
 from rsed.policy.arch import MCBeliefEncoder
 from rsed.policy.arch import MomentsBeliefEncoder
 from rsed.policy.arch import MultiHeadGaussDecoder
-from rsed.policy.arch import Normalizer
 from rsed.policy.arch import PooledHistoryEncoder
 from rsed.policy.belief import BeliefGaussPolicy
 from rsed.policy.belief import BeliefUniformPolicy
@@ -29,7 +28,6 @@ __all__ = [
     "MLP",
     "MomentsBeliefEncoder",
     "MultiHeadGaussDecoder",
-    "Normalizer",
     "PooledGaussPolicy",
     "PooledUniformPolicy",
     "RecurrentGaussPolicy",
