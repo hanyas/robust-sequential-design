@@ -19,13 +19,3 @@ See `examples/` for demonstrations. For instance, to train a policy on the linea
 ```bash
 python examples/smc_bamdp_linear.py
 ```
-
-## Citation
-
-```bib
-@article{abdulsamad2025robust,
-  title = {Robust Sequential Experimental Design},
-  author = {Hany Abdulsamad and Sahel Iqbal},
-  year = {2025},
-}
-```
