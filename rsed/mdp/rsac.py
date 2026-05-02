@@ -19,8 +19,8 @@ import optax
 from rsed.buffer import HistoryBatch
 from rsed.buffer import HistoryBuffer
 from rsed.critic import Critic
+from rsed.policy import EntropyMult
 from rsed.policy import Policy
-from rsed.policy.arch import EntropyMult
 from rsed.types import Dynamics
 from rsed.types import MDPReward
 from rsed.types import PRNGKey
@@ -66,7 +66,7 @@ def soft_value(Y: Array, risk_param: float) -> Array:
 
 @partial(
     nnx.jit,
-    static_argnames=("reward_fn", "num_time_steps", "num_episodes", "stochastic"),
+    static_argnames=("reward_fn", "num_time_steps", "num_sim_envs", "stochastic"),
 )
 def execute_policy(
     rng_key: PRNGKey,
@@ -74,10 +74,10 @@ def execute_policy(
     dynamics: Dynamics,
     reward_fn: MDPReward,
     num_time_steps: int,
-    num_episodes: int,
+    num_sim_envs: int,
     stochastic: bool = True,
 ) -> dict:
-    """Roll out ``num_episodes`` parallel episodes under ``policy``.
+    """Roll out ``num_sim_envs`` parallel episodes under ``policy``.
 
     Args:
         rng_key: PRNGKey
@@ -90,7 +90,7 @@ def execute_policy(
         reward_fn: MDPReward
             ``reward_fn(obs, design) -> reward`` batched over the leading
             axis.
-        num_episodes: int
+        num_sim_envs: int
             Number of parallel episodes (N).
         num_time_steps: int
             Number of time steps per episode.
@@ -102,28 +102,28 @@ def execute_policy(
             ``rewards`` of shape ``(N, T)``.
     """
 
-    def step_fn(carry, key):
-        policy_carry, obs, prev_design = carry
+    def step_fn(inputs, key):
+        carry, obs, prev_design = inputs
 
         key, sub_key = random.split(key)
         next_carry, design_sample, design_mean = policy.sample(
             rng_key=sub_key,
-            carry=policy_carry,
+            carry=carry,
             observation=obs,
             design=prev_design,
         )
         design = jnp.where(stochastic, design_sample, design_mean)
 
-        sub_keys = random.split(key, num_episodes)
+        sub_keys = random.split(key, num_sim_envs)
         next_obs = dynamics.sample(rng_key=sub_keys, observation=obs, design=design)
         reward = reward_fn(obs, design)
         return (next_carry, next_obs, design), (next_obs, design, reward)
 
     rng_key, init_subkey = random.split(rng_key)
-    init_keys = random.split(init_subkey, num_episodes)
+    init_keys = random.split(init_subkey, num_sim_envs)
     init_obs = jax.vmap(dynamics.likelihood.init)(init_keys)
-    init_carry = policy.reset(num_episodes)
-    init_design = jnp.zeros((num_episodes, policy.dim))
+    init_carry = policy.reset(num_sim_envs)
+    init_design = jnp.zeros((num_sim_envs, policy.dim))
 
     step_keys = random.split(rng_key, num_time_steps)
     _, (all_obs, all_designs, all_rewards) = jax.lax.scan(
@@ -141,7 +141,7 @@ def execute_policy(
     }
 
 
-def _masked_mean(x: Array, mask: Array) -> Array:
+def masked_mean(x: Array, mask: Array) -> Array:
     """Masked mean with broadcasting over leading axes.
 
     Args:
@@ -255,16 +255,16 @@ def critic_loss(
     pred = exp_transform(q_all, risk_param)
     sq = (pred - values[None, :, :]) ** 2
 
-    loss = _masked_mean(sq, batch.loss_mask)
+    loss = masked_mean(sq, batch.loss_mask)
     return loss, jax.lax.stop_gradient(h_curr)
 
 
 def policy_loss(
     rng_key: PRNGKey,
     batch: HistoryBatch,
+    hidden: Array,
     policy: Policy,
     critics: Critic,
-    hidden: Array,
     *,
     risk_param: float,
     entropy_mult: Array,
@@ -299,18 +299,18 @@ def policy_loss(
             mean log-probability of the sampled designs, used by the
             entropy update.
     """
-    h_policy_all = policy.pathwise_hidden(batch.observations, batch.designs)
+    h_policy_all = policy.pathwise_hidden(observations=batch.observations, designs=batch.designs)
     h_policy = h_policy_all[:-1]
 
     dist, _ = policy._dist(h_policy)
     design_curr, log_prob_curr = dist.sample_and_log_prob(seed=rng_key, sample_shape=(num_design_samples,))
 
-    q_all = critics.evaluate_ensemble_batched(hidden, design_curr)
+    q_all = critics.evaluate_ensemble_batched(hidden=hidden, designs=design_curr)
     q_min = jnp.min(q_all, axis=0)
 
     Y = q_min - entropy_mult * log_prob_curr
-    loss = -_masked_mean(exp_transform(Y, risk_param), batch.loss_mask)
-    log_prob_mean = _masked_mean(log_prob_curr, batch.loss_mask)
+    loss = -masked_mean(exp_transform(Y, risk_param), batch.loss_mask)
+    log_prob_mean = masked_mean(log_prob_curr, batch.loss_mask)
     return loss, log_prob_mean
 
 
@@ -346,10 +346,10 @@ def update_critic(
 def update_policy(
     rng_key: PRNGKey,
     batch: HistoryBatch,
+    hidden: Array,
     policy: Policy,
     policy_opt: nnx.Optimizer,
     critics: Critic,
-    hidden: Array,
     *,
     risk_param: float,
     entropy_mult: Array,
@@ -373,9 +373,9 @@ def update_policy(
         return policy_loss(
             rng_key=rng_key,
             batch=batch,
+            hidden=hidden,
             policy=p,
             critics=c,
-            hidden=hidden,
             risk_param=risk_param,
             entropy_mult=entropy_mult,
             num_design_samples=num_design_samples,
@@ -455,21 +455,23 @@ def update_target(
 
 def actor_critic(
     rng_key: PRNGKey,
-    num_time_steps: int,
-    dynamics: Dynamics,
-    reward_fn: MDPReward,
+    alpha: float,
     policy: Policy,
     critics: Critic,
     targets: Critic,
+    dynamics: Dynamics,
+    reward_fn: MDPReward,
     *,
-    alpha: float,
     num_epochs: int,
     num_sim_envs: int,
-    num_steps_per_epoch: int,
+    num_time_steps: int,
     num_design_samples: int,
+    window_length: int,
+    burn_in_length: int,
     max_buffer_size: int,
     min_buffer_size: int,
     batch_size: int,
+    num_updates: int,
     discount: float = 0.99,
     policy_lr: float = 3e-4,
     critic_lr: float = 3e-4,
@@ -477,8 +479,6 @@ def actor_critic(
     entropy_lr: float | None = 3e-4,
     entropy_mult: float = 1.0,
     entropy_decay: float = 0.0,
-    window_length: int = 0,
-    burn_in_length: int = 0,
     callback: Callable | None = None,
 ) -> Policy:
     """Risk-sensitive SAC training loop for fully-observed MDPs.
@@ -488,7 +488,7 @@ def actor_critic(
       ``min_buffer_size`` episodes.
     - Per epoch: collect one rollout of ``num_sim_envs`` parallel
       episodes for ``T`` decisions, push them into the buffer, then take
-      ``num_steps_per_epoch`` SAC updates (target eval → critic step →
+      ``num_updates`` SAC updates (target eval → critic step →
       policy step → entropy step → polyak step) on freshly sampled
       windows.
 
@@ -517,7 +517,7 @@ def actor_critic(
             Number of training epochs.
         num_sim_envs: int
             Parallel episodes rolled out per epoch.
-        num_steps_per_epoch: int
+        num_updates: int
             Gradient updates performed per epoch.
         num_design_samples: int
             Designs drawn per state in the V-estimate and policy loss (M).
@@ -570,13 +570,13 @@ def actor_critic(
 
     entropy_mult = EntropyMult(init_value=entropy_mult)
     entropy_target = jnp.asarray(-design_dim, jnp.float32)
-    entropy_opt = nnx.Optimizer(entropy_mult, optax.adam(entropy_lr), wrt=nnx.Param) if entropy_lr is not None else None
+    entropy_opt = nnx.Optimizer(entropy_mult, optax.adam(entropy_lr), wrt=nnx.Param) if entropy_lr == 0.0 else None
 
     buffer = HistoryBuffer(
-        capacity=max_buffer_size,
-        num_time_steps=num_time_steps,
         obs_dim=obs_dim,
         design_dim=design_dim,
+        capacity=max_buffer_size,
+        num_time_steps=num_time_steps,
         window_length=window_length,
         burn_in_length=burn_in_length,
     )
@@ -591,7 +591,7 @@ def actor_critic(
             policy=policy,
             dynamics=dynamics,
             reward_fn=reward_fn,
-            num_episodes=num_sim_envs,
+            num_sim_envs=num_sim_envs,
             num_time_steps=num_time_steps,
         )
         buffer.push(episodes)
@@ -606,12 +606,12 @@ def actor_critic(
             policy=policy,
             dynamics=dynamics,
             reward_fn=reward_fn,
-            num_episodes=num_sim_envs,
+            num_sim_envs=num_sim_envs,
             num_time_steps=num_time_steps,
         )
         buffer.push(episodes)
 
-        for _ in range(num_steps_per_epoch):
+        for _ in range(num_updates):
             rng_key, target_key, policy_key = random.split(rng_key, 3)
             batch = buffer.sample(batch_size, np_rng)
 
@@ -635,10 +635,10 @@ def actor_critic(
             _, log_prob = update_policy(
                 rng_key=policy_key,
                 batch=batch,
+                hidden=hidden,
                 policy=policy,
                 policy_opt=policy_opt,
                 critics=critics,
-                hidden=hidden,
                 risk_param=risk_param,
                 entropy_mult=entropy_mult.value,
                 num_design_samples=num_design_samples,

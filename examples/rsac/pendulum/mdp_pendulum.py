@@ -51,35 +51,37 @@ def plot_trajectories(observations, designs):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--num-sim-envs", type=int, default=32)
     p.add_argument("--num-time-steps", type=int, default=100)
 
     p.add_argument("--alpha", type=float, default=0.01)
     p.add_argument("--discount", type=float, default=0.99)
-    p.add_argument("--entropy-mult", type=float, default=0.2)
-    p.add_argument("--entropy-lr", type=float, default=0.0)
-    p.add_argument("--entropy-decay", type=float, default=0.0)
 
     p.add_argument("--num-epochs", type=int, default=100)
-    p.add_argument("--num-sim-envs", type=int, default=16)
-    p.add_argument("--num-steps-per-epoch", type=int, default=512)
-    p.add_argument("--num-design-samples", type=int, default=16)
-    p.add_argument("--batch-size", type=int, default=256)
+    p.add_argument("--batch-size", type=int, default=64)
+    p.add_argument("--num-updates", type=int, default=512)
     p.add_argument("--max-buffer-size", type=int, default=10_000)
     p.add_argument("--min-buffer-size", type=int, default=1000)
+    p.add_argument("--num-design-samples", type=int, default=16)
 
     p.add_argument("--policy-lr", type=float, default=1e-4)
     p.add_argument("--critic-lr", type=float, default=3e-4)
     p.add_argument("--polyak-lr", type=float, default=0.001)
-    p.add_argument("--window-length", type=int, default=25)
-    p.add_argument("--burn-in-length", type=int, default=0)
+
+    p.add_argument("--entropy-lr", type=float, default=0.0)
+    p.add_argument("--entropy-mult", type=float, default=0.2)
+    p.add_argument("--entropy-decay", type=float, default=0.0)
 
     p.add_argument("--encoder-hidden", type=int, nargs="+", default=(256, 256))
     p.add_argument("--encoder-cells", type=int, nargs="+", default=(64, 64))
     p.add_argument("--head-hidden", type=int, nargs="+", default=(256, 256))
-    p.add_argument("--init-log-std", type=float, default=-0.5)
-    p.add_argument("--min-log-std", type=float, default=-20.0)
-    p.add_argument("--max-log-std", type=float, default=0.0)
+    p.add_argument("--init-log-std", type=float, default=0.0)
+    p.add_argument("--min-log-std", type=float, default=-5.0)
+    p.add_argument("--max-log-std", type=float, default=2.0)
     p.add_argument("--num-heads", type=int, default=2)
+
+    p.add_argument("--window-length", type=int, default=25)
+    p.add_argument("--burn-in-length", type=int, default=0)
 
     p.add_argument("--eval-every", type=int, default=1)
     p.add_argument("--num-eval-episodes", type=int, default=1024)
@@ -142,7 +144,7 @@ def main():
             dynamics=mdp.dynamics,
             reward_fn=mdp.reward_fn,
             num_time_steps=mdp.num_time_steps,
-            num_episodes=args.num_eval_episodes,
+            num_sim_envs=args.num_eval_episodes,
             stochastic=False,
         )
         returns = results["rewards"].sum(axis=1)
@@ -161,29 +163,29 @@ def main():
     rng_key, sub_key = random.split(rng_key)
     policy = actor_critic(
         rng_key=sub_key,
-        num_time_steps=mdp.num_time_steps,
-        dynamics=mdp.dynamics,
-        reward_fn=mdp.reward_fn,
+        alpha=args.alpha,
         policy=policy,
         critics=critics,
         targets=targets,
-        alpha=args.alpha,
-        entropy_mult=args.entropy_mult,
-        entropy_lr=args.entropy_lr,
-        entropy_decay=args.entropy_decay,
+        dynamics=mdp.dynamics,
+        reward_fn=mdp.reward_fn,
         num_epochs=args.num_epochs,
         num_sim_envs=args.num_sim_envs,
-        num_steps_per_epoch=args.num_steps_per_epoch,
+        num_time_steps=mdp.num_time_steps,
         num_design_samples=args.num_design_samples,
+        window_length=args.window_length,
+        burn_in_length=args.burn_in_length,
         max_buffer_size=args.max_buffer_size,
         min_buffer_size=args.min_buffer_size,
         batch_size=args.batch_size,
+        num_updates=args.num_updates,
         discount=args.discount,
         policy_lr=args.policy_lr,
         critic_lr=args.critic_lr,
         polyak_lr=args.polyak_lr,
-        window_length=args.window_length,
-        burn_in_length=args.burn_in_length,
+        entropy_lr=args.entropy_lr,
+        entropy_mult=args.entropy_mult,
+        entropy_decay=args.entropy_decay,
         callback=callback,
     )
     print("\nTraining complete.")
@@ -198,7 +200,7 @@ def main():
         dynamics=mdp.dynamics,
         reward_fn=mdp.reward_fn,
         num_time_steps=mdp.num_time_steps,
-        num_episodes=args.num_eval_episodes,
+        num_sim_envs=args.num_eval_episodes,
         stochastic=False,
     )
     plot_trajectories(result["observations"], result["designs"])
