@@ -6,8 +6,6 @@ from typing import Protocol, runtime_checkable
 
 from jax import Array
 
-from rsed.types import SMCBelief
-
 
 @runtime_checkable
 class RecurrentCritic(Protocol):
@@ -42,10 +40,8 @@ class RecurrentCritic(Protocol):
 class PooledCritic(Protocol):
     r"""Permutation-invariant deep-set Q-critic ensemble.
 
-    Same hidden / evaluate signatures as ``RecurrentCritic`` — the
-    difference is internal: ``pathwise_hidden`` is implemented as a
-    causal cumulative sum over per-pair encodings rather than a
-    recurrent scan.
+    Same evaluate signatures as ``RecurrentCritic``; hidden states are
+    produced externally as masked sum-pools over per-pair encodings.
     """
 
     num_heads: int
@@ -67,9 +63,9 @@ class PooledCritic(Protocol):
 class BeliefCritic(Protocol):
     r"""Belief- and observation-conditioned Q-critic ensemble.
 
-    ``pathwise_hidden`` consumes per-step beliefs and observations
-    (rather than designs) and produces per-step hidden states for the
-    ensemble heads.
+    Hidden states are produced pointwise from a belief cloud and the
+    current observation; the ensemble heads then score designs against
+    that hidden state.
     """
 
     num_heads: int

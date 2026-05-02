@@ -67,7 +67,7 @@ class RecurrentCriticEnsemble(nnx.Module):
         """
         self.encoder = encoder
         self.heads = heads
-        self.num_heads = int(num_heads)
+        self.num_heads = num_heads
 
     def pathwise_hidden(
         self,
@@ -101,7 +101,12 @@ class RecurrentCriticEnsemble(nnx.Module):
             Array
                 Per-head Q-values, shape (num_heads, ...).
         """
-        return _ens_evaluate(self.heads, hidden, design)
+
+        @nnx.vmap(in_axes=(0, None, None), out_axes=0)
+        def _evaluate(heads: QHead, hidden: Array, design: Array) -> Array:
+            return heads.evaluate(hidden, design)
+
+        return _evaluate(self.heads, hidden, design)
 
     def evaluate_ensemble_batched(
         self,
@@ -117,7 +122,7 @@ class RecurrentCriticEnsemble(nnx.Module):
         Args:
             hidden: Array
                 Shared hidden states, shape (T, N, hidden_dim).
-            design_batch: Array
+            designs: Array
                 Designs with a leading batch axis B, shape
                 (M, T, N, design_dim).
 
@@ -126,13 +131,13 @@ class RecurrentCriticEnsemble(nnx.Module):
                 Per-head Q-values, shape (num_heads, B, T, N).
         """
         batch_size = designs.shape[0]
-        hidden_b = jnp.broadcast_to(hidden[None, ...], (batch_size,) + hidden.shape)
-        return _ens_evaluate(self.heads, hidden_b, designs)
+        hidden = jnp.broadcast_to(hidden[None, ...], (batch_size,) + hidden.shape)
 
+        @nnx.vmap(in_axes=(0, None, None), out_axes=0)
+        def _evaluate(heads: QHead, hidden: Array, designs: Array) -> Array:
+            return heads.evaluate(hidden, designs)
 
-@nnx.vmap(in_axes=(0, None, None), out_axes=0)
-def _ens_evaluate(heads: QHead, hidden: Array, design: Array) -> Array:
-    return heads.evaluate(hidden, design)
+        return _evaluate(self.heads, hidden, designs)
 
 
 def create_critic_ensemble(

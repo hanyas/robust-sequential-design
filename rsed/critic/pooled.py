@@ -11,7 +11,6 @@ from jax import Array
 import jax.numpy as jnp
 
 from rsed.critic.recurrent import QHead
-from rsed.critic.recurrent import _ens_evaluate
 from rsed.policy.arch import PooledHistoryEncoder
 
 
@@ -38,7 +37,7 @@ class PooledCriticEnsemble(nnx.Module):
         """
         self.encoder = encoder
         self.heads = heads
-        self.num_heads = int(num_heads)
+        self.num_heads = num_heads
 
     def encode(
         self,
@@ -67,36 +66,6 @@ class PooledCriticEnsemble(nnx.Module):
         pair_obs = observations[..., 1:, :]
         return self.encoder(pair_obs, designs, mask.astype(designs.dtype))
 
-    def pathwise_hidden(
-        self,
-        observations: Array,
-        designs: Array,
-    ) -> Array:
-        r"""Per-step pooled encodings along a trajectory.
-
-        ``hidden[t]`` is the sum-pool of the first ``t`` completed
-        ``(design, observation)`` pairs. ``hidden[0]`` is zero,
-        ``hidden[T]`` is the pool of the full trajectory. A causal
-        cumulative sum makes this $O(T)$.
-
-        Args:
-            observations: Array
-                Trajectory observations, shape ``(T+1, N, obs_dim)``.
-            designs: Array
-                Trajectory designs, shape ``(T+1, N, design_dim)``.
-                ``designs[0]`` is the initial placeholder.
-
-        Returns:
-            Array
-                Per-step pooled encodings, shape ``(T+1, N, pooling_dim)``.
-        """
-        pair_obs = observations[1:]
-        pair_designs = designs[1:]
-        per_pair = self.encoder.encode_pairs(pair_obs, pair_designs)
-        cum = jnp.cumsum(per_pair, axis=0)
-        zeros = jnp.zeros_like(cum[:1])
-        return jnp.concatenate([zeros, cum], axis=0)
-
     def evaluate_ensemble(self, hidden: Array, design: Array) -> Array:
         """Evaluate every head at the same (hidden, design).
 
@@ -110,7 +79,12 @@ class PooledCriticEnsemble(nnx.Module):
             Array
                 Per-head Q-values, shape (num_heads, ...).
         """
-        return _ens_evaluate(self.heads, hidden, design)
+
+        @nnx.vmap(in_axes=(0, None, None), out_axes=0)
+        def _evaluate(heads: QHead, hidden: Array, design: Array) -> Array:
+            return heads.evaluate(hidden, design)
+
+        return _evaluate(self.heads, hidden, design)
 
     def evaluate_ensemble_batched(
         self,
@@ -132,7 +106,12 @@ class PooledCriticEnsemble(nnx.Module):
         """
         batch_size = designs.shape[0]
         hidden_b = jnp.broadcast_to(hidden[None, ...], (batch_size,) + hidden.shape)
-        return _ens_evaluate(self.heads, hidden_b, designs)
+
+        @nnx.vmap(in_axes=(0, None, None), out_axes=0)
+        def _evaluate(heads: QHead, hidden: Array, designs: Array) -> Array:
+            return heads.evaluate(hidden, designs)
+
+        return _evaluate(self.heads, hidden_b, designs)
 
 
 def create_pooled_critic_ensemble(
