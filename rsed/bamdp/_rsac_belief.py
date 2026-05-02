@@ -2,7 +2,7 @@
 Risk-sensitive soft policy-critic on the BA-MDP, belief-conditioned variant
 with per-step off-policy SAC cadence.
 
-Each env step is followed by ``num_grad_steps_per_env_step`` gradient
+Each env step is followed by ``num_updates_per_epoch`` gradient
 updates on a freshly sampled batch from a transition-flat replay buffer.
 The "state" of the underlying MDP is ``(belief, observation)``: networks
 see one decision time at a time, with no history dimension.
@@ -28,9 +28,9 @@ from rsed.critic import BeliefCriticEnsemble
 from rsed.policy import BeliefGaussPolicy
 from rsed.policy.arch import EntropyMult
 from rsed.types import BAMDPReward
+from rsed.types import Belief
 from rsed.types import BeliefDynamics
 from rsed.types import PRNGKey
-from rsed.utils import prepend_tree
 
 
 def exp_transform(v: Array, risk_param: float) -> Array:
@@ -71,65 +71,186 @@ def soft_value(Y: Array, risk_param: float) -> Array:
     return (logsumexp(risk_param * Y, axis=0) - jnp.log(M)) / risk_param
 
 
-@partial(
-    nnx.jit,
-    static_argnames=("reward_fn", "alpha", "num_sim_envs", "num_time_steps", "stochastic"),
-)
-def _env_step(
+def _step_base(
     rng_key: PRNGKey,
+    alpha: float,
     policy: BeliefGaussPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
-    alpha: float,
-    belief,
-    obs: Array,
+    belief: Belief,
+    observation: Array,
     obs_cache: Array,
     design_cache: Array,
-    t: Array,
+    time_idx: Array,
     num_sim_envs: int,
     num_time_steps: int,
-    stochastic: bool = True,
-) -> tuple:
-    """One env step across ``num_sim_envs`` parallel envs.
+    stochastic: bool,
+) -> tuple[BeliefBatch, Array, Array]:
+    """Sample a design, advance dynamics, update belief.
 
-    Returns the post-step belief / observation, the per-env design /
-    reward / terminal flag, and the updated obs / design caches that
-    feed the next call's ``dynamics.update_belief``.
+    Returns the populated ``BeliefBatch`` for the freshly-taken
+    transition plus the updated ``(obs_cache, design_cache)``. Shared
+    between ``init_episode`` and ``step_episode``.
     """
     policy_key, dyn_key, belief_key = random.split(rng_key, 3)
-    time_index = t + 1
+    next_time_idx = time_idx + 1
 
-    _, design_sample, design_mean = policy.sample(rng_key=policy_key, belief=belief, observation=obs)
+    _, design_sample, design_mean = policy.sample(rng_key=policy_key, belief=belief, observation=observation)
     design = jnp.where(stochastic, design_sample, design_mean)
 
     dyn_keys = random.split(dyn_key, num_sim_envs)
-    next_obs = dynamics.sample(rng_key=dyn_keys, alpha=alpha, belief=belief, observation=obs, design=design)
+    next_observation = dynamics.sample(
+        rng_key=dyn_keys,
+        alpha=alpha,
+        belief=belief,
+        observation=observation,
+        design=design,
+    )
     reward = reward_fn(
         alpha=alpha,
-        next_observation=next_obs,
+        next_observation=next_observation,
         belief=belief,
-        observation=obs,
+        observation=observation,
         design=design,
     )
 
-    next_obs_cache = obs_cache.at[:, time_index].set(next_obs)
-    next_design_cache = design_cache.at[:, t].set(design)
+    next_obs_cache = obs_cache.at[:, next_time_idx].set(next_observation)
+    next_design_cache = design_cache.at[:, time_idx].set(design)
 
     belief_keys = random.split(belief_key, num_sim_envs)
-    next_belief = dynamics.update_belief(
+    next_belief, _ = dynamics.update_belief(
         rng_key=belief_keys,
         alpha=alpha,
         belief=belief,
         observations=next_obs_cache,
         designs=next_design_cache,
-        time_index=time_index,
+        time_index=next_time_idx,
     )
 
     terminal = jnp.broadcast_to(
-        (time_index == num_time_steps).astype(jnp.float32),
+        (next_time_idx == num_time_steps).astype(jnp.float32),
         (num_sim_envs,),
     )
-    return next_belief, next_obs, design, reward, terminal, next_obs_cache, next_design_cache
+    batch = BeliefBatch(
+        belief=belief,
+        observation=observation,
+        design=design,
+        reward=reward,
+        next_belief=next_belief,
+        next_observation=next_observation,
+        terminal=terminal,
+    )
+    return batch, next_obs_cache, next_design_cache
+
+
+def init_episode(
+    rng_key: PRNGKey,
+    alpha: float,
+    policy: BeliefGaussPolicy,
+    dynamics: BeliefDynamics,
+    reward_fn: BAMDPReward,
+    num_sim_envs: int,
+    num_time_steps: int,
+    stochastic: bool = True,
+) -> tuple[BeliefBatch, Array, Array, Array]:
+    """Initialise a fresh episode and take the first step.
+
+    Returns ``(batch, obs_cache, design_cache, time_idx)`` for the
+    first transition (``time_idx=0``). ``batch.terminal`` is ``1.0``
+    only in the degenerate ``num_time_steps == 1`` case.
+    """
+    rng_key, belief_init_key, obs_init_key, step_key = random.split(rng_key, 4)
+
+    belief_keys = random.split(belief_init_key, num_sim_envs)
+    belief = jax.vmap(dynamics.init_belief)(belief_keys)
+    obs_keys = random.split(obs_init_key, num_sim_envs)
+    observation = jax.vmap(dynamics.likelihood.init)(obs_keys)
+
+    obs_dim = observation.shape[-1]
+    design_dim = dynamics.design_dim
+    obs_cache = jnp.zeros((num_sim_envs, num_time_steps + 1, obs_dim)).at[:, 0].set(observation)
+    design_cache = jnp.zeros((num_sim_envs, num_time_steps, design_dim))
+
+    time_idx = jnp.asarray(0, jnp.int32)
+    batch, next_obs_cache, next_design_cache = _step_base(
+        rng_key=step_key,
+        alpha=alpha,
+        policy=policy,
+        dynamics=dynamics,
+        reward_fn=reward_fn,
+        belief=belief,
+        observation=observation,
+        obs_cache=obs_cache,
+        design_cache=design_cache,
+        time_idx=time_idx,
+        num_sim_envs=num_sim_envs,
+        num_time_steps=num_time_steps,
+        stochastic=stochastic,
+    )
+    return batch, next_obs_cache, next_design_cache, time_idx
+
+
+def step_episode(
+    rng_key: PRNGKey,
+    alpha: float,
+    policy: BeliefGaussPolicy,
+    dynamics: BeliefDynamics,
+    reward_fn: BAMDPReward,
+    batch: BeliefBatch,
+    obs_cache: Array,
+    design_cache: Array,
+    time_idx: Array,
+    num_sim_envs: int,
+    num_time_steps: int,
+    stochastic: bool = True,
+) -> tuple[BeliefBatch, Array, Array, Array]:
+    """Advance one env step, auto-resetting at episode boundaries.
+
+    Branches on ``batch.terminal[0]``: a 0 routes to the in-episode
+    step (rotate ``next -> curr`` and take a new step from the rotated
+    state); a 1 routes to a fresh ``init_episode``. Single source of
+    truth for the episode lifecycle — callers never need to think
+    about boundaries.
+
+    Returns ``(next_batch, next_obs_cache, next_design_cache,
+    next_time_idx)``. Not ``nnx.jit``-decorated so it traces cleanly
+    inside an outer jit or scan; the trainer wraps it with ``nnx.jit``
+    locally inside ``actor_critic``.
+    """
+
+    def _step(carry):
+        batch, obs_cache, design_cache, time_idx = carry
+        next_time_idx = time_idx + 1
+        next_batch, next_obs_cache, next_design_cache = _step_base(
+            rng_key=rng_key,
+            policy=policy,
+            dynamics=dynamics,
+            reward_fn=reward_fn,
+            alpha=alpha,
+            observation=batch.next_observation,
+            belief=batch.next_belief,
+            obs_cache=obs_cache,
+            design_cache=design_cache,
+            time_idx=next_time_idx,
+            num_sim_envs=num_sim_envs,
+            num_time_steps=num_time_steps,
+            stochastic=stochastic,
+        )
+        return next_batch, next_obs_cache, next_design_cache, next_time_idx
+
+    def _reset(_carry):
+        return init_episode(
+            rng_key=rng_key,
+            policy=policy,
+            dynamics=dynamics,
+            reward_fn=reward_fn,
+            alpha=alpha,
+            num_sim_envs=num_sim_envs,
+            num_time_steps=num_time_steps,
+            stochastic=stochastic,
+        )
+
+    return jax.lax.cond(batch.terminal[0] == 0.0, _step, _reset, (batch, obs_cache, design_cache, time_idx))
 
 
 @partial(
@@ -146,11 +267,9 @@ def execute_policy(
     num_episodes: int,
     stochastic: bool = False,
 ) -> dict:
-    """Eval-only rollout — no buffer, no gradient updates.
+    """Eval-only rollout — ``init_episode`` then ``lax.scan(step_episode)``.
 
-    Returns ``observations`` / ``designs`` / ``rewards``
-    in the (N, T+1, *) / (N, T+1, *) / (N, T) layout shared by the rest
-    of the package.
+    Same kernel as the trainer; no buffer, no gradient updates.
 
     Args:
         rng_key: PRNGKey
@@ -176,68 +295,56 @@ def execute_policy(
             ``designs`` of shape ``(N, T+1, design_dim)``,
             ``rewards`` of shape ``(N, T)``.
     """
-
-    def step_fn(carry, inputs):
-        obs, prev_design, belief, obs_cache, design_cache = carry
-        step_key, t = inputs
-        policy_key, dyn_key, belief_key = random.split(step_key, 3)
-        time_index = t + 1
-
-        _, design_sample, design_mean = policy.sample(rng_key=policy_key, belief=belief, observation=obs)
-        design = jnp.where(stochastic, design_sample, design_mean)
-
-        dyn_keys = random.split(dyn_key, num_episodes)
-        next_obs = dynamics.sample(rng_key=dyn_keys, alpha=alpha, belief=belief, observation=obs, design=design)
-        reward = reward_fn(
-            alpha=alpha,
-            next_observation=next_obs,
-            belief=belief,
-            observation=obs,
-            design=design,
-        )
-
-        next_obs_cache = obs_cache.at[:, time_index].set(next_obs)
-        next_design_cache = design_cache.at[:, t].set(design)
-
-        belief_keys = random.split(belief_key, num_episodes)
-        next_belief = dynamics.update_belief(
-            rng_key=belief_keys,
-            alpha=alpha,
-            belief=belief,
-            observations=next_obs_cache,
-            designs=next_design_cache,
-            time_index=time_index,
-        )
-        next_carry = (next_obs, design, next_belief, next_obs_cache, next_design_cache)
-        return next_carry, (design, reward)
-
-    design_dim = policy.dim
-    rng_key, belief_subkey, init_subkey = random.split(rng_key, 3)
-    belief_keys = random.split(belief_subkey, num_episodes)
-    beliefs = jax.vmap(dynamics.init_belief)(belief_keys)
-    init_keys = random.split(init_subkey, num_episodes)
-    init_obs = jax.vmap(dynamics.likelihood.init)(init_keys)
-    obs_dim = init_obs.shape[-1]
-    init_design = jnp.zeros((num_episodes, design_dim))
-
-    design_cache = jnp.zeros((num_episodes, num_time_steps, design_dim))
-    obs_cache = jnp.zeros((num_episodes, num_time_steps + 1, obs_dim))
-    obs_cache = obs_cache.at[:, 0].set(init_obs)
-
-    step_keys = random.split(rng_key, num_time_steps)
-    time_indices = jnp.arange(num_time_steps, dtype=jnp.int32)
-
-    (_, _, _, final_obs_cache, _), (all_designs, all_rewards) = jax.lax.scan(
-        f=step_fn,
-        init=(init_obs, init_design, beliefs, obs_cache, design_cache),
-        xs=(step_keys, time_indices),
+    rng_key, init_key, scan_key = random.split(rng_key, 3)
+    init_batch, init_obs_cache, init_design_cache, init_time_idx = init_episode(
+        rng_key=init_key,
+        policy=policy,
+        dynamics=dynamics,
+        reward_fn=reward_fn,
+        alpha=alpha,
+        num_sim_envs=num_episodes,
+        num_time_steps=num_time_steps,
+        stochastic=stochastic,
     )
 
-    designs = prepend_tree(init_design, all_designs)
+    def body(carry, key):
+        batch, obs_cache, design_cache, time_idx = carry
+        next_batch, next_obs_cache, next_design_cache, next_time_idx = step_episode(
+            rng_key=key,
+            policy=policy,
+            dynamics=dynamics,
+            reward_fn=reward_fn,
+            alpha=alpha,
+            batch=batch,
+            obs_cache=obs_cache,
+            design_cache=design_cache,
+            time_idx=time_idx,
+            num_sim_envs=num_episodes,
+            num_time_steps=num_time_steps,
+            stochastic=stochastic,
+        )
+        next_carry = (next_batch, next_obs_cache, next_design_cache, next_time_idx)
+        return next_carry, next_batch
+
+    scan_keys = random.split(scan_key, num_time_steps - 1)
+    (_, final_obs_cache, _, _), scanned_batches = jax.lax.scan(
+        body,
+        (init_batch, init_obs_cache, init_design_cache, init_time_idx),
+        scan_keys,
+    )
+
+    # Per-step designs / rewards: init transition + (T-1) scanned transitions.
+    designs_per_step = jnp.concatenate([init_batch.design[None], scanned_batches.design], axis=0)
+    rewards_per_step = jnp.concatenate([init_batch.reward[None], scanned_batches.reward], axis=0)
+    # Prepend a leading zero design so the design array shape matches
+    # the recurrent / history variants' (N, T+1, design_dim).
+    init_design = jnp.zeros_like(init_batch.design)
+    designs = jnp.concatenate([init_design[None], designs_per_step], axis=0)
+
     return {
         "observations": final_obs_cache,
         "designs": jnp.swapaxes(designs, 0, 1),
-        "rewards": jnp.swapaxes(all_rewards, 0, 1),
+        "rewards": jnp.swapaxes(rewards_per_step, 0, 1),
     }
 
 
@@ -389,8 +496,8 @@ def update_critic(
     ``evaluate_target`` call) and runs a single Adam step on ``critics``.
     """
 
-    def _loss(c):
-        return critic_loss(values=values, batch=batch, critics=c, risk_param=risk_param)
+    def _loss(_critics):
+        return critic_loss(values=values, batch=batch, critics=_critics, risk_param=risk_param)
 
     loss, grads = nnx.value_and_grad(_loss)(critics)
     critic_opt.update(critics, grads)
@@ -420,12 +527,12 @@ def update_policy(
     without a second forward pass.
     """
 
-    def _loss(p, c):
+    def _loss(_policy, _critics):
         return policy_loss(
             rng_key=rng_key,
             batch=batch,
-            policy=p,
-            critics=c,
+            policy=_policy,
+            critics=_critics,
             risk_param=risk_param,
             entropy_mult=entropy_mult,
             num_design_samples=num_design_samples,
@@ -500,7 +607,7 @@ def actor_critic(
     alpha: float,
     num_epochs: int,
     num_sim_envs: int,
-    num_grad_steps_per_env_step: int = 1,
+    num_updates_per_epoch: int = 1,
     num_design_samples: int,
     max_buffer_size: int,
     min_buffer_size: int,
@@ -517,7 +624,7 @@ def actor_critic(
     """Risk-sensitive SAC training loop on the BA-MDP, belief-conditioned variant.
 
     Standard off-policy SAC cadence: every env step is followed by
-    ``num_grad_steps_per_env_step`` gradient updates on a freshly
+    ``num_updates_per_epoch`` gradient updates on a freshly
     sampled batch. The transition replay buffer stores
     ``(belief, obs, design, reward, next_belief, next_obs, terminal)``
     rows; networks see one decision time at a time.
@@ -527,7 +634,7 @@ def actor_critic(
       ``min_buffer_size`` transitions.
     - Per epoch: roll one parallel episode of ``num_sim_envs`` × ``T``
       env-steps, pushing ``num_sim_envs`` transitions per step and
-      taking ``num_grad_steps_per_env_step`` gradient updates after
+      taking ``num_updates_per_epoch`` gradient updates after
       each push.
 
     Policy and critics must be pre-constructed by the caller; ``targets``
@@ -556,7 +663,7 @@ def actor_critic(
             Number of training epochs (one parallel episode each).
         num_sim_envs: int
             Parallel envs ``N`` rolled out per epoch.
-        num_grad_steps_per_env_step: int
+        num_updates_per_epoch: int
             Gradient updates taken after each env-step push (default 1
             — standard SAC cadence).
         num_design_samples: int
@@ -596,6 +703,11 @@ def actor_critic(
     """
     risk_param = (alpha - 1.0) / alpha
 
+    step_episode_jit = nnx.jit(
+        step_episode,
+        static_argnames=("reward_fn", "alpha", "num_sim_envs", "num_time_steps", "stochastic"),
+    )
+
     policy_opt = nnx.Optimizer(policy, optax.adam(policy_lr), wrt=nnx.Param)
     critic_opt = nnx.Optimizer(critics, optax.adam(critic_lr), wrt=nnx.Param)
 
@@ -604,7 +716,7 @@ def actor_critic(
 
     entropy_mult = EntropyMult(init_value=entropy_mult)
     entropy_target = jnp.asarray(-design_dim, jnp.float32)
-    entropy_opt = nnx.Optimizer(entropy_mult, optax.adam(entropy_lr), wrt=nnx.Param) if entropy_lr is not None else None
+    entropy_opt = nnx.Optimizer(entropy_mult, optax.adam(entropy_lr), wrt=nnx.Param) if entropy_lr != 0.0 else None
 
     rng_key, template_key = random.split(rng_key)
     belief_template = dynamics.init_belief(template_key)
@@ -619,143 +731,91 @@ def actor_critic(
     rng_key, np_sub = random.split(rng_key)
     np_rng = np.random.default_rng(int(random.randint(np_sub, (), 0, 2**31 - 1)))
 
-    def _init_episode(rng_key):
-        rng_key, init_key, obs_key = random.split(rng_key, 3)
-        belief_keys = random.split(init_key, num_sim_envs)
-        belief = jax.vmap(dynamics.init_belief)(belief_keys)
-        obs_keys = random.split(obs_key, num_sim_envs)
-        obs = jax.vmap(dynamics.likelihood.init)(obs_keys)
-        obs_cache = jnp.zeros((num_sim_envs, num_time_steps + 1, obs_dim)).at[:, 0].set(obs)
-        design_cache = jnp.zeros((num_sim_envs, num_time_steps, design_dim))
-        return belief, obs, obs_cache, design_cache, rng_key
-
-    def _collect_episode_no_grad(rng_key):
-        belief, obs, obs_cache, design_cache, rng_key = _init_episode(rng_key)
-        for t in range(num_time_steps):
-            rng_key, step_key = random.split(rng_key)
-            t_scalar = jnp.asarray(t, jnp.int32)
-            (
-                next_belief,
-                next_obs,
-                design,
-                reward,
-                terminal,
-                obs_cache,
-                design_cache,
-            ) = _env_step(
-                rng_key=step_key,
-                policy=policy,
-                dynamics=dynamics,
-                reward_fn=reward_fn,
-                alpha=alpha,
-                belief=belief,
-                obs=obs,
-                obs_cache=obs_cache,
-                design_cache=design_cache,
-                t=t_scalar,
-                num_sim_envs=num_sim_envs,
-                num_time_steps=num_time_steps,
-            )
-            buffer.push(
-                BeliefBatch(
-                    belief=belief,
-                    observation=obs,
-                    design=design,
-                    reward=reward,
-                    next_belief=next_belief,
-                    next_observation=next_obs,
-                    terminal=terminal,
-                )
-            )
-            belief, obs = next_belief, next_obs
-        return rng_key
+    # Initial state: a freshly-init'd episode with one transition emitted.
+    rng_key, init_key = random.split(rng_key)
+    batch, obs_cache, design_cache, time_idx = init_episode(
+        rng_key=init_key,
+        alpha=alpha,
+        policy=policy,
+        dynamics=dynamics,
+        reward_fn=reward_fn,
+        num_sim_envs=num_sim_envs,
+        num_time_steps=num_time_steps,
+        stochastic=True,
+    )
+    buffer.push(batch)
 
     while not buffer.ready(min_buffer_size):
-        rng_key = _collect_episode_no_grad(rng_key)
+        rng_key, step_key = random.split(rng_key)
+        batch, obs_cache, design_cache, time_idx = step_episode_jit(
+            rng_key=step_key,
+            alpha=alpha,
+            policy=policy,
+            dynamics=dynamics,
+            reward_fn=reward_fn,
+            batch=batch,
+            obs_cache=obs_cache,
+            design_cache=design_cache,
+            time_idx=time_idx,
+            num_sim_envs=num_sim_envs,
+            num_time_steps=num_time_steps,
+            stochastic=True,
+        )
+        buffer.push(batch)
 
-    for epoch in range(num_epochs):
-        if callback is not None:
-            callback(epoch)
+    total_steps = num_epochs * num_time_steps
+    for global_step in range(total_steps):
+        if global_step % num_time_steps == 0 and callback is not None:
+            callback(global_step // num_time_steps)
 
-        belief, obs, obs_cache, design_cache, rng_key = _init_episode(rng_key)
-        for t in range(num_time_steps):
-            rng_key, step_key = random.split(rng_key)
-            t_scalar = jnp.asarray(t, jnp.int32)
-            (
-                next_belief,
-                next_obs,
-                design,
-                reward,
-                terminal,
-                obs_cache,
-                design_cache,
-            ) = _env_step(
-                rng_key=step_key,
+        rng_key, step_key = random.split(rng_key)
+        batch, obs_cache, design_cache, time_idx = step_episode_jit(
+            rng_key=step_key,
+            policy=policy,
+            dynamics=dynamics,
+            reward_fn=reward_fn,
+            alpha=alpha,
+            batch=batch,
+            obs_cache=obs_cache,
+            design_cache=design_cache,
+            time_idx=time_idx,
+            num_sim_envs=num_sim_envs,
+            num_time_steps=num_time_steps,
+            stochastic=True,
+        )
+        buffer.push(batch)
+
+        for _ in range(num_updates_per_epoch):
+            rng_key, target_key, policy_key = random.split(rng_key, 3)
+            sampled = buffer.sample(batch_size, np_rng)
+            values = evaluate_target(
+                rng_key=target_key,
+                batch=sampled,
                 policy=policy,
-                dynamics=dynamics,
-                reward_fn=reward_fn,
-                alpha=alpha,
-                belief=belief,
-                obs=obs,
-                obs_cache=obs_cache,
-                design_cache=design_cache,
-                t=t_scalar,
-                num_sim_envs=num_sim_envs,
-                num_time_steps=num_time_steps,
+                targets=targets,
+                discount=discount,
+                risk_param=risk_param,
+                entropy_mult=entropy_mult.value,
+                num_design_samples=num_design_samples,
             )
-            buffer.push(
-                BeliefBatch(
-                    belief=belief,
-                    observation=obs,
-                    design=design,
-                    reward=reward,
-                    next_belief=next_belief,
-                    next_observation=next_obs,
-                    terminal=terminal,
-                )
+            update_critic(
+                values=values,
+                batch=sampled,
+                critics=critics,
+                critic_opt=critic_opt,
+                risk_param=risk_param,
             )
-            for _ in range(num_grad_steps_per_env_step):
-                rng_key, target_key, policy_key = random.split(rng_key, 3)
-                batch = buffer.sample(batch_size, np_rng)
-                values = evaluate_target(
-                    rng_key=target_key,
-                    batch=batch,
-                    policy=policy,
-                    targets=targets,
-                    discount=discount,
-                    risk_param=risk_param,
-                    entropy_mult=entropy_mult.value,
-                    num_design_samples=num_design_samples,
-                )
-                update_critic(
-                    values=values,
-                    batch=batch,
-                    critics=critics,
-                    critic_opt=critic_opt,
-                    risk_param=risk_param,
-                )
-                _, log_prob = update_policy(
-                    rng_key=policy_key,
-                    batch=batch,
-                    policy=policy,
-                    policy_opt=policy_opt,
-                    critics=critics,
-                    risk_param=risk_param,
-                    entropy_mult=entropy_mult.value,
-                    num_design_samples=num_design_samples,
-                )
-                if entropy_opt is not None:
-                    update_entropy(
-                        entropy_mult=entropy_mult,
-                        entropy_opt=entropy_opt,
-                        entropy_target=entropy_target,
-                        log_prob=log_prob,
-                    )
-                update_target(targets, critics, polyak_lr)
-            belief, obs = next_belief, next_obs
-
-        if entropy_opt is not None:
-            entropy_target -= entropy_decay
+            _, log_prob = update_policy(
+                rng_key=policy_key,
+                batch=sampled,
+                policy=policy,
+                policy_opt=policy_opt,
+                critics=critics,
+                risk_param=risk_param,
+                entropy_mult=entropy_mult.value,
+                num_design_samples=num_design_samples,
+            )
+            update_target(targets, critics, polyak_lr)
 
     if callback is not None:
         callback(num_epochs)

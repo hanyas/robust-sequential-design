@@ -1,23 +1,5 @@
 """
 Public dispatcher for risk-sensitive soft policy-critic on the BA-MDP.
-
-Routes ``actor_critic`` and ``execute_policy`` to one of three private
-implementation modules based on the ``(policy, critics)`` type pair:
-
-- ``(BeliefGaussPolicy, BeliefCriticEnsemble)`` -> ``_rsac_belief``
-  (per-step off-policy SAC over a transition-flat belief buffer).
-- ``(PooledGaussPolicy, PooledCriticEnsemble)`` -> ``_rsac_pooled``
-  (set-encoder per-epoch rollout with flat-transition ``PooledBuffer``).
-- ``(RecurrentGaussPolicy, RecurrentCriticEnsemble)`` -> ``_rsac_history``
-  (recurrent per-epoch rollout with episode-based ``HistoryBuffer``).
-
-Each variant has its own kwarg surface (e.g. only history takes
-``window_length`` / ``burn_in_length``; only belief takes
-``num_grad_steps_per_env_step``); the dispatcher just forwards
-``**kwargs``. Mismatched kwargs surface as a ``TypeError`` from the
-underlying impl. For variant-specific helpers
-(``rollout_policy``, ``evaluate_target``, ``critic_loss``, etc.) reach
-into the underscored modules directly.
 """
 
 from __future__ import annotations
@@ -26,11 +8,13 @@ from rsed.bamdp import _rsac_belief
 from rsed.bamdp import _rsac_history
 from rsed.bamdp import _rsac_pooled
 from rsed.critic import BeliefCriticEnsemble
-from rsed.critic import PooledCriticEnsemble
-from rsed.critic import RecurrentCriticEnsemble
+from rsed.critic import Critic
+from rsed.critic import PooledHistoryCriticEnsemble
+from rsed.critic import RecurrentHistoryCriticEnsemble
 from rsed.policy import BeliefGaussPolicy
-from rsed.policy import PooledGaussPolicy
-from rsed.policy import RecurrentGaussPolicy
+from rsed.policy import Policy
+from rsed.policy import PooledHistoryGaussPolicy
+from rsed.policy import RecurrentHistoryGaussPolicy
 from rsed.types import BAMDPReward
 from rsed.types import BeliefDynamics
 from rsed.types import PRNGKey
@@ -46,30 +30,33 @@ def _route(policy, critics):
         if critics is not None and not isinstance(critics, BeliefCriticEnsemble):
             raise TypeError("BeliefGaussPolicy requires a BeliefCriticEnsemble; " f"got {type(critics).__name__}.")
         return _rsac_belief
-    if isinstance(policy, PooledGaussPolicy):
-        if critics is not None and not isinstance(critics, PooledCriticEnsemble):
-            raise TypeError("PooledGaussPolicy requires a PooledCriticEnsemble; " f"got {type(critics).__name__}.")
-        return _rsac_pooled
-    if isinstance(policy, RecurrentGaussPolicy):
-        if critics is not None and not isinstance(critics, RecurrentCriticEnsemble):
+    if isinstance(policy, PooledHistoryGaussPolicy):
+        if critics is not None and not isinstance(critics, PooledHistoryCriticEnsemble):
             raise TypeError(
-                "RecurrentGaussPolicy requires a RecurrentCriticEnsemble; " f"got {type(critics).__name__}."
+                "PooledHistoryGaussPolicy requires a PooledHistoryCriticEnsemble; " f"got {type(critics).__name__}."
+            )
+        return _rsac_pooled
+    if isinstance(policy, RecurrentHistoryGaussPolicy):
+        if critics is not None and not isinstance(critics, RecurrentHistoryCriticEnsemble):
+            raise TypeError(
+                "RecurrentHistoryGaussPolicy requires a RecurrentHistoryCriticEnsemble; "
+                f"got {type(critics).__name__}."
             )
         return _rsac_history
     raise TypeError(
         f"unsupported policy type {type(policy).__name__}; expected one of "
-        "BeliefGaussPolicy, PooledGaussPolicy, RecurrentGaussPolicy."
+        "BeliefGaussPolicy, PooledHistoryGaussPolicy, RecurrentHistoryGaussPolicy."
     )
 
 
 def actor_critic(
     rng_key: PRNGKey,
-    num_time_steps: int,
+    policy: Policy,
+    critics: Critic,
+    targets: Critic,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
-    policy,
-    critics,
-    targets,
+    num_time_steps: int,
     **kwargs,
 ):
     """Train a BA-MDP risk-sensitive SAC policy.
@@ -87,9 +74,9 @@ def actor_critic(
             Belief-conditioned transition.
         reward_fn: BAMDPReward
             Per-step reward.
-        policy: BeliefGaussPolicy | PooledGaussPolicy | RecurrentGaussPolicy
+        policy: BeliefGaussPolicy | PooledHistoryGaussPolicy | RecurrentHistoryGaussPolicy
             Online policy, mutated in place.
-        critics: BeliefCriticEnsemble | PooledCriticEnsemble | RecurrentCriticEnsemble
+        critics: BeliefCriticEnsemble | PooledHistoryCriticEnsemble | RecurrentHistoryCriticEnsemble
             Online critic ensemble, mutated in place.
         targets: same type as ``critics``
             Target critic ensemble, Polyak-averaged from ``critics``.
@@ -102,24 +89,24 @@ def actor_critic(
     impl = _route(policy, critics)
     return impl.actor_critic(
         rng_key=rng_key,
-        num_time_steps=num_time_steps,
-        dynamics=dynamics,
-        reward_fn=reward_fn,
         policy=policy,
         critics=critics,
         targets=targets,
+        dynamics=dynamics,
+        reward_fn=reward_fn,
+        num_time_steps=num_time_steps,
         **kwargs,
     )
 
 
 def execute_policy(
     rng_key: PRNGKey,
-    policy,
+    alpha: float,
+    policy: Policy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
-    alpha: float,
     num_time_steps: int,
-    num_episodes: int,
+    num_sim_envs: int,
     *,
     stochastic: bool = True,
 ) -> dict:
@@ -133,7 +120,7 @@ def execute_policy(
     Args:
         rng_key: PRNGKey
             Random key.
-        policy: BeliefGaussPolicy | PooledGaussPolicy | RecurrentGaussPolicy
+        policy: BeliefGaussPolicy | PooledHistoryGaussPolicy | RecurrentHistoryGaussPolicy
             Policy used to sample designs.
         dynamics: BeliefDynamics
             Belief-conditioned transition.
@@ -143,8 +130,8 @@ def execute_policy(
             Sibson robustness parameter.
         num_time_steps: int
             Episode horizon ``T``.
-        num_episodes: int
-            Number of parallel episodes (``N``).
+        num_sim_envs: int
+            Number of parallel simulation environments (``N``).
         stochastic: bool
             If ``True``, sample from the policy; otherwise use the mean.
 
@@ -155,11 +142,11 @@ def execute_policy(
     impl = _route(policy, critics=None)
     return impl.execute_policy(
         rng_key=rng_key,
+        alpha=alpha,
         policy=policy,
         dynamics=dynamics,
         reward_fn=reward_fn,
-        alpha=alpha,
         num_time_steps=num_time_steps,
-        num_episodes=num_episodes,
+        num_sim_envs=num_sim_envs,
         stochastic=stochastic,
     )

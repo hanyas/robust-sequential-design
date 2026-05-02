@@ -18,13 +18,14 @@ import optax
 
 from rsed.buffer import HistoryBatch
 from rsed.buffer import HistoryBuffer
-from rsed.critic import RecurrentCriticEnsemble
+from rsed.critic import RecurrentHistoryCriticEnsemble
+from rsed.inference import Cache
 from rsed.policy import EntropyMult
-from rsed.policy import RecurrentGaussPolicy
+from rsed.policy import RecurrentHistoryGaussPolicy
 from rsed.types import BAMDPReward
+from rsed.types import Belief
 from rsed.types import BeliefDynamics
 from rsed.types import PRNGKey
-from rsed.utils import prepend_tree
 
 
 def exp_transform(v: Array, risk_param: float) -> Array:
@@ -65,142 +66,7 @@ def soft_value(Y: Array, risk_param: float) -> Array:
     return (logsumexp(risk_param * Y, axis=0) - jnp.log(M)) / risk_param
 
 
-@partial(
-    nnx.jit,
-    static_argnames=("reward_fn", "num_time_steps", "num_episodes", "stochastic"),
-)
-def execute_policy(
-    rng_key: PRNGKey,
-    policy: RecurrentGaussPolicy,
-    dynamics: BeliefDynamics,
-    reward_fn: BAMDPReward,
-    alpha: float,
-    num_time_steps: int,
-    num_episodes: int,
-    stochastic: bool = True,
-) -> dict:
-    """Roll out ``num_episodes`` parallel BA-MDP episodes under ``policy``.
-
-    Each episode carries an inner SMC / Kalman belief cloud. The per-step
-    reward is the robust one-step log-potential ``rho_t = log Psi_t``
-    computed by ``reward_fn`` from the current belief. Belief is held
-    only inside the rollout — the returned dict carries
-    ``observations`` / ``designs`` / ``rewards`` so the (history-only)
-    replay buffer can consume it directly.
-
-    Args:
-        rng_key: PRNGKey
-            Random key.
-        policy: RecurrentGaussPolicy
-            Recurrent Gaussian sampler used at every step.
-        dynamics: BeliefDynamics
-            Belief-conditioned transition providing ``sample`` /
-            ``init_belief`` / ``update_belief``.
-        reward_fn: BAMDPReward
-            ``reward_fn(alpha, next_obs, belief, obs, design) -> reward``.
-        alpha: float
-            Sibson robustness parameter threaded into ``dynamics`` and
-            ``reward_fn``.
-        num_time_steps: int
-            Number of time steps per episode (T).
-        num_episodes: int
-            Number of parallel episodes (N).
-
-    Returns:
-        dict
-            ``observations`` of shape ``(N, T+1, obs_dim)``,
-            ``designs`` of shape ``(N, T+1, design_dim)``, and
-            ``rewards`` of shape ``(N, T)``.
-    """
-
-    def step_fn(carry, inputs):
-        policy_carry, obs, prev_design, belief, obs_cache, design_cache = carry
-        step_key, t = inputs
-
-        policy_key, dynamics_key, belief_key = random.split(step_key, 3)
-        time_index = t + 1
-
-        next_policy_carry, design_sample, design_mean = policy.sample(
-            rng_key=policy_key,
-            carry=policy_carry,
-            observation=obs,
-            design=prev_design,
-        )
-        design = jnp.where(stochastic, design_sample, design_mean)
-
-        dyn_keys = random.split(dynamics_key, num_episodes)
-        next_obs = dynamics.sample(
-            rng_key=dyn_keys,
-            alpha=alpha,
-            belief=belief,
-            observation=obs,
-            design=design,
-        )
-        reward = reward_fn(
-            alpha=alpha,
-            next_observation=next_obs,
-            belief=belief,
-            observation=obs,
-            design=design,
-        )
-
-        next_obs_cache = obs_cache.at[:, time_index].set(next_obs)
-        next_design_cache = design_cache.at[:, t].set(design)
-
-        belief_keys = random.split(belief_key, num_episodes)
-        next_belief = dynamics.update_belief(
-            rng_key=belief_keys,
-            alpha=alpha,
-            belief=belief,
-            observations=next_obs_cache,
-            designs=next_design_cache,
-            time_index=time_index,
-        )
-
-        next_carry = (
-            next_policy_carry,
-            next_obs,
-            design,
-            next_belief,
-            next_obs_cache,
-            next_design_cache,
-        )
-        return next_carry, (design, reward)
-
-    design_dim = dynamics.design_dim
-    obs_dim = dynamics.obs_dim
-
-    rng_key, belief_subkey, init_subkey = random.split(rng_key, 3)
-    belief_keys = random.split(belief_subkey, num_episodes)
-    beliefs = jax.vmap(dynamics.init_belief)(belief_keys)
-
-    init_keys = random.split(init_subkey, num_episodes)
-    init_obs = jax.vmap(dynamics.likelihood.init)(init_keys)
-    init_design = jnp.zeros((num_episodes, design_dim))
-    init_carry = policy.reset(num_episodes)
-
-    design_cache = jnp.zeros((num_episodes, num_time_steps, design_dim))
-    obs_cache = jnp.zeros((num_episodes, num_time_steps + 1, obs_dim))
-    obs_cache = obs_cache.at[:, 0].set(init_obs)
-
-    step_keys = random.split(rng_key, num_time_steps)
-    time_indices = jnp.arange(num_time_steps, dtype=jnp.int32)
-
-    (_, _, _, _, final_obs_cache, _), (all_designs, all_rewards) = jax.lax.scan(
-        f=step_fn,
-        init=(init_carry, init_obs, init_design, beliefs, obs_cache, design_cache),
-        xs=(step_keys, time_indices),
-    )
-
-    designs = prepend_tree(init_design, all_designs)
-    return {
-        "observations": final_obs_cache,
-        "designs": jnp.swapaxes(designs, 0, 1),
-        "rewards": jnp.swapaxes(all_rewards, 0, 1),
-    }
-
-
-def _masked_mean(x: Array, mask: Array) -> Array:
+def masked_mean(x: Array, mask: Array) -> Array:
     """Masked mean with broadcasting over leading axes.
 
     Args:
@@ -223,6 +89,199 @@ def _masked_mean(x: Array, mask: Array) -> Array:
     return jnp.sum(x * mask_b) / denom
 
 
+def step_policy(
+    rng_key: PRNGKey,
+    cache: Cache,
+    belief: Belief,
+    carry: list[Array],
+    *,
+    alpha: float,
+    policy: RecurrentHistoryGaussPolicy,
+    dynamics: BeliefDynamics,
+    reward_fn: BAMDPReward,
+    num_sim_envs: int,
+    stochastic: bool,
+    time_index: int,
+) -> tuple[Cache, Belief, list[Array], Array]:
+    """A single BA-MDP recurrent rollout step (analogue of ``smc_step``).
+
+    1-indexed ``time_index`` runs from ``1`` to ``num_time_steps``: the
+    current observation lives at cache slot ``time_index - 1``, the
+    previous design at slot ``time_index - 2`` (wraps to ``T - 1`` at
+    ``time_index = 1`` — still zero, since that slot is only written at
+    the final step), the new design lands at slot ``time_index - 1``,
+    and the new observation at slot ``time_index``.
+
+    Args:
+        rng_key: PRNGKey
+            Random key.
+        cache: Cache
+            Trajectory caches at the start of the step.
+        belief: Belief
+            Per-env belief at the start of the step.
+        policy_carry: list[Array]
+            Recurrent policy hidden state at the start of the step.
+        alpha: float
+            Sibson robustness parameter threaded into ``dynamics`` and
+            ``reward_fn``.
+        policy: RecurrentHistoryGaussPolicy
+            Recurrent Gaussian policy.
+        dynamics: BeliefDynamics
+            Belief-conditioned transition.
+        reward_fn: BAMDPReward
+            Per-step reward.
+        num_sim_envs: int
+            Parallel simulation environments ``N``.
+        stochastic: bool
+            If ``True``, sample from the policy; otherwise use the mean.
+        time_index: int
+            1-indexed decision time of this step.
+
+    Returns:
+        tuple[Cache, Belief, list[Array], Array]
+            Updated cache, updated belief, updated policy carry, and the
+            scalar per-env reward of shape ``(num_sim_envs,)``.
+    """
+    policy_key, dynamics_key, belief_key = random.split(rng_key, 3)
+
+    curr_obs = cache.observations[:, time_index - 1]
+    prev_design = cache.designs[:, time_index - 2]
+
+    next_carry, design_sample, design_mean = policy.sample(
+        rng_key=policy_key,
+        carry=carry,
+        observation=curr_obs,
+        design=prev_design,
+    )
+    design = jnp.where(stochastic, design_sample, design_mean)
+
+    next_obs = dynamics.sample(
+        rng_key=random.split(dynamics_key, num_sim_envs),
+        alpha=alpha,
+        belief=belief,
+        observation=curr_obs,
+        design=design,
+    )
+    reward = reward_fn(
+        alpha=alpha,
+        next_observation=next_obs,
+        belief=belief,
+        observation=curr_obs,
+        design=design,
+    )
+
+    next_cache = Cache(
+        observations=cache.observations.at[:, time_index].set(next_obs),
+        designs=cache.designs.at[:, time_index - 1].set(design),
+    )
+
+    next_belief, _ = dynamics.update_belief(
+        rng_key=random.split(belief_key, num_sim_envs),
+        alpha=alpha,
+        belief=belief,
+        observations=next_cache.observations,
+        designs=next_cache.designs,
+        time_index=time_index,
+    )
+
+    return next_cache, next_belief, next_carry, reward
+
+
+@partial(
+    nnx.jit,
+    static_argnames=("reward_fn", "num_time_steps", "num_sim_envs", "stochastic"),
+)
+def execute_policy(
+    rng_key: PRNGKey,
+    alpha: float,
+    policy: RecurrentHistoryGaussPolicy,
+    dynamics: BeliefDynamics,
+    reward_fn: BAMDPReward,
+    num_time_steps: int,
+    num_sim_envs: int,
+    stochastic: bool = True,
+) -> dict:
+    """Roll out ``num_sim_envs`` parallel BA-MDP episodes under ``policy``.
+
+    Each episode carries an inner SMC / Kalman belief cloud. The per-step
+    reward is the robust one-step log-potential ``rho_t = log Psi_t``
+    computed by ``reward_fn`` from the current belief. Belief is held
+    only inside the rollout — the returned dict carries
+    ``observations`` / ``designs`` / ``rewards`` so the (history-only)
+    replay buffer can consume it directly.
+
+    Args:
+        rng_key: PRNGKey
+            Random key.
+        policy: RecurrentHistoryGaussPolicy
+            Recurrent Gaussian sampler used at every step.
+        dynamics: BeliefDynamics
+            Belief-conditioned transition providing ``sample`` /
+            ``init_belief`` / ``update_belief``.
+        reward_fn: BAMDPReward
+            ``reward_fn(alpha, next_obs, belief, obs, design) -> reward``.
+        alpha: float
+            Sibson robustness parameter threaded into ``dynamics`` and
+            ``reward_fn``.
+        num_time_steps: int
+            Number of time steps per episode (T).
+        num_sim_envs: int
+            Number of parallel simulation environments (N).
+
+    Returns:
+        dict
+            ``observations`` of shape ``(N, T+1, obs_dim)``,
+            ``designs`` of shape ``(N, T+1, design_dim)``, and
+            ``rewards`` of shape ``(N, T)``.
+    """
+
+    def loop_fn(inputs, args):
+        cache, belief, carry = inputs
+        key, time_index = args
+        next_cache, next_belief, next_carry, reward = step_policy(
+            rng_key=key,
+            cache=cache,
+            belief=belief,
+            carry=carry,
+            alpha=alpha,
+            policy=policy,
+            dynamics=dynamics,
+            reward_fn=reward_fn,
+            num_sim_envs=num_sim_envs,
+            stochastic=stochastic,
+            time_index=time_index,
+        )
+        return (next_cache, next_belief, next_carry), reward
+
+    rng_key, belief_key, obs_key, scan_key = random.split(rng_key, 4)
+
+    init_belief = jax.vmap(dynamics.init_belief)(random.split(belief_key, num_sim_envs))
+    init_obs = jax.vmap(dynamics.likelihood.init)(random.split(obs_key, num_sim_envs))
+    init_carry = policy.reset(num_sim_envs)
+
+    obs_cache = jnp.zeros((num_sim_envs, num_time_steps + 1, dynamics.obs_dim))
+    obs_cache = obs_cache.at[:, 0].set(init_obs)
+    design_cache = jnp.zeros((num_sim_envs, num_time_steps, dynamics.design_dim))
+    init_cache = Cache(observations=obs_cache, designs=design_cache)
+
+    (cache, _, _), all_rewards = jax.lax.scan(
+        f=loop_fn,
+        init=(init_cache, init_belief, init_carry),
+        xs=(
+            random.split(scan_key, num_time_steps),
+            jnp.arange(1, num_time_steps + 1, dtype=jnp.int32),
+        ),
+    )
+
+    init_design = jnp.zeros((num_sim_envs, 1, dynamics.design_dim))
+    designs = jnp.concatenate([init_design, cache.designs], axis=1)
+    return {
+        "observations": cache.observations,
+        "designs": designs,
+        "rewards": jnp.swapaxes(all_rewards, 0, 1),
+    }
+
+
 @partial(
     nnx.jit,
     static_argnames=("discount", "num_design_samples", "risk_param"),
@@ -230,8 +289,8 @@ def _masked_mean(x: Array, mask: Array) -> Array:
 def evaluate_target(
     rng_key: PRNGKey,
     batch: HistoryBatch,
-    policy: RecurrentGaussPolicy,
-    targets: RecurrentCriticEnsemble,
+    policy: RecurrentHistoryGaussPolicy,
+    targets: RecurrentHistoryCriticEnsemble,
     *,
     discount: float,
     risk_param: float,
@@ -245,9 +304,9 @@ def evaluate_target(
             Random key for sampling next designs.
         batch: HistoryBatch
             Sampled window.
-        policy: RecurrentGaussPolicy
+        policy: RecurrentHistoryGaussPolicy
             Current online policy. Used to sample next-state designs.
-        targets: RecurrentCriticEnsemble
+        targets: RecurrentHistoryCriticEnsemble
             Target critic ensemble providing the bootstrap Q-values.
         discount: float
             Reward discount.
@@ -285,7 +344,7 @@ def evaluate_target(
 def critic_loss(
     values: Array,
     batch: HistoryBatch,
-    critics: RecurrentCriticEnsemble,
+    critics: RecurrentHistoryCriticEnsemble,
     risk_param: float,
 ) -> tuple[Array, Array]:
     """MSE in ``T_eta``-space between per-head Q and shared values.
@@ -295,7 +354,7 @@ def critic_loss(
             Pre-computed TD values in ``T_eta``-space, shape ``(T, N)``.
         batch: HistoryBatch
             Sampled window.
-        critics: RecurrentCriticEnsemble
+        critics: RecurrentHistoryCriticEnsemble
             Online critic ensemble.
         risk_param: float
             Risk parameter.
@@ -314,16 +373,16 @@ def critic_loss(
     pred = exp_transform(q_all, risk_param)
     sq = (pred - values[None, :, :]) ** 2
 
-    loss = _masked_mean(sq, batch.loss_mask)
+    loss = masked_mean(sq, batch.loss_mask)
     return loss, jax.lax.stop_gradient(h_curr)
 
 
 def policy_loss(
     rng_key: PRNGKey,
     batch: HistoryBatch,
-    policy: RecurrentGaussPolicy,
-    critics: RecurrentCriticEnsemble,
     hidden: Array,
+    policy: RecurrentHistoryGaussPolicy,
+    critics: RecurrentHistoryCriticEnsemble,
     *,
     risk_param: float,
     entropy_mult: Array,
@@ -336,9 +395,9 @@ def policy_loss(
             Random key for design sampling.
         batch: HistoryBatch
             Sampled window.
-        policy: RecurrentGaussPolicy
+        policy: RecurrentHistoryGaussPolicy
             Online policy whose parameters receive the gradient.
-        critics: RecurrentCriticEnsemble
+        critics: RecurrentHistoryCriticEnsemble
             Online critic ensemble (post-update; treated as constant
             w.r.t. its own params via ``argnums=0`` in the calling
             ``value_and_grad``).
@@ -368,8 +427,8 @@ def policy_loss(
     q_min = jnp.min(q_all, axis=0)
 
     Y = q_min - entropy_mult * log_prob_curr
-    loss = -_masked_mean(exp_transform(Y, risk_param), batch.loss_mask)
-    log_prob_mean = _masked_mean(log_prob_curr, batch.loss_mask)
+    loss = -masked_mean(exp_transform(Y, risk_param), batch.loss_mask)
+    log_prob_mean = masked_mean(log_prob_curr, batch.loss_mask)
     return loss, log_prob_mean
 
 
@@ -377,7 +436,7 @@ def policy_loss(
 def update_critic(
     values: Array,
     batch: HistoryBatch,
-    critics: RecurrentCriticEnsemble,
+    critics: RecurrentHistoryCriticEnsemble,
     critic_opt: nnx.Optimizer,
     *,
     risk_param: float,
@@ -390,8 +449,8 @@ def update_critic(
     from this forward pass, reusable by the policy update.
     """
 
-    def _loss(c):
-        return critic_loss(values=values, batch=batch, critics=c, risk_param=risk_param)
+    def _loss(_critics):
+        return critic_loss(values=values, batch=batch, critics=_critics, risk_param=risk_param)
 
     (loss, hidden), grads = nnx.value_and_grad(_loss, has_aux=True)(critics)
     critic_opt.update(critics, grads)
@@ -405,10 +464,10 @@ def update_critic(
 def update_policy(
     rng_key: PRNGKey,
     batch: HistoryBatch,
-    policy: RecurrentGaussPolicy,
-    policy_opt: nnx.Optimizer,
-    critics: RecurrentCriticEnsemble,
     hidden: Array,
+    policy: RecurrentHistoryGaussPolicy,
+    policy_opt: nnx.Optimizer,
+    critics: RecurrentHistoryCriticEnsemble,
     *,
     risk_param: float,
     entropy_mult: Array,
@@ -428,13 +487,13 @@ def update_policy(
     second forward pass.
     """
 
-    def _loss(p, c):
+    def _loss(_policy, _critics):
         return policy_loss(
             rng_key=rng_key,
             batch=batch,
-            policy=p,
-            critics=c,
             hidden=hidden,
+            policy=_policy,
+            critics=_critics,
             risk_param=risk_param,
             entropy_mult=entropy_mult,
             num_design_samples=num_design_samples,
@@ -488,16 +547,16 @@ def update_entropy(
 
 @partial(nnx.jit, static_argnames=("polyak_lr",))
 def update_target(
-    targets: RecurrentCriticEnsemble,
-    critics: RecurrentCriticEnsemble,
+    targets: RecurrentHistoryCriticEnsemble,
+    critics: RecurrentHistoryCriticEnsemble,
     polyak_lr: float,
 ) -> None:
     """In-place Polyak averaging of the target critic.
 
     Args:
-        targets: RecurrentCriticEnsemble
+        targets: RecurrentHistoryCriticEnsemble
             Target ensemble, mutated in place.
-        critics: RecurrentCriticEnsemble
+        critics: RecurrentHistoryCriticEnsemble
             Online ensemble providing the new parameter values.
         polyak_lr: float
             Soft-update step.
@@ -514,21 +573,21 @@ def update_target(
 
 def actor_critic(
     rng_key: PRNGKey,
-    num_time_steps: int,
+    alpha: float,
+    policy: RecurrentHistoryGaussPolicy,
+    critics: RecurrentHistoryCriticEnsemble,
+    targets: RecurrentHistoryCriticEnsemble,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
-    policy: RecurrentGaussPolicy,
-    critics: RecurrentCriticEnsemble,
-    targets: RecurrentCriticEnsemble,
     *,
-    alpha: float,
     num_epochs: int,
     num_sim_envs: int,
-    num_steps_per_epoch: int,
+    num_time_steps: int,
     num_design_samples: int,
     max_buffer_size: int,
     min_buffer_size: int,
     batch_size: int,
+    num_updates: int,
     discount: float = 0.99,
     policy_lr: float = 3e-4,
     critic_lr: float = 3e-4,
@@ -539,7 +598,7 @@ def actor_critic(
     window_length: int = 0,
     burn_in_length: int = 0,
     callback: Callable | None = None,
-) -> RecurrentGaussPolicy:
+) -> RecurrentHistoryGaussPolicy:
     """Risk-sensitive SAC training loop on the BA-MDP, recurrent variant.
 
     - Warm-up: before the first epoch, run rollouts under the current
@@ -564,11 +623,11 @@ def actor_critic(
             Belief-conditioned transition.
         reward_fn: BAMDPReward
             Per-step reward.
-        policy: RecurrentGaussPolicy
+        policy: RecurrentHistoryGaussPolicy
             Recurrent Gaussian policy, mutated in place.
-        critics: RecurrentCriticEnsemble
+        critics: RecurrentHistoryCriticEnsemble
             Online critic ensemble, mutated in place.
-        targets: RecurrentCriticEnsemble
+        targets: RecurrentHistoryCriticEnsemble
             Target critic ensemble, Polyak-averaged from ``critics``.
         alpha: float
             Sibson robustness parameter in ``(0, 1]``. Internally
@@ -577,8 +636,8 @@ def actor_critic(
             Number of training epochs.
         num_sim_envs: int
             Parallel envs ``N`` rolled out per epoch.
-        num_steps_per_epoch: int
-            Gradient updates performed per epoch.
+        num_updates: int
+            Total number of gradient updates to perform.
         num_design_samples: int
             Designs drawn per state in the V-estimate and policy loss
             (M).
@@ -618,7 +677,7 @@ def actor_critic(
             once more after the final epoch.
 
     Returns:
-        RecurrentGaussPolicy
+        RecurrentHistoryGaussPolicy
             The trained online policy.
     """
     risk_param = (alpha - 1.0) / alpha
@@ -631,7 +690,7 @@ def actor_critic(
 
     entropy_mult = EntropyMult(init_value=entropy_mult)
     entropy_target = jnp.asarray(-design_dim, jnp.float32)
-    entropy_opt = nnx.Optimizer(entropy_mult, optax.adam(entropy_lr), wrt=nnx.Param) if entropy_lr is not None else None
+    entropy_opt = nnx.Optimizer(entropy_mult, optax.adam(entropy_lr), wrt=nnx.Param) if entropy_lr != 0.0 else None
 
     buffer = HistoryBuffer(
         capacity=max_buffer_size,
@@ -649,12 +708,12 @@ def actor_critic(
         rng_key, sub_key = random.split(rng_key)
         episodes = execute_policy(
             rng_key=sub_key,
+            alpha=alpha,
             policy=policy,
             dynamics=dynamics,
             reward_fn=reward_fn,
-            alpha=alpha,
             num_time_steps=num_time_steps,
-            num_episodes=num_sim_envs,
+            num_sim_envs=num_sim_envs,
         )
         buffer.push(episodes)
 
@@ -665,16 +724,16 @@ def actor_critic(
         rng_key, sub_key = random.split(rng_key)
         episodes = execute_policy(
             rng_key=sub_key,
+            alpha=alpha,
             policy=policy,
             dynamics=dynamics,
             reward_fn=reward_fn,
-            alpha=alpha,
             num_time_steps=num_time_steps,
-            num_episodes=num_sim_envs,
+            num_sim_envs=num_sim_envs,
         )
         buffer.push(episodes)
 
-        for _ in range(num_steps_per_epoch):
+        for _ in range(num_updates):
             rng_key, target_key, policy_key = random.split(rng_key, 3)
             batch = buffer.sample(batch_size, np_rng)
 
@@ -698,10 +757,10 @@ def actor_critic(
             _, log_prob = update_policy(
                 rng_key=policy_key,
                 batch=batch,
+                hidden=hidden,
                 policy=policy,
                 policy_opt=policy_opt,
                 critics=critics,
-                hidden=hidden,
                 risk_param=risk_param,
                 entropy_mult=entropy_mult.value,
                 num_design_samples=num_design_samples,
