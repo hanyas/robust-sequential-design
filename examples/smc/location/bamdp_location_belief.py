@@ -14,43 +14,43 @@ from rsed.bamdp.smc import smc_for_bamdp
 from rsed.envs import create_location_bamdp
 from rsed.inference.rwmh import create_random_walk_kernel
 from rsed.inference.rwmh import make_cov_proposal
+from rsed.policy import AttentionBeliefEncoder
 from rsed.policy import BeliefGaussPolicy
 from rsed.policy import GaussDecoder
-from rsed.policy import AttentionBeliefEncoder
 from rsed.policy import MultiHeadGaussDecoder
 from rsed.policy import Tanh
 
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--seed", type=int, default=37)
+    p.add_argument("--seed", type=int, default=42)
 
     p.add_argument("--num-time-steps", type=int, default=30)
-    p.add_argument("--num-history-particles", type=int, default=4096)
-    p.add_argument("--num-belief-particles", type=int, default=128)
+    p.add_argument("--num-history-particles", type=int, default=2048)
+    p.add_argument("--num-belief-particles", type=int, default=64)
 
-    p.add_argument("--alpha", type=float, default=1.05)
+    p.add_argument("--alpha", type=float, default=5.0)
     p.add_argument("--slew-rate", type=float, default=0.0)
 
     p.add_argument("--rwmh-scale", type=float, default=1.0)
     p.add_argument("--rwmh-num-moves", type=int, default=3)
     p.add_argument("--ess-threshold", type=float, default=0.75)
 
-    p.add_argument("--encoder-hidden", type=int, default=128)
+    p.add_argument("--encoder-hidden", type=int, default=256)
     p.add_argument("--encoder-num-heads", type=int, default=16)
     p.add_argument("--encoder-num-blocks", type=int, default=1)
-    p.add_argument("--head-hidden", type=int, nargs="+", default=(128, 128))
-    p.add_argument("--init-log-std", type=float, default=-0.5)
-    p.add_argument("--min-log-std", type=float, default=-20.0)
-    p.add_argument("--max-log-std", type=float, default=0.0)
+    p.add_argument("--head-hidden", type=int, nargs="+", default=(256, 256))
+    p.add_argument("--init-log-std", type=float, default=0.0)
+    p.add_argument("--min-log-std", type=float, default=-5.0)
+    p.add_argument("--max-log-std", type=float, default=2.0)
 
-    p.add_argument("--num-epochs", type=int, default=20_000)
-    p.add_argument("--batch-size", type=int, default=4096)
+    p.add_argument("--num-epochs", type=int, default=10_000)
+    p.add_argument("--batch-size", type=int, default=1024)
     p.add_argument("--learning-rate", type=float, default=3e-4)
-    p.add_argument("--entropy-mult", type=float, default=0.1)
+    p.add_argument("--entropy-mult", type=float, default=0.0)
 
     p.add_argument("--eval-every", type=int, default=10)
-    p.add_argument("--num-eval-episodes", type=int, default=16384)
+    p.add_argument("--num-eval-episodes", type=int, default=4096)
     p.add_argument("--no-plot", action="store_true")
 
     args = p.parse_args()
