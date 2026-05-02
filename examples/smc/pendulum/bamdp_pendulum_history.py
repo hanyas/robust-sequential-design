@@ -60,10 +60,10 @@ def main():
 
     p.add_argument("--alpha", type=float, default=1.65)
     p.add_argument("--slew-rate", type=float, default=0.01)
-    p.add_argument("--ess-threshold", type=float, default=0.75)
 
     p.add_argument("--rwmh-scale", type=float, default=1.0)
     p.add_argument("--rwmh-num-moves", type=int, default=3)
+    p.add_argument("--ess-threshold", type=float, default=0.75)
 
     p.add_argument("--encoder-hidden", type=int, nargs="+", default=(256, 256))
     p.add_argument("--encoder-cells", type=int, nargs="+", default=(64, 64))

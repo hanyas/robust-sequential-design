@@ -14,85 +14,68 @@ import matplotlib.pyplot as plt
 from rsed.bamdp import actor_critic
 from rsed.bamdp import execute_policy
 from rsed.critic import QHead
-from rsed.critic import create_critic_ensemble
+from rsed.critic import create_recurrent_history_critic_ensemble
 from rsed.envs import create_pendulum_bamdp
-from rsed.inference.mala import create_mala_kernel
+from rsed.inference.rwmh import create_random_walk_kernel
+from rsed.inference.rwmh import make_cov_proposal
 from rsed.policy import MLP
 from rsed.policy import GaussDecoder
 from rsed.policy import GruHistoryEncoder
-from rsed.policy import RecurrentGaussPolicy
-from rsed.policy import RecurrentUniformPolicy
+from rsed.policy import RecurrentHistoryGaussPolicy
 from rsed.policy import Tanh
-
-
-def plot_trajectories(observations, designs):
-    obs_dim = observations.shape[2]
-    design_dim = designs.shape[2]
-    n_rows = obs_dim + design_dim
-
-    fig, axes = plt.subplots(n_rows, 1, figsize=(8, 2.5 * n_rows), sharex=False)
-    if n_rows == 1:
-        axes = [axes]
-
-    for i in range(obs_dim):
-        axes[i].plot(observations[:, :, i].T, color="steelblue", alpha=0.4, lw=1)
-        axes[i].set_ylabel(f"state[{i}]")
-        axes[i].grid(True)
-
-    for i in range(design_dim):
-        axes[obs_dim + i].plot(designs[:, :, i].T, color="darkorange", alpha=0.4, lw=1)
-        axes[obs_dim + i].set_ylabel(f"design[{i}]")
-        axes[obs_dim + i].grid(True)
-
-    axes[-1].set_xlabel("time step")
-    fig.suptitle(f"BA-MDP RSAC policy", fontsize=10)
-    fig.tight_layout()
-    plt.show()
+from rsed.policy.arch import MultiHeadGaussDecoder
 
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--seed", type=int, default=42)
+
+    p.add_argument("--num-sim-envs", type=int, default=16)
     p.add_argument("--num-time-steps", type=int, default=50)
-    p.add_argument("--num-belief-particles", type=int, default=64)
+    p.add_argument("--num-belief-particles", type=int, default=128)
 
     p.add_argument("--alpha", type=float, default=1.65)
-    p.add_argument("--discount", type=float, default=0.985)
-    p.add_argument("--entropy-mult", type=float, default=0.1)
+    p.add_argument("--discount", type=float, default=0.99)
+
+    p.add_argument("--rwmh-scale", type=float, default=1.0)
+    p.add_argument("--rwmh-num-moves", type=int, default=3)
     p.add_argument("--ess-threshold", type=float, default=0.75)
 
-    p.add_argument("--mala-step-size", type=float, default=0.05)
-    p.add_argument("--mala-num-moves", type=int, default=3)
-
-    p.add_argument("--num-epochs", type=int, default=25)
-    p.add_argument("--num-episodes-per-epoch", type=int, default=32)
-    p.add_argument("--num-steps-per-epoch", type=int, default=128)
-    p.add_argument("--num-init-episodes", type=int, default=1024)
-    p.add_argument("--num-action-samples", type=int, default=16)
+    p.add_argument("--num-epochs", type=int, default=1000)
     p.add_argument("--batch-size", type=int, default=32)
-    p.add_argument("--buffer-size", type=int, default=10_000)
+    p.add_argument("--num-updates", type=int, default=128)
+    p.add_argument("--max-buffer-size", type=int, default=10_000)
+    p.add_argument("--min-buffer-size", type=int, default=1000)
+    p.add_argument("--num-design-samples", type=int, default=16)
 
-    p.add_argument("--actor-lr", type=float, default=1e-4)
+    p.add_argument("--policy-lr", type=float, default=3e-4)
     p.add_argument("--critic-lr", type=float, default=3e-4)
-    p.add_argument("--polyak-lr", type=float, default=0.001)
-    p.add_argument("--window-length", type=int, default=50)
-    p.add_argument("--burn-in-length", type=int, default=0)
+    p.add_argument("--polyak-lr", type=float, default=0.005)
+
+    p.add_argument("--entropy-lr", type=float, default=0.0)
+    p.add_argument("--entropy-mult", type=float, default=0.05)
+    p.add_argument("--entropy-decay", type=float, default=1.0 / 2e4)
 
     p.add_argument("--encoder-hidden", type=int, nargs="+", default=(256, 256))
     p.add_argument("--encoder-cells", type=int, nargs="+", default=(64, 64))
     p.add_argument("--head-hidden", type=int, nargs="+", default=(256, 256))
     p.add_argument("--init-log-std", type=float, default=0.0)
+    p.add_argument("--min-log-std", type=float, default=-5.0)
+    p.add_argument("--max-log-std", type=float, default=2.0)
     p.add_argument("--num-heads", type=int, default=2)
 
-    p.add_argument("--eval-every", type=int, default=1)
+    p.add_argument("--window-length", type=int, default=25)
+    p.add_argument("--burn-in-length", type=int, default=10)
+
+    p.add_argument("--eval-every", type=int, default=10)
     p.add_argument("--num-eval-episodes", type=int, default=1024)
     p.add_argument("--no-plot", action="store_true")
 
     args = p.parse_args()
 
-    kernel = create_mala_kernel(
-        step_size=args.mala_step_size,
-        num_moves=args.mala_num_moves,
+    kernel = create_random_walk_kernel(
+        proposal_fn=make_cov_proposal(scale=args.rwmh_scale),
+        num_moves=args.rwmh_num_moves,
     )
     env = create_pendulum_bamdp(
         kernel=kernel,
@@ -122,28 +105,26 @@ def main():
             )
         )
 
-    policy = RecurrentGaussPolicy(
+    policy = RecurrentHistoryGaussPolicy(
         encoder=make_encoder(rngs),
-        decoder=GaussDecoder(
+        decoder=MultiHeadGaussDecoder(
             input_dim=args.encoder_cells[-1],
             hidden_dim=args.head_hidden,
             output_dim=env.design_dim,
             init_log_std=args.init_log_std,
+            min_log_std=args.min_log_std,
+            max_log_std=args.max_log_std,
             rngs=rngs,
         ),
         bijector=Block(Tanh(), ndims=1),
     )
-    critics = create_critic_ensemble(
+    critics = create_recurrent_history_critic_ensemble(
         encoder_factory=make_encoder,
         head_factory=make_head,
         num_heads=args.num_heads,
         rngs=rngs,
     )
-    target = nnx.clone(critics)
-    uniform_policy = RecurrentUniformPolicy(
-        low=-jnp.ones(env.design_dim),
-        high=jnp.ones(env.design_dim),
-    )
+    targets = nnx.clone(critics)
 
     rng_key = random.PRNGKey(args.seed)
 
@@ -152,12 +133,12 @@ def main():
             return
         results = execute_policy(
             rng_key=random.fold_in(rng_key, epoch),
+            alpha=args.alpha,
             policy=policy,
             dynamics=env.dynamics,
             reward_fn=env.reward_fn,
-            alpha=args.alpha,
             num_time_steps=env.num_time_steps,
-            num_episodes=args.num_eval_episodes,
+            num_sim_envs=args.num_eval_episodes,
             stochastic=False,
         )
         returns = results["rewards"].sum(axis=1)
@@ -177,47 +158,32 @@ def main():
     rng_key, sub_key = random.split(rng_key)
     policy = actor_critic(
         rng_key=sub_key,
-        num_time_steps=env.num_time_steps,
-        dynamics=env.dynamics,
-        reward_fn=env.reward_fn,
+        alpha=args.alpha,
         policy=policy,
         critics=critics,
-        init_policy=uniform_policy,
-        target=target,
-        alpha=args.alpha,
-        entropy_mult=args.entropy_mult,
+        targets=targets,
+        dynamics=env.dynamics,
+        reward_fn=env.reward_fn,
         num_epochs=args.num_epochs,
-        num_episodes_per_epoch=args.num_episodes_per_epoch,
-        num_steps_per_epoch=args.num_steps_per_epoch,
-        num_init_episodes=args.num_init_episodes,
-        num_action_samples=args.num_action_samples,
-        buffer_size=args.buffer_size,
-        batch_size=args.batch_size,
-        discount=args.discount,
-        actor_lr=args.actor_lr,
-        critic_lr=args.critic_lr,
-        polyak_lr=args.polyak_lr,
+        num_sim_envs=args.num_sim_envs,
+        num_time_steps=env.num_time_steps,
+        num_design_samples=args.num_design_samples,
         window_length=args.window_length,
         burn_in_length=args.burn_in_length,
+        max_buffer_size=args.max_buffer_size,
+        min_buffer_size=args.min_buffer_size,
+        batch_size=args.batch_size,
+        num_updates=args.num_updates,
+        discount=args.discount,
+        policy_lr=args.policy_lr,
+        critic_lr=args.critic_lr,
+        polyak_lr=args.polyak_lr,
+        entropy_lr=args.entropy_lr,
+        entropy_mult=args.entropy_mult,
+        entropy_decay=args.entropy_decay,
         callback=callback,
     )
     print("\nTraining complete.")
-
-    if args.no_plot:
-        return
-
-    rng_key, sub_key = random.split(rng_key)
-    result = execute_policy(
-        rng_key=sub_key,
-        policy=policy,
-        dynamics=env.dynamics,
-        reward_fn=env.reward_fn,
-        alpha=args.alpha,
-        num_time_steps=env.num_time_steps,
-        num_episodes=args.num_eval_episodes,
-        stochastic=False,
-    )
-    plot_trajectories(result["observations"], result["designs"])
 
 
 if __name__ == "__main__":
