@@ -18,7 +18,7 @@ from rsed.inference.rwmh import create_random_walk_kernel
 from rsed.inference.rwmh import make_cov_proposal
 from rsed.policy import BeliefGaussPolicy
 from rsed.policy import GaussDecoder
-from rsed.policy import MCBeliefEncoder
+from rsed.policy import AttentionBeliefEncoder
 from rsed.policy import Tanh
 from rsed.policy.arch import MultiHeadGaussDecoder
 
@@ -72,7 +72,7 @@ def main():
     prior_std = jnp.sqrt(jnp.diag(env.dynamics.prior.cov))
 
     rngs = nnx.Rngs(args.seed)
-    encoder = MCBeliefEncoder(
+    encoder = AttentionBeliefEncoder(
         particle_dim=env.param_dim,
         hidden_dim=args.encoder_hidden,
         num_heads=args.encoder_num_heads,

@@ -558,7 +558,111 @@ class WeightedPMA(nnx.Module):
         return out
 
 
-class MCBeliefEncoder(nnx.Module):
+class AttentionHistoryEncoder(nnx.Module):
+    """Set-Transformer encoder over (design, observation) history pairs.
+
+    Drop-in alternative to ``PooledHistoryEncoder`` with the same
+    ``(observations, designs, mask)`` call signature and a ``dim``
+    property. Replaces the per-pair MLP + masked sum-pool with an
+    input projection, a stack of self-attention blocks (with a
+    pair-validity attention mask), a final masked sum-pool, and an
+    output projection.
+    """
+
+    def __init__(
+        self,
+        obs_dim: int,
+        design_dim: int,
+        hidden_dim: int,
+        num_heads: int,
+        num_blocks: int,
+        output_dim: int,
+        *,
+        normalizer: Normalizer | None = None,
+        rngs: nnx.Rngs,
+    ):
+        """Build the input projection, SAB stack, final norm, and output projection.
+
+        Args:
+            obs_dim: int
+                Observation dimensionality at each step.
+            design_dim: int
+                Design dimensionality at each step.
+            hidden_dim: int
+                Feature dimension of the attention blocks. Must be
+                divisible by ``num_heads``.
+            num_heads: int
+                Number of attention heads in each SAB.
+            num_blocks: int
+                Number of stacked self-attention blocks.
+            output_dim: int
+                Dimensionality of the pooled history encoding.
+            normalizer: Normalizer | None
+                Constant per-dim affine layer applied to observations
+                before the input projection. ``None`` disables it.
+            rngs: nnx.Rngs
+                Parameter RNG keys.
+        """
+        self.output_dim = int(output_dim)
+        self.normalizer = normalizer
+        self.input_proj = nnx.Linear(obs_dim + design_dim, hidden_dim, rngs=rngs)
+        blocks = [
+            SetAttentionBlock(hidden_dim=hidden_dim, num_heads=num_heads, rngs=rngs)
+            for _ in range(num_blocks)
+        ]
+        self.blocks = nnx.List(blocks)
+        self.final_norm = nnx.LayerNorm(hidden_dim, rngs=rngs)
+        self.output_proj = nnx.Linear(hidden_dim, output_dim, rngs=rngs)
+
+    def __call__(
+        self,
+        observations: Array,
+        designs: Array,
+        mask: Array,
+    ) -> Array:
+        """Encode and attention-pool a batch of variable-length history pairs.
+
+        Args:
+            observations: Array
+                Outcome observations, shape ``(..., T, obs_dim)``.
+            designs: Array
+                Chosen designs, shape ``(..., T, design_dim)``.
+            mask: Array
+                Per-pair validity mask, shape ``(..., T)``. 1.0 for
+                valid pairs, 0.0 for padded slots.
+
+        Returns:
+            Array
+                Pooled history encoding, shape ``(..., output_dim)``.
+        """
+        if self.normalizer is not None:
+            observations = self.normalizer(observations)
+        pair = jnp.concatenate([designs, observations], axis=-1)
+        x = self.input_proj(pair)
+
+        bool_mask = mask > 0
+        any_valid = bool_mask.any(axis=-1, keepdims=True)
+        # Attention mask broadcastable to (..., num_heads, q_len, kv_len):
+        # each query attends to valid keys. Rows with no valid keys at all
+        # fall back to attending everywhere to avoid NaN softmax — their
+        # outputs get zeroed at the final masked sum anyway.
+        key_mask = bool_mask[..., None, None, :]
+        fallback = jnp.ones_like(key_mask)
+        attn_mask = jnp.where(any_valid[..., None, None], key_mask, fallback)
+
+        for block in self.blocks:
+            x = block(x, mask=attn_mask)
+        x = self.final_norm(x)
+
+        pooled = jnp.sum(x * mask[..., None], axis=-2)
+        return self.output_proj(pooled)
+
+    @property
+    def dim(self) -> int:
+        return self.output_dim
+
+
+class AttentionBeliefEncoder(nnx.Module):
     """Set-Transformer encoder for weighted SMC belief states."""
 
     def __init__(

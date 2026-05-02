@@ -15,7 +15,7 @@ import optax
 
 from rsed.inference.utils import nominal_log_weights_from_alpha
 from rsed.policy.arch import GaussDecoder
-from rsed.policy.arch import MCBeliefEncoder
+from rsed.policy.arch import AttentionBeliefEncoder
 from rsed.types import PRNGKey
 from rsed.types import SMCBelief
 
@@ -31,7 +31,7 @@ class BeliefGaussPolicy(nnx.Module):
 
     def __init__(
         self,
-        encoder: MCBeliefEncoder,
+        encoder: AttentionBeliefEncoder,
         decoder: GaussDecoder,
         bijector: Bijector,
         alpha: float,
@@ -39,7 +39,7 @@ class BeliefGaussPolicy(nnx.Module):
         """Store the encoder, Gaussian decoder, output bijector, and alpha.
 
         Args:
-            encoder: MCBeliefEncoder
+            encoder: AttentionBeliefEncoder
                 Set-transformer encoder over the particle cloud.
             decoder: GaussDecoder
                 Maps the concatenation of the belief encoding and the current

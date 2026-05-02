@@ -47,8 +47,9 @@ from rsed.types import Particles
 from rsed.policy import BeliefGaussPolicy
 from rsed.policy import EntropyMult
 from rsed.policy import GaussDecoder
+from rsed.policy import AttentionBeliefEncoder
+from rsed.policy import AttentionHistoryEncoder
 from rsed.policy import GruHistoryEncoder
-from rsed.policy import MCBeliefEncoder
 from rsed.policy import MomentsBeliefEncoder
 from rsed.policy import MultiHeadGaussDecoder
 from rsed.policy import PooledHistoryGaussPolicy
@@ -96,7 +97,8 @@ __all__ = [
     "PendulumLikelihood",
     "LocationLikelihood",
     "LogNormalPrior",
-    "MCBeliefEncoder",
+    "AttentionBeliefEncoder",
+    "AttentionHistoryEncoder",
     "MDP",
     "MomentsBeliefEncoder",
     "MultiHeadGaussDecoder",

@@ -12,12 +12,12 @@ import jax.numpy as jnp
 
 from rsed.critic.recurrent import QHead
 from rsed.inference.utils import nominal_log_weights_from_alpha
-from rsed.policy.arch import MCBeliefEncoder
+from rsed.policy.arch import AttentionBeliefEncoder
 from rsed.types import SMCBelief
 
 
 class BeliefCriticEnsemble(nnx.Module):
-    """Shared ``MCBeliefEncoder`` with an ensemble-axis ``QHead``.
+    """Shared ``AttentionBeliefEncoder`` with an ensemble-axis ``QHead``.
 
     At each step the encoder summarises the particle cloud, and the
     summary is concatenated with the current observation to form the
@@ -27,7 +27,7 @@ class BeliefCriticEnsemble(nnx.Module):
 
     def __init__(
         self,
-        encoder: MCBeliefEncoder,
+        encoder: AttentionBeliefEncoder,
         heads: QHead,
         num_heads: int,
         alpha: float,
@@ -35,7 +35,7 @@ class BeliefCriticEnsemble(nnx.Module):
         """Store the shared encoder, the ensemble-axis head, and the risk parameter.
 
         Args:
-            encoder: MCBeliefEncoder
+            encoder: AttentionBeliefEncoder
                 Set-transformer encoder over the particle cloud, shared by
                 every head.
             heads: QHead
@@ -106,7 +106,7 @@ class BeliefCriticEnsemble(nnx.Module):
 
 
 def create_belief_critic_ensemble(
-    encoder_factory: Callable[[nnx.Rngs], MCBeliefEncoder],
+    encoder_factory: Callable[[nnx.Rngs], AttentionBeliefEncoder],
     head_factory: Callable[[nnx.Rngs], QHead],
     num_heads: int,
     alpha: float,
@@ -116,7 +116,7 @@ def create_belief_critic_ensemble(
     """Build a shared-encoder belief-critic ensemble.
 
     Args:
-        encoder_factory: Callable[[nnx.Rngs], MCBeliefEncoder]
+        encoder_factory: Callable[[nnx.Rngs], AttentionBeliefEncoder]
             Builds the shared belief encoder.
         head_factory: Callable[[nnx.Rngs], QHead]
             Builds one Q-head. Called under ``nnx.vmap`` so the resulting
