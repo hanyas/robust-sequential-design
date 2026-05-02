@@ -264,6 +264,7 @@ class GruHistoryEncoder(nnx.Module):
             gru.append(nnx.GRUCell(d, size, rngs=rngs))
             d = size
         self.gru = nnx.List(gru)
+        self.output_norm = nnx.LayerNorm(cell_dim[-1], rngs=rngs)
 
     def __call__(
         self,
@@ -294,7 +295,7 @@ class GruHistoryEncoder(nnx.Module):
         for cell, c in zip(self.gru, carry):
             new_c, y = cell(c, y)
             next_carry.append(new_c)
-        return next_carry, y
+        return next_carry, self.output_norm(y)
 
     def reset(self, batch_size: int) -> list[Array]:
         """Return a zero-initialised carry for the given batch size.
