@@ -499,7 +499,8 @@ def score_climbing(
         num_particles: int
             Number of history particles N.
         alpha: float
-            Robustness parameter in (0, 1).
+            Sibson robustness parameter. Must not equal 1, where the
+            Feynman-Kac potentials degenerate to uniform.
         policy: RecurrentHistoryPolicy
             Recurrent policy, updated in place.
         dynamics: BeliefDynamics
@@ -529,6 +530,14 @@ def score_climbing(
         RecurrentHistoryPolicy
             The updated policy module.
     """
+    if alpha == 1.0:
+        raise ValueError(
+            "score_climbing is degenerate at alpha == 1: the Feynman-Kac "
+            "potentials are uniform, so the twisted path measure carries no "
+            "design signal and the M-step sign flips into minimising the "
+            "policy's own log-likelihood; choose alpha != 1."
+        )
+
     optimizer = nnx.Optimizer(
         policy,
         optax.chain(
