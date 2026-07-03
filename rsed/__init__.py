@@ -1,5 +1,5 @@
-from rsed.buffer import HistoryBatch
-from rsed.buffer import HistoryBuffer
+from rsed.buffer import EpisodeBatch
+from rsed.buffer import EpisodeBuffer
 from rsed.buffer import PooledBatch
 from rsed.buffer import PooledBuffer
 from rsed.critic import QHead
@@ -38,25 +38,19 @@ from rsed.inference import prepend_tree
 from rsed.inference import resample_smc_belief
 from rsed.inference import update_kalman_belief
 from rsed.inference import update_smc_belief
-from rsed.types import BeliefInfo
-from rsed.types import BeliefMoments
-from rsed.types import Cache
-from rsed.types import History
-from rsed.types import HistoryInfo
-from rsed.types import Particles
-from rsed.policy import BeliefGaussPolicy
-from rsed.policy import EntropyMult
-from rsed.policy import GaussDecoder
 from rsed.policy import AttentionBeliefEncoder
 from rsed.policy import AttentionHistoryEncoder
+from rsed.policy import BeliefGaussPolicy
+from rsed.policy import BeliefUniformPolicy
+from rsed.policy import EntropyMult
+from rsed.policy import GaussDecoder
 from rsed.policy import GruHistoryEncoder
 from rsed.policy import MomentsBeliefEncoder
 from rsed.policy import MultiHeadGaussDecoder
-from rsed.policy import PooledHistoryGaussPolicy
 from rsed.policy import PooledHistoryEncoder
-from rsed.policy import RecurrentHistoryGaussPolicy
-from rsed.policy import BeliefUniformPolicy
+from rsed.policy import PooledHistoryGaussPolicy
 from rsed.policy import PooledHistoryUniformPolicy
+from rsed.policy import RecurrentHistoryGaussPolicy
 from rsed.policy import RecurrentHistoryUniformPolicy
 from rsed.policy import Tanh
 from rsed.policy import train_belief_gauss_policy
@@ -64,10 +58,16 @@ from rsed.policy import train_pooled_history_gauss_policy
 from rsed.policy import train_recurrent_history_gauss_policy
 from rsed.policy.types import BeliefPolicy
 from rsed.policy.types import RecurrentHistoryPolicy
+from rsed.types import BeliefInfo
+from rsed.types import BeliefMoments
+from rsed.types import Cache
 from rsed.types import GaussianLikelihood
+from rsed.types import History
+from rsed.types import HistoryInfo
 from rsed.types import KalmanBelief
 from rsed.types import Kernel
 from rsed.types import Likelihood
+from rsed.types import Particles
 from rsed.types import Prior
 from rsed.types import SMCBelief
 
@@ -82,8 +82,8 @@ __all__ = [
     "CartpoleLikelihood",
     "Dynamics",
     "EntropyMult",
-    "HistoryBatch",
-    "HistoryBuffer",
+    "EpisodeBatch",
+    "EpisodeBuffer",
     "GaussDecoder",
     "KalmanBelief",
     "GaussianLikelihood",

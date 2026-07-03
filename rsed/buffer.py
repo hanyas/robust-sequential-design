@@ -1,12 +1,14 @@
 """
 Replay buffers for the rsac variants.
 
-- ``HistoryBuffer`` stores fixed-length episodes and samples R2D2-style
-  sub-windows; consumed by the recurrent / belief variants.
+- ``EpisodeBuffer`` stores fixed-length episodes and samples R2D2-style
+  sub-windows; consumed by the recurrent variant (and the MDP trainer).
 - ``PooledBuffer`` stores flat transitions, each carrying the
   full padded history at the moment it was generated; consumed by the
-  pooled-encoder variant. The encoder's ``mask`` selects current-state
+  pooled variant. The encoder's ``mask`` selects current-state
   pairs and ``next_mask`` the next-state pairs (one extra valid pair).
+- ``BeliefBuffer`` stores flat belief-space transitions; consumed by
+  the belief variant.
 
 Indexing convention for the pooled buffer (0-indexed decision time ``t``):
 - ``observations[t]`` is the observation entering decision time ``t``.
@@ -22,21 +24,24 @@ from __future__ import annotations
 from typing import NamedTuple
 
 import jax
+from jax import Array
 import jax.numpy as jnp
 import numpy as np
-from jax import Array
 
-from rsed.types import KalmanBelief, SMCBelief
+from rsed.types import KalmanBelief
+from rsed.types import SMCBelief
 
 
-class HistoryBatch(NamedTuple):
+class EpisodeBatch(NamedTuple):
     """A sampled, possibly-windowed, batch of episodes in time-major layout.
 
     Fields:
         observations: Array
             Shape (W + L + 1, N, obs_dim).
         designs: Array
-            Shape (W + L + 1, N, design_dim).
+            Shape (W + L + 1, N, design_dim). ``designs[t]`` is the
+            design preceding ``observations[t]``; index 0 carries the
+            zero design prepended by ``EpisodeBuffer.push``.
         rewards: Array
             Shape (W + L, N).
         loss_mask: Array
@@ -53,7 +58,7 @@ class HistoryBatch(NamedTuple):
     continuation: Array
 
 
-class HistoryBuffer:
+class EpisodeBuffer:
     """Fixed-capacity numpy ring buffer over fixed-length episodes."""
 
     def __init__(
@@ -68,14 +73,14 @@ class HistoryBuffer:
         """Allocate the ring buffer and precompute the loss mask.
 
         Args:
-            capacity: int
-                Maximum number of episodes stored.
-            num_time_steps: int
-                Number of transitions per episode (T).
             obs_dim: int
                 Observation dimensionality.
             design_dim: int
                 Design dimensionality.
+            capacity: int
+                Maximum number of episodes stored.
+            num_time_steps: int
+                Number of transitions per episode (T).
             window_length: int
                 L, size of the loss-contributing tail of each sample.
                 Pass 0 or ``num_time_steps`` for full-episode mode.
@@ -91,9 +96,7 @@ class HistoryBuffer:
         L = int(window_length) if window_length > 0 else int(num_time_steps)
         W = int(burn_in_length)
         if W + L > self.num_time_steps:
-            raise ValueError(
-                f"burn_in_length + window_length = {W + L} exceeds num_time_steps {self.num_time_steps}"
-            )
+            raise ValueError(f"burn_in_length + window_length = {W + L} exceeds num_time_steps {self.num_time_steps}")
 
         self.window_length = L
         self.burn_in_length = W
@@ -108,9 +111,7 @@ class HistoryBuffer:
             (self.capacity, self.num_time_steps + 1, self.design_dim),
             dtype=np.float32,
         )
-        self._rewards = np.zeros(
-            (self.capacity, self.num_time_steps), dtype=np.float32
-        )
+        self._rewards = np.zeros((self.capacity, self.num_time_steps), dtype=np.float32)
 
         self._loss_mask = np.concatenate(
             [
@@ -142,11 +143,17 @@ class HistoryBuffer:
     def push(self, episodes: dict) -> None:
         """Insert a batch of parallel episodes.
 
+        Internally the design track is stored shifted by one slot with a
+        zero design at index 0, so that windowed samples always carry
+        the design preceding each observation — the pair layout the
+        history encoders consume.
+
         Args:
             episodes: dict
                 ``observations`` of shape (N, T+1, obs_dim),
-                ``designs`` of shape (N, T+1, design_dim), and
-                ``rewards`` of shape (N, T).
+                ``designs`` of shape (N, T, design_dim) where
+                ``designs[:, t]`` is the design chosen at decision time
+                ``t``, and ``rewards`` of shape (N, T).
         """
         obs = np.asarray(episodes["observations"], dtype=np.float32)
         des = np.asarray(episodes["designs"], dtype=np.float32)
@@ -156,12 +163,13 @@ class HistoryBuffer:
         for i in range(n):
             j = self._ptr
             self._observations[j] = obs[i]
-            self._designs[j] = des[i]
+            self._designs[j, 0] = 0.0
+            self._designs[j, 1:] = des[i]
             self._rewards[j] = rew[i]
             self._ptr = (self._ptr + 1) % self.capacity
             self._size = min(self._size + 1, self.capacity)
 
-    def sample(self, batch_size: int, rng: np.random.Generator) -> HistoryBatch:
+    def sample(self, batch_size: int, rng: np.random.Generator) -> EpisodeBatch:
         """Draw ``batch_size`` windows in time-major layout.
 
         Args:
@@ -171,7 +179,7 @@ class HistoryBuffer:
                 Source of randomness for episode and start indices.
 
         Returns:
-            HistoryBatch
+            EpisodeBatch
                 Time-major windows with observations, designs, rewards, the
                 loss mask, and the continuation indicator attached.
         """
@@ -179,9 +187,7 @@ class HistoryBuffer:
         starts = rng.integers(0, self.max_start + 1, size=batch_size)
 
         total = self.total_window
-        obs_time = (
-            starts[:, None] + np.arange(total + 1)[None, :]
-        )  # (N, total+1)
+        obs_time = starts[:, None] + np.arange(total + 1)[None, :]  # (N, total+1)
         rew_time = starts[:, None] + np.arange(total)[None, :]  # (N, total)
         ep_col = ep_idx[:, None]
 
@@ -200,11 +206,9 @@ class HistoryBuffer:
         # else 1. Zeros out the V-bootstrap in compute_targets when the window includes the episode end.
         t_col = np.arange(total, dtype=np.int64)[:, None]  # (total, 1)
         s_row = starts.astype(np.int64)[None, :]  # (1, N)
-        continuation = (s_row + t_col + 1 < self.num_time_steps).astype(
-            np.float32
-        )
+        continuation = (s_row + t_col + 1 < self.num_time_steps).astype(np.float32)
 
-        return HistoryBatch(
+        return EpisodeBatch(
             observations=jnp.asarray(obs_tm),
             designs=jnp.asarray(des_tm),
             rewards=jnp.asarray(rew_tm),
@@ -263,14 +267,14 @@ class PooledBuffer:
         """Allocate the per-leaf storage.
 
         Args:
-            capacity: int
-                Maximum number of transitions stored.
-            num_time_steps: int
-                Episode horizon ``T`` (used to size the per-row caches).
             obs_dim: int
                 Observation dimensionality.
             design_dim: int
                 Design dimensionality.
+            capacity: int
+                Maximum number of transitions stored.
+            num_time_steps: int
+                Episode horizon ``T`` (used to size the per-row caches).
         """
         self.capacity = int(capacity)
         self.num_time_steps = int(num_time_steps)
@@ -285,12 +289,8 @@ class PooledBuffer:
             (self.capacity, self.num_time_steps, self.design_dim),
             dtype=np.float32,
         )
-        self._mask = np.zeros(
-            (self.capacity, self.num_time_steps), dtype=np.float32
-        )
-        self._next_mask = np.zeros(
-            (self.capacity, self.num_time_steps), dtype=np.float32
-        )
+        self._mask = np.zeros((self.capacity, self.num_time_steps), dtype=np.float32)
+        self._next_mask = np.zeros((self.capacity, self.num_time_steps), dtype=np.float32)
         self._reward = np.zeros((self.capacity,), dtype=np.float32)
         self._terminal = np.zeros((self.capacity,), dtype=np.float32)
 

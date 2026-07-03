@@ -1,5 +1,9 @@
 """
-Risk-sensitive soft policy-critic on the BA-MDP, set-encoder variant.
+Risk-sensitive soft policy-critic on the BA-MDP, pooled-history variant.
+
+Networks condition on a permutation-invariant set encoding of the
+``(design, observation)`` history pairs. The replay buffer stores flat
+transitions, each carrying the full padded history plus validity masks.
 """
 
 from __future__ import annotations
@@ -12,62 +16,26 @@ import jax
 from jax import Array
 from jax import random
 import jax.numpy as jnp
-from jax.scipy.special import logsumexp
 import numpy as np
 import optax
 
+from rsed.bamdp._rsac_core import exp_transform
+from rsed.bamdp._rsac_core import init_entropy_state
+from rsed.bamdp._rsac_core import soft_value
+from rsed.bamdp._rsac_core import update_entropy
+from rsed.bamdp._rsac_core import update_target
 from rsed.buffer import PooledBatch
 from rsed.buffer import PooledBuffer
 from rsed.critic import PooledHistoryCriticEnsemble
 from rsed.inference import Cache
-from rsed.policy import EntropyMult
 from rsed.policy import PooledHistoryGaussPolicy
 from rsed.types import BAMDPReward
 from rsed.types import Belief
 from rsed.types import BeliefDynamics
-from rsed.types import PRNGKey
-
-
-def exp_transform(v: Array, risk_param: float) -> Array:
-    """Apply the exponential utility transform T_eta.
-
-    Args:
-        v: Array
-            Input values.
-        risk_param: float
-            Risk parameter ``(alpha - 1) / alpha``. ``0`` returns ``v``
-            unchanged.
-
-    Returns:
-        Array
-            Transformed values, same shape as ``v``.
-    """
-    if risk_param == 0.0:
-        return v
-    return jnp.expm1(risk_param * v) / risk_param
-
-
-def soft_value(Y: Array, risk_param: float) -> Array:
-    """Sample estimate of the soft value ``V`` from per-sample surrogates.
-
-    Args:
-        Y: Array
-            Per-sample surrogate values, shape ``(M, ...)``.
-        risk_param: float
-            Risk parameter.
-
-    Returns:
-        Array
-            Soft value estimate, shape ``(...)``.
-    """
-    M = Y.shape[0]
-    if risk_param == 0.0:
-        return jnp.mean(Y, axis=0)
-    return (logsumexp(risk_param * Y, axis=0) - jnp.log(M)) / risk_param
 
 
 def step_policy(
-    rng_key: PRNGKey,
+    rng_key: Array,
     cache: Cache,
     belief: Belief,
     *,
@@ -89,7 +57,7 @@ def step_policy(
     the new observation lands at cache slot ``time_index``.
 
     Args:
-        rng_key: PRNGKey
+        rng_key: Array
             Random key.
         cache: Cache
             Trajectory caches at the start of the step.
@@ -190,7 +158,7 @@ def step_policy(
     ),
 )
 def rollout_policy(
-    rng_key: PRNGKey,
+    rng_key: Array,
     alpha: float,
     policy: PooledHistoryGaussPolicy,
     dynamics: BeliefDynamics,
@@ -204,6 +172,25 @@ def rollout_policy(
     Mirrors ``rsed.bamdp.smc.smc_for_bamdp``: build the initial trajectory
     ``Cache`` and per-env belief, then ``jax.lax.scan`` over ``step_policy``
     for 1-indexed ``time_index`` from ``1`` to ``T``.
+
+    Args:
+        rng_key: Array
+            Random key.
+        alpha: float
+            Sibson robustness parameter threaded into ``dynamics`` and
+            ``reward_fn``.
+        policy: PooledHistoryGaussPolicy
+            Set-encoder Gaussian policy.
+        dynamics: BeliefDynamics
+            Belief-conditioned transition.
+        reward_fn: BAMDPReward
+            Per-step reward.
+        num_time_steps: int
+            Episode horizon ``T``.
+        num_sim_envs: int
+            Parallel envs ``N``.
+        stochastic: bool
+            If ``True``, sample from the policy; otherwise use the mean.
 
     Returns:
         tuple[Cache, PooledBatch]
@@ -253,50 +240,46 @@ def rollout_policy(
 
 
 def execute_policy(
-    rng_key: PRNGKey,
+    rng_key: Array,
     alpha: float,
     policy: PooledHistoryGaussPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
-    num_time_steps: int,
-    num_episodes: int,
     *,
+    num_time_steps: int,
+    num_sim_envs: int,
     stochastic: bool = True,
 ) -> dict:
     """Eval-only rollout, dict layout for symmetry with the other variants.
 
     Thin adapter over ``rollout_policy`` that drops the per-step
-    ``PooledBatch`` masks/terminal/reward bookkeeping and returns just
+    ``PooledBatch`` masks/terminal bookkeeping and returns just
     ``observations`` / ``designs`` / ``rewards``.
 
-    Note: ``designs`` here has shape ``(N, T, design_dim)`` (the per-step
-    designs, no leading zero) — different from the recurrent / belief
-    variants which return ``(N, T+1, design_dim)`` (an extra zero design
-    prepended at index 0).
-
     Args:
-        rng_key: PRNGKey
+        rng_key: Array
             Random key.
+        alpha: float
+            Sibson robustness parameter.
         policy: PooledHistoryGaussPolicy
             Set-encoder Gaussian policy.
         dynamics: BeliefDynamics
             Belief-conditioned transition.
         reward_fn: BAMDPReward
             Per-step reward.
-        alpha: float
-            Sibson robustness parameter.
         num_time_steps: int
             Episode horizon ``T``.
-        num_episodes: int
-            Number of parallel episodes (``N``).
+        num_sim_envs: int
+            Number of parallel simulation environments (``N``).
         stochastic: bool
             If ``True``, sample from the policy; otherwise use the mean.
 
     Returns:
         dict
             ``observations`` of shape ``(N, T+1, obs_dim)``,
-            ``designs`` of shape ``(N, T, design_dim)``,
-            ``rewards`` of shape ``(N, T)``.
+            ``designs`` of shape ``(N, T, design_dim)`` where
+            ``designs[:, t]`` is the design chosen at decision time
+            ``t``, and ``rewards`` of shape ``(N, T)``.
     """
     cache, transitions = rollout_policy(
         rng_key=rng_key,
@@ -304,7 +287,7 @@ def execute_policy(
         policy=policy,
         dynamics=dynamics,
         reward_fn=reward_fn,
-        num_sim_envs=num_episodes,
+        num_sim_envs=num_sim_envs,
         num_time_steps=num_time_steps,
         stochastic=stochastic,
     )
@@ -319,8 +302,8 @@ def execute_policy(
     nnx.jit,
     static_argnames=("risk_param", "discount", "num_design_samples"),
 )
-def evaluate_targets(
-    rng_key: PRNGKey,
+def compute_td_targets(
+    rng_key: Array,
     batch: PooledBatch,
     policy: PooledHistoryGaussPolicy,
     targets: PooledHistoryCriticEnsemble,
@@ -333,20 +316,20 @@ def evaluate_targets(
     """Risk-sensitive TD values in ``T_eta``-space, per transition.
 
     Args:
-        rng_key: PRNGKey
+        rng_key: Array
             Random key for sampling next designs.
-        policy: PooledHistoryGaussPolicy
-            Current online policy. Used to sample next-state designs.
-        target: PooledHistoryCriticEnsemble
-            Target critic ensemble, evaluated at the next state.
         batch: PooledBatch
             Sampled transitions.
-        risk_param: float
-            Risk parameter.
-        entropy_mult: float
-            SAC entropy coefficient.
+        policy: PooledHistoryGaussPolicy
+            Current online policy. Used to sample next-state designs.
+        targets: PooledHistoryCriticEnsemble
+            Target critic ensemble, evaluated at the next state.
         discount: float
             Reward discount.
+        risk_param: float
+            Risk parameter.
+        entropy_mult: Array
+            SAC entropy coefficient (scalar).
         num_design_samples: int
             Number of design samples per state for the risk-sensitive
             soft value estimate (M).
@@ -387,12 +370,12 @@ def critic_loss(
     """MSE in ``T_eta``-space between per-head Q and shared values.
 
     Args:
-        critics: PooledHistoryCriticEnsemble
-            Online critic ensemble.
-        batch: PooledBatch
-            Sampled transitions.
         values: Array
             Pre-computed TD values in ``T_eta``-space, shape ``(B,)``.
+        batch: PooledBatch
+            Sampled transitions.
+        critics: PooledHistoryCriticEnsemble
+            Online critic ensemble.
         risk_param: float
             Risk parameter.
 
@@ -408,7 +391,7 @@ def critic_loss(
 
 
 def policy_loss(
-    rng_key: PRNGKey,
+    rng_key: Array,
     batch: PooledBatch,
     policy: PooledHistoryGaussPolicy,
     critics: PooledHistoryCriticEnsemble,
@@ -420,16 +403,16 @@ def policy_loss(
     """Risk-sensitive SAC policy loss, evaluated at fresh policy samples.
 
     Args:
-        rng_key: PRNGKey
-            Random key for action sampling.
+        rng_key: Array
+            Random key for design sampling.
+        batch: PooledBatch
+            Sampled transitions.
         policy: PooledHistoryGaussPolicy
             Online policy whose parameters receive the gradient.
         critics: PooledHistoryCriticEnsemble
             Online critic ensemble (post-update; treated as constant w.r.t.
             its own params via ``argnums=0`` in the calling
             ``value_and_grad``).
-        batch: PooledBatch
-            Sampled transitions.
         risk_param: float
             Risk parameter.
         entropy_mult: Array
@@ -468,11 +451,26 @@ def update_critic(
     """One critic gradient step.
 
     Takes pre-computed ``values`` (produced by a separately-jit'd
-    ``evaluate_targets`` call) and runs a single Adam step on ``critics``.
-    Keeping ``evaluate_targets`` outside this jit avoids nesting an
-    ``nnx.vmap`` (the ensemble axis) inside another nnx-traced function
-    that already performs an ``nnx.value_and_grad``. Mirrors the structure
-    of ``rsed.bamdp.rsac.update_critic``.
+    ``compute_td_targets`` call) and runs a single Adam step on
+    ``critics``. Keeping ``compute_td_targets`` outside this jit avoids
+    nesting an ``nnx.vmap`` (the ensemble axis) inside another
+    nnx-traced function that already performs an ``nnx.value_and_grad``.
+
+    Args:
+        values: Array
+            Pre-computed TD values in ``T_eta``-space, shape ``(B,)``.
+        batch: PooledBatch
+            Sampled transitions.
+        critics: PooledHistoryCriticEnsemble
+            Online critic ensemble, mutated in place.
+        critic_opt: nnx.Optimizer
+            Optimizer wrapping ``critics``.
+        risk_param: float
+            Risk parameter.
+
+    Returns:
+        Array
+            Scalar critic loss.
     """
 
     def _loss(_critics):
@@ -488,7 +486,7 @@ def update_critic(
     static_argnames=("risk_param", "num_design_samples"),
 )
 def update_policy(
-    rng_key: PRNGKey,
+    rng_key: Array,
     batch: PooledBatch,
     policy: PooledHistoryGaussPolicy,
     policy_opt: nnx.Optimizer,
@@ -506,10 +504,34 @@ def update_policy(
     Param trace level consistent with ``policy``'s, which is required
     for the inner ``nnx.vmap`` over the critic ensemble axis.
 
-    Returns the policy loss alongside ``log_pi_mean``: the mean
-    log-probability of the sampled actions, supplied as an aux output of
+    Returns the policy loss alongside ``log_prob_mean``: the mean
+    log-probability of the sampled designs, supplied as an aux output of
     ``policy_loss`` so the SAC v2 entropy update can consume it without a
     second forward pass.
+
+    Args:
+        rng_key: Array
+            Random key for design sampling.
+        batch: PooledBatch
+            Sampled transitions.
+        policy: PooledHistoryGaussPolicy
+            Online policy, mutated in place.
+        policy_opt: nnx.Optimizer
+            Optimizer wrapping ``policy``.
+        critics: PooledHistoryCriticEnsemble
+            Online critic ensemble (held constant in this update).
+        risk_param: float
+            Risk parameter.
+        entropy_mult: Array
+            SAC entropy coefficient (scalar).
+        num_design_samples: int
+            Number of design samples per state (M).
+
+    Returns:
+        tuple[Array, Array]
+            ``(loss, log_prob_mean)`` — scalar policy loss and the mean
+            log-probability of the sampled designs, used by the entropy
+            update.
     """
 
     def _loss(_policy, _critics):
@@ -523,80 +545,13 @@ def update_policy(
             num_design_samples=num_design_samples,
         )
 
-    (loss, log_pi_mean), grads = nnx.value_and_grad(f=_loss, argnums=0, has_aux=True)(policy, critics)
+    (loss, log_prob_mean), grads = nnx.value_and_grad(f=_loss, argnums=0, has_aux=True)(policy, critics)
     policy_opt.update(policy, grads)
-    return loss, log_pi_mean
-
-
-def entropy_loss(
-    entropy_mult: EntropyMult,
-    entropy_target: Array,
-    log_prob: Array,
-) -> Array:
-    """SAC v2 dual loss for the entropy multiplier (rlkit form).
-
-    Minimises ``−log entropy_mult · sg(log_prob + entropy_target)`` in
-    log-space. Gradient w.r.t. ``log entropy_mult`` is constant in the
-    multiplier itself, which keeps updates well-scaled when the
-    multiplier drifts; both ``log_prob`` and ``entropy_target`` are
-    treated as constants via ``stop_gradient``.
-    """
-    return -entropy_mult.log_value.value * jax.lax.stop_gradient(log_prob + entropy_target)
-
-
-@nnx.jit
-def update_entropy(
-    entropy_mult: EntropyMult,
-    entropy_opt: nnx.Optimizer,
-    entropy_target: Array,
-    log_prob: Array,
-) -> Array:
-    """One Adam step on ``log entropy_mult`` against the SAC v2 dual loss.
-
-    ``entropy_target`` is passed as a JAX scalar so its value can change
-    per epoch (annealing) without triggering a recompile.
-    """
-
-    def _loss(m):
-        return entropy_loss(
-            entropy_mult=m,
-            entropy_target=entropy_target,
-            log_prob=log_prob,
-        )
-
-    loss, grads = nnx.value_and_grad(_loss)(entropy_mult)
-    entropy_opt.update(entropy_mult, grads)
-    return loss
-
-
-@partial(nnx.jit, static_argnames=("polyak_lr",))
-def update_target(
-    targets: PooledHistoryCriticEnsemble,
-    critics: PooledHistoryCriticEnsemble,
-    polyak_lr: float,
-) -> None:
-    """In-place Polyak averaging of the target critic.
-
-    Args:
-        targets: PooledHistoryCriticEnsemble
-            Target ensemble, mutated in place.
-        critics: PooledHistoryCriticEnsemble
-            Online ensemble providing the new parameter values.
-        polyak_lr: float
-            Soft-update step.
-    """
-    t_params = nnx.state(targets, nnx.Param)
-    o_params = nnx.state(critics, nnx.Param)
-    new_params = jax.tree.map(
-        lambda o, t: polyak_lr * o + (1.0 - polyak_lr) * t,
-        o_params,
-        t_params,
-    )
-    nnx.update(targets, new_params)
+    return loss, log_prob_mean
 
 
 def actor_critic(
-    rng_key: PRNGKey,
+    rng_key: Array,
     alpha: float,
     policy: PooledHistoryGaussPolicy,
     critics: PooledHistoryCriticEnsemble,
@@ -607,8 +562,8 @@ def actor_critic(
     num_epochs: int,
     num_sim_envs: int,
     num_time_steps: int,
+    num_updates_per_epoch: int,
     num_design_samples: int,
-    num_updates_per_epoch: int = 64,
     max_buffer_size: int,
     min_buffer_size: int,
     batch_size: int,
@@ -616,85 +571,38 @@ def actor_critic(
     policy_lr: float = 3e-4,
     critic_lr: float = 3e-4,
     polyak_lr: float = 0.005,
-    entropy_lr: float = 3e-4,
+    entropy_lr: float | None = 3e-4,
     entropy_mult: float = 1.0,
     entropy_decay: float = 0.0,
+    window_length: int = 0,
+    burn_in_length: int = 0,
     callback: Callable | None = None,
 ) -> PooledHistoryGaussPolicy:
-    """Risk-sensitive SAC training loop (set encoder), batched cadence.
+    """Risk-sensitive SAC training loop on the BA-MDP, pooled variant.
 
     - Warm-up: before the first epoch, run rollouts repeatedly until the
-      buffer holds at least ``min_buffer_size`` transitions.
+      buffer holds at least ``min_buffer_size`` episodes' worth of
+      transitions.
     - Per epoch: collect one rollout of ``num_sim_envs`` parallel envs for
       ``T`` decisions, push the ``num_sim_envs * T`` transitions into the
-      buffer, then take ``num_updates_per_epoch`` SAC updates (critic step →
-      policy step → polyak step) on freshly sampled batches.
+      buffer, then take ``num_updates_per_epoch`` SAC updates (target eval
+      -> critic step -> policy step -> entropy step -> polyak step) on
+      freshly sampled batches.
 
-    Policy and critics must be pre-constructed by the caller;
-    ``target`` should be an independent copy of ``critics`` (e.g.
+    Policy and critics must be pre-constructed by the caller; ``targets``
+    should be an independent copy of ``critics`` (e.g.
     ``nnx.clone(critics)``).
 
-    Args:
-        rng_key: PRNGKey
-            Random key.
-        num_time_steps: int
-            Episode horizon ``T``.
-        dynamics: BeliefDynamics
-            Belief-conditioned transition.
-        reward_fn: BAMDPReward
-            Per-step reward.
-        policy: PooledHistoryGaussPolicy
-            Set-encoder Gaussian policy, mutated in place.
-        critics: PooledHistoryCriticEnsemble
-            Online critic ensemble, mutated in place.
-        targets: PooledHistoryCriticEnsemble
-            Target critic ensemble, Polyak-averaged from ``critics``.
-        alpha: float
-            Sibson robustness parameter in ``(0, 1]``. Internally
-            converted to ``risk_param = (alpha - 1) / alpha``.
-        init_entropy_mult: float
-            Initial value of the SAC entropy multiplier (held in an
-            ``EntropyMult`` module). With ``entropy_lr=None`` this is
-            also the fixed value used throughout training.
-        entropy_lr: float | None
-            Adam learning rate for the SAC v2 dual update on
-            ``log entropy_mult``. ``None`` (default) keeps the
-            multiplier fixed at ``init_entropy_mult``.
-        entropy_decay: float
-            Per-epoch decay fpolicy applied to ``entropy_target``. Only takes
-            effect when ``entropy_lr`` is set.
-        num_epochs: int
-            Number of training epochs.
-        num_sim_envs: int
-            Parallel envs ``N``. Each epoch's collection yields ``N * T``
-            transitions.
-        num_design_samples: int
-            Design samples per state for the soft value and the policy loss.
-        max_buffer_size: int
-            Replay buffer capacity in transitions.
-        batch_size: int
-            Transitions per gradient step.
-        min_buffer_size: int
-            Buffer size at which the warm-up phase ends and per-epoch
-            gradient updates begin.
-        num_updates_per_epoch: int
-            Gradient updates per epoch.
-        discount: float
-            Reward discount.
-        policy_lr: float
-            Adam learning rate for the policy.
-        critic_lr: float
-            Adam learning rate for the critic ensemble.
-        polyak_lr: float
-            Target-network soft-update step.
-        callback: Callable | None
-            ``fn(epoch)`` called at the start of every training epoch and
-            once more after the final epoch.
+    See ``rsed.bamdp.rsac.actor_critic`` for the shared argument
+    documentation.
 
     Returns:
         PooledHistoryGaussPolicy
-            The trained policy module.
+            The trained online policy.
     """
+    if window_length != 0 or burn_in_length != 0:
+        raise ValueError("window_length / burn_in_length are only supported by the recurrent-history variant.")
+
     risk_param = (alpha - 1.0) / alpha
 
     policy_opt = nnx.Optimizer(policy, optax.adam(policy_lr), wrt=nnx.Param)
@@ -703,21 +611,23 @@ def actor_critic(
     obs_dim = dynamics.obs_dim
     design_dim = dynamics.design_dim
 
-    entropy_mult = EntropyMult(init_value=entropy_mult)
-    entropy_target = jnp.asarray(-design_dim, jnp.float32)
-    entropy_opt = nnx.Optimizer(entropy_mult, optax.adam(entropy_lr), wrt=nnx.Param) if entropy_lr != 0.0 else None
+    entropy_mult, entropy_target, entropy_opt = init_entropy_state(
+        init_value=entropy_mult,
+        entropy_lr=entropy_lr,
+        design_dim=design_dim,
+    )
 
     buffer = PooledBuffer(
         obs_dim=obs_dim,
         design_dim=design_dim,
         num_time_steps=num_time_steps,
-        capacity=max_buffer_size,
+        capacity=max_buffer_size * num_time_steps,
     )
 
     rng_key, np_sub = random.split(rng_key)
     np_rng = np.random.default_rng(int(random.randint(np_sub, (), 0, 2**31 - 1)))
 
-    while not buffer.ready(min_buffer_size):
+    while not buffer.ready(min_buffer_size * num_time_steps):
         rng_key, rollout_key = random.split(rng_key)
         _, transitions = rollout_policy(
             rng_key=rollout_key,
@@ -751,7 +661,7 @@ def actor_critic(
         for _ in range(num_updates_per_epoch):
             rng_key, target_key, policy_key = random.split(rng_key, 3)
             batch = buffer.sample(batch_size, np_rng)
-            values = evaluate_targets(
+            values = compute_td_targets(
                 rng_key=target_key,
                 batch=batch,
                 policy=policy,

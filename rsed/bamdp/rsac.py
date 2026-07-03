@@ -1,12 +1,31 @@
 """
-Public dispatcher for risk-sensitive soft policy-critic on the BA-MDP.
+Public entry points for risk-sensitive soft actor-critic on the BA-MDP.
+
+Three interchangeable variants implement the same algorithm and differ
+only in how they represent the BA-MDP state:
+
+- belief (``_rsac_belief``): networks condition on the particle belief
+  ``(b_t, x_t)`` directly.
+- pooled (``_rsac_pooled``): networks condition on a
+  permutation-invariant set encoding of the ``(design, observation)``
+  history.
+- recurrent (``_rsac_recurrent``): networks condition on a GRU encoding
+  of the ``(observation, design)`` history.
+
+The variant is selected from the ``(policy, critics)`` types, so
+switching representation means swapping the networks — the trainer call
+stays the same.
 """
 
 from __future__ import annotations
 
+from typing import Callable
+
+from jax import Array
+
 from rsed.bamdp import _rsac_belief
-from rsed.bamdp import _rsac_history
 from rsed.bamdp import _rsac_pooled
+from rsed.bamdp import _rsac_recurrent
 from rsed.critic import BeliefCriticEnsemble
 from rsed.critic import Critic
 from rsed.critic import PooledHistoryCriticEnsemble
@@ -17,7 +36,6 @@ from rsed.policy import PooledHistoryGaussPolicy
 from rsed.policy import RecurrentHistoryGaussPolicy
 from rsed.types import BAMDPReward
 from rsed.types import BeliefDynamics
-from rsed.types import PRNGKey
 
 
 def _route(policy, critics):
@@ -25,6 +43,17 @@ def _route(policy, critics):
 
     For ``execute_policy`` callers may pass ``critics=None``: the critic
     type isn't used by the rollout, only the policy type is.
+
+    Args:
+        policy:
+            Online policy instance; its concrete type selects the variant.
+        critics:
+            Online critic ensemble, or ``None``; validated against the
+            policy's variant when given.
+
+    Returns:
+        module
+            The implementation module of the selected variant.
     """
     if isinstance(policy, BeliefGaussPolicy):
         if critics is not None and not isinstance(critics, BeliefCriticEnsemble):
@@ -42,7 +71,7 @@ def _route(policy, critics):
                 "RecurrentHistoryGaussPolicy requires a RecurrentHistoryCriticEnsemble; "
                 f"got {type(critics).__name__}."
             )
-        return _rsac_history
+        return _rsac_recurrent
     raise TypeError(
         f"unsupported policy type {type(policy).__name__}; expected one of "
         "BeliefGaussPolicy, PooledHistoryGaussPolicy, RecurrentHistoryGaussPolicy."
@@ -50,84 +79,176 @@ def _route(policy, critics):
 
 
 def actor_critic(
-    rng_key: PRNGKey,
+    rng_key: Array,
+    alpha: float,
     policy: Policy,
     critics: Critic,
     targets: Critic,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
+    *,
+    num_epochs: int,
+    num_sim_envs: int,
     num_time_steps: int,
-    **kwargs,
-):
+    num_updates_per_epoch: int,
+    num_design_samples: int,
+    max_buffer_size: int,
+    min_buffer_size: int,
+    batch_size: int,
+    discount: float = 0.99,
+    policy_lr: float = 3e-4,
+    critic_lr: float = 3e-4,
+    polyak_lr: float = 0.005,
+    entropy_lr: float | None = 3e-4,
+    entropy_mult: float = 1.0,
+    entropy_decay: float = 0.0,
+    window_length: int = 0,
+    burn_in_length: int = 0,
+    callback: Callable | None = None,
+) -> Policy:
     """Train a BA-MDP risk-sensitive SAC policy.
 
-    Variant is selected from the type pair ``(policy, critics)``; all
-    extra kwargs are forwarded to the underlying impl. See the per-impl
-    ``actor_critic`` docstrings for variant-specific knobs.
+    All variants share the same loop shape — warm-up until the buffer is
+    ready, then per epoch: collect ``num_sim_envs`` parallel episodes of
+    ``T`` decisions and take ``num_updates_per_epoch`` SAC updates
+    (target eval -> critic step -> policy step -> entropy step -> polyak
+    step). The belief variant interleaves the epoch's updates with its
+    env steps (classic off-policy SAC cadence) and therefore requires
+    ``num_updates_per_epoch`` to be a positive multiple of
+    ``num_time_steps``; the other variants run all updates after the
+    epoch's rollout.
 
     Args:
-        rng_key: PRNGKey
+        rng_key: Array
             Random key.
-        num_time_steps: int
-            Episode horizon ``T``.
+        alpha: float
+            Sibson robustness parameter. Internally converted to
+            ``risk_param = (alpha - 1) / alpha``.
+        policy: Policy
+            Online policy, mutated in place. Its concrete type
+            (``BeliefGaussPolicy`` / ``PooledHistoryGaussPolicy`` /
+            ``RecurrentHistoryGaussPolicy``) selects the variant.
+        critics: Critic
+            Online critic ensemble, mutated in place. Must be the
+            ensemble matching the policy's variant.
+        targets: Critic
+            Target critic ensemble of the same concrete type as
+            ``critics``, Polyak-averaged from it (e.g.
+            ``nnx.clone(critics)``).
         dynamics: BeliefDynamics
             Belief-conditioned transition.
         reward_fn: BAMDPReward
             Per-step reward.
-        policy: BeliefGaussPolicy | PooledHistoryGaussPolicy | RecurrentHistoryGaussPolicy
-            Online policy, mutated in place.
-        critics: BeliefCriticEnsemble | PooledHistoryCriticEnsemble | RecurrentHistoryCriticEnsemble
-            Online critic ensemble, mutated in place.
-        targets: same type as ``critics``
-            Target critic ensemble, Polyak-averaged from ``critics``.
-        **kwargs:
-            Variant-specific knobs forwarded to the impl.
+        num_epochs: int
+            Number of training epochs.
+        num_sim_envs: int
+            Parallel envs ``N`` rolled out per epoch.
+        num_time_steps: int
+            Episode horizon ``T``.
+        num_updates_per_epoch: int
+            Gradient updates per epoch.
+        num_design_samples: int
+            Designs drawn per state in the V-estimate and policy loss
+            (M).
+        max_buffer_size: int
+            Replay-buffer capacity in episodes (the flat-transition
+            variants allocate ``max_buffer_size * T`` rows).
+        min_buffer_size: int
+            Buffer fill in episodes at which the warm-up phase ends and
+            gradient updates begin.
+        batch_size: int
+            Samples per gradient step: episode windows for the recurrent
+            variant, flat transitions for the belief / pooled variants.
+        discount: float
+            Reward discount factor gamma.
+        policy_lr: float
+            Adam learning rate for the policy.
+        critic_lr: float
+            Adam learning rate for the critic ensemble.
+        polyak_lr: float
+            Target-network soft-update step.
+        entropy_lr: float | None
+            Adam learning rate for the SAC v2 dual update on
+            ``log entropy_mult``. ``None`` keeps the multiplier fixed at
+            ``entropy_mult``.
+        entropy_mult: float
+            Initial value of the SAC entropy multiplier. With
+            ``entropy_lr=None`` this is also the fixed value used
+            throughout training.
+        entropy_decay: float
+            Per-epoch decrement applied to ``entropy_target``. Only takes
+            effect when ``entropy_lr`` is set.
+        window_length: int
+            ``L``, size of the loss-contributing tail of each sampled
+            window. Recurrent variant only; pass ``0`` (or ``T``) for
+            full-episode training.
+        burn_in_length: int
+            ``W``, size of the encoder warm-up prefix (R2D2-style).
+            Recurrent variant only.
+        callback: Callable | None
+            ``fn(epoch)`` called at the start of every training epoch and
+            once more after the final epoch.
 
     Returns:
-        The trained online policy (same type as the input ``policy``).
+        Policy
+            The trained online policy (same concrete type as the input
+            ``policy``).
     """
     impl = _route(policy, critics)
     return impl.actor_critic(
         rng_key=rng_key,
+        alpha=alpha,
         policy=policy,
         critics=critics,
         targets=targets,
         dynamics=dynamics,
         reward_fn=reward_fn,
+        num_epochs=num_epochs,
+        num_sim_envs=num_sim_envs,
         num_time_steps=num_time_steps,
-        **kwargs,
+        num_updates_per_epoch=num_updates_per_epoch,
+        num_design_samples=num_design_samples,
+        max_buffer_size=max_buffer_size,
+        min_buffer_size=min_buffer_size,
+        batch_size=batch_size,
+        discount=discount,
+        policy_lr=policy_lr,
+        critic_lr=critic_lr,
+        polyak_lr=polyak_lr,
+        entropy_lr=entropy_lr,
+        entropy_mult=entropy_mult,
+        entropy_decay=entropy_decay,
+        window_length=window_length,
+        burn_in_length=burn_in_length,
+        callback=callback,
     )
 
 
 def execute_policy(
-    rng_key: PRNGKey,
+    rng_key: Array,
     alpha: float,
     policy: Policy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
+    *,
     num_time_steps: int,
     num_sim_envs: int,
-    *,
     stochastic: bool = True,
 ) -> dict:
     """Eval-only rollout, dispatched on the policy type.
 
-    Returns a dict with ``observations`` / ``designs`` / ``rewards``.
-    The pooled variant's ``designs`` has shape ``(N, T, design_dim)``
-    (no leading zero) while the recurrent / belief variants prepend a
-    zero design and produce ``(N, T+1, design_dim)``.
-
     Args:
-        rng_key: PRNGKey
+        rng_key: Array
             Random key.
-        policy: BeliefGaussPolicy | PooledHistoryGaussPolicy | RecurrentHistoryGaussPolicy
-            Policy used to sample designs.
+        alpha: float
+            Sibson robustness parameter.
+        policy: Policy
+            Policy used to sample designs; its concrete type selects the
+            variant.
         dynamics: BeliefDynamics
             Belief-conditioned transition.
         reward_fn: BAMDPReward
             Per-step reward.
-        alpha: float
-            Sibson robustness parameter.
         num_time_steps: int
             Episode horizon ``T``.
         num_sim_envs: int
@@ -137,7 +258,10 @@ def execute_policy(
 
     Returns:
         dict
-            ``observations``, ``designs``, ``rewards`` as JAX arrays.
+            ``observations`` of shape ``(N, T+1, obs_dim)``,
+            ``designs`` of shape ``(N, T, design_dim)`` where
+            ``designs[:, t]`` is the design chosen at decision time
+            ``t``, and ``rewards`` of shape ``(N, T)``.
     """
     impl = _route(policy, critics=None)
     return impl.execute_policy(

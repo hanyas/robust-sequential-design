@@ -1,7 +1,7 @@
 from .rsac import (
     actor_critic,
     entropy_loss,
-    evaluate_target,
+    compute_td_targets,
     execute_policy,
     exp_transform,
     soft_value,
@@ -16,7 +16,7 @@ __all__ = [
     "actor_critic",
     "backward_tracing",
     "entropy_loss",
-    "evaluate_target",
+    "compute_td_targets",
     "execute_policy",
     "exp_transform",
     "resample_history",
