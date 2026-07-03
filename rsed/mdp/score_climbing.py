@@ -18,9 +18,9 @@ from rsed.mdp._smc_core import backward_tracing
 from rsed.mdp._smc_core import smc_for_mdp
 from rsed.policy import RecurrentHistoryGaussPolicy
 from rsed.policy import train_recurrent_history_gauss_policy
-from rsed.utils import batch_data
 from rsed.types import Dynamics
 from rsed.types import MDPReward
+from rsed.utils import batch_data
 
 
 def score_climbing(

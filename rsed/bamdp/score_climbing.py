@@ -27,6 +27,7 @@ from rsed.types import BAMDPReward
 from rsed.types import BeliefDynamics
 from rsed.types import Particles
 from rsed.types import SMCBelief
+from rsed.utils import batch_data
 
 
 @jax.jit
