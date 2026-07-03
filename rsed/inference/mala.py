@@ -14,6 +14,13 @@ from rsed.types import SMCBelief
 
 
 class MALAKernel:
+    """Metropolis-adjusted Langevin rejuvenation kernel.
+
+    Proposes along the gradient of the alpha-tilted log-target and
+    corrects with the asymmetric-proposal MH ratio built from
+    ``gaussian_log_prob``.
+    """
+
     name = "mala"
 
     def __init__(self, step_size: float, num_moves: int):
@@ -110,4 +117,17 @@ def create_mala_kernel(
     step_size: float = 0.05,
     num_moves: int = 4,
 ) -> Kernel:
+    """Build a MALA rejuvenation kernel.
+
+    Args:
+        step_size: float
+            Langevin step size; the drift is ``0.5 * step_size**2 * grad``
+            and the noise scale is ``step_size``.
+        num_moves: int
+            MH moves per rejuvenation call.
+
+    Returns:
+        Kernel
+            The move kernel consumed by ``SMCBeliefDynamics``.
+    """
     return MALAKernel(step_size=step_size, num_moves=num_moves)

@@ -15,6 +15,17 @@ from rsed.types import SMCBelief
 
 
 def make_iso_proposal(scale: float = 0.1) -> Callable:
+    """Isotropic Gaussian random-walk proposal factory.
+
+    Args:
+        scale: float
+            Standard deviation of the proposal noise.
+
+    Returns:
+        Callable
+            ``proposal(rng_key, particles, weights) -> proposals``;
+            ``weights`` is accepted for interface parity and ignored.
+    """
     def proposal(rng_key: Array, particles: Array, _weights: Array) -> Array:
         return particles + scale * random.normal(rng_key, particles.shape)
 
@@ -22,6 +33,20 @@ def make_iso_proposal(scale: float = 0.1) -> Callable:
 
 
 def make_cov_proposal(scale: float = 1.0) -> Callable:
+    """Random-walk proposal preconditioned on the cloud covariance.
+
+    Computes the weighted empirical covariance of the given particles
+    and proposes ``particles + scale * eps @ sqrt(cov).T``. Symmetric,
+    so no Hastings correction is needed.
+
+    Args:
+        scale: float
+            Multiplier on the covariance square root.
+
+    Returns:
+        Callable
+            ``proposal(rng_key, particles, weights) -> proposals``.
+    """
     def proposal(rng_key: Array, particles: Array, weights: Array) -> Array:
         mu = jnp.einsum("n,nd->d", weights, particles)
         divisor = jnp.sum(weights) - jnp.sum(weights**2) / jnp.sum(weights)
@@ -38,6 +63,12 @@ def make_cov_proposal(scale: float = 1.0) -> Callable:
 
 
 class RandomWalkKernel:
+    """Symmetric random-walk MH rejuvenation kernel in theta-space.
+
+    Targets the alpha-tilted posterior via ``log_alpha_target``; the
+    proposal must be symmetric, so the plain Metropolis ratio applies.
+    """
+
     name = "random_walk_mh"
 
     def __init__(self, proposal_fn: Callable, num_moves: int):
@@ -203,6 +234,18 @@ def create_random_walk_kernel(
     proposal_fn: Callable,
     num_moves: int = 4,
 ) -> Kernel:
+    """Build a symmetric theta-space random-walk MH kernel.
+
+    Args:
+        proposal_fn: Callable
+            Symmetric proposal ``(rng_key, particles, weights) -> proposals``.
+        num_moves: int
+            MH moves per rejuvenation call.
+
+    Returns:
+        Kernel
+            The move kernel consumed by ``SMCBeliefDynamics``.
+    """
     return RandomWalkKernel(proposal_fn=proposal_fn, num_moves=num_moves)
 
 
@@ -210,4 +253,17 @@ def create_log_random_walk_kernel(
     proposal_fn: Callable,
     num_moves: int = 4,
 ) -> Kernel:
+    """Build the log-space random-walk MH kernel for positive parameters.
+
+    Args:
+        proposal_fn: Callable
+            Symmetric proposal applied to the log-particles (e.g.
+            ``make_cov_proposal``).
+        num_moves: int
+            MH moves per rejuvenation call.
+
+    Returns:
+        Kernel
+            The move kernel consumed by ``SMCBeliefDynamics``.
+    """
     return LogRandomWalkKernel(proposal_fn=proposal_fn, num_moves=num_moves)

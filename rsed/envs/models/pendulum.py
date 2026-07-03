@@ -98,6 +98,16 @@ _DEFAULT_DESIGN_COST = jnp.array([1e-3])
 
 
 def create_pendulum_ssm(num_time_steps: int = 50):
+    """Pendulum state-space model with the default Gaussian prior.
+
+    Args:
+        num_time_steps: int
+            Episode horizon ``T``.
+
+    Returns:
+        SSM
+            Likelihood, prior, and horizon bundled for inference-only use.
+    """
     from rsed.envs.types import SSM
 
     return SSM(
@@ -117,6 +127,24 @@ def create_pendulum_mdp(
     goal_cost: Array = _DEFAULT_GOAL_COST,
     design_cost: Array = _DEFAULT_DESIGN_COST,
 ):
+    """Pendulum MDP with fixed parameters and a quadratic tracking reward.
+
+    Args:
+        theta: Array
+            True system parameters bound into the dynamics.
+        num_time_steps: int
+            Episode horizon ``T``.
+        goal: Array
+            Target state of the quadratic reward.
+        goal_cost: Array
+            Per-dimension weights on the squared state deviation.
+        design_cost: Array
+            Per-dimension weights on the squared design magnitude.
+
+    Returns:
+        MDP
+            Dynamics, reward, and horizon bundled for training.
+    """
     from rsed.envs.dynamics import ParametricDynamics
     from rsed.envs.rewards import quadratic_reward
     from rsed.envs.types import MDP
@@ -139,6 +167,25 @@ def create_pendulum_bamdp(
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
 ):
+    """Pendulum BA-MDP with an SMC belief and robust info-gain reward.
+
+    Args:
+        kernel: Kernel
+            Rejuvenation move kernel for the inner SMC belief.
+        num_time_steps: int
+            Episode horizon ``T``.
+        num_particles: int
+            Inner belief particles ``M``.
+        ess_threshold: float
+            ESS fraction triggering the inner resample-move step.
+        resample_fn: Callable
+            Resampling function for the belief particles.
+
+    Returns:
+        BAMDP
+            Belief dynamics, robust info-gain reward, and horizon bundled
+            for training.
+    """
     from rsed.envs.dynamics import SMCBeliefDynamics
     from rsed.envs.rewards import robust_info_gain_reward
     from rsed.envs.types import BAMDP
@@ -166,6 +213,17 @@ def create_pendulum_bamdp(
 
 
 def create_pendulum_kalman_bamdp(num_time_steps: int = 50):
+    """Pendulum BA-MDP with closed-form Kalman beliefs and rewards.
+
+    Args:
+        num_time_steps: int
+            Episode horizon ``T``.
+
+    Returns:
+        BAMDP
+            Kalman belief dynamics, closed-form robust info-gain reward,
+            and horizon bundled for training.
+    """
     from rsed.envs.dynamics import KalmanBeliefDynamics
     from rsed.envs.rewards import kalman_robust_info_gain_reward
     from rsed.envs.types import BAMDP

@@ -109,6 +109,19 @@ _DEFAULT_LOG_PRIOR_COV = jnp.diag(jnp.array([0.1, 0.1, 0.1]) ** 2)
 
 
 def create_cartpole_ssm(num_time_steps: int = 50):
+    """Cartpole state-space model with the default log-normal prior.
+
+    The parameters are positive-constrained; pair with the log-space
+    rejuvenation kernel (``create_log_random_walk_kernel``).
+
+    Args:
+        num_time_steps: int
+            Episode horizon ``T``.
+
+    Returns:
+        SSM
+            Likelihood, prior, and horizon bundled for inference-only use.
+    """
     from rsed.envs.types import SSM
 
     return SSM(
@@ -128,6 +141,28 @@ def create_cartpole_bamdp(
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
 ):
+    """Cartpole BA-MDP with an SMC belief and robust info-gain reward.
+
+    The log-normal prior keeps the parameters positive; pair with the
+    log-space rejuvenation kernel (``create_log_random_walk_kernel``).
+
+    Args:
+        kernel: Kernel
+            Rejuvenation move kernel for the inner SMC belief.
+        num_time_steps: int
+            Episode horizon ``T``.
+        num_particles: int
+            Inner belief particles ``M``.
+        ess_threshold: float
+            ESS fraction triggering the inner resample-move step.
+        resample_fn: Callable
+            Resampling function for the belief particles.
+
+    Returns:
+        BAMDP
+            Belief dynamics, robust info-gain reward, and horizon bundled
+            for training.
+    """
     from rsed.envs.dynamics import SMCBeliefDynamics
     from rsed.envs.rewards import robust_info_gain_reward
     from rsed.envs.types import BAMDP
