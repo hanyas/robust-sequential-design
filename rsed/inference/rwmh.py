@@ -11,19 +11,18 @@ from rsed.inference.utils import log_alpha_target
 from rsed.types import Kernel
 from rsed.types import Likelihood
 from rsed.types import Prior
-from rsed.types import PRNGKey
 from rsed.types import SMCBelief
 
 
 def make_iso_proposal(scale: float = 0.1) -> Callable:
-    def proposal(rng_key: PRNGKey, particles: Array, _weights: Array) -> Array:
+    def proposal(rng_key: Array, particles: Array, _weights: Array) -> Array:
         return particles + scale * random.normal(rng_key, particles.shape)
 
     return proposal
 
 
 def make_cov_proposal(scale: float = 1.0) -> Callable:
-    def proposal(rng_key: PRNGKey, particles: Array, weights: Array) -> Array:
+    def proposal(rng_key: Array, particles: Array, weights: Array) -> Array:
         mu = jnp.einsum("n,nd->d", weights, particles)
         divisor = jnp.sum(weights) - jnp.sum(weights**2) / jnp.sum(weights)
         covar = jnp.einsum("n,ni,nj->ij", weights, particles - mu, particles - mu) / divisor
@@ -39,7 +38,7 @@ def make_cov_proposal(scale: float = 1.0) -> Callable:
 
 
 def make_log_cov_proposal(scale: float = 1.0) -> Callable:
-    def proposal(rng_key: PRNGKey, particles: Array, weights: Array) -> Array:
+    def proposal(rng_key: Array, particles: Array, weights: Array) -> Array:
         log_particles = jnp.log(particles)
         mu = jnp.einsum("n,nd->d", weights, log_particles)
         divisor = jnp.sum(weights) - jnp.sum(weights**2) / jnp.sum(weights)
@@ -64,7 +63,7 @@ class RandomWalkKernel:
 
     def apply(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         alpha: float,
         prior: Prior,
         likelihood: Likelihood,

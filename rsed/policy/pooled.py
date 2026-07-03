@@ -15,7 +15,6 @@ import optax
 
 from rsed.policy.arch import GaussDecoder
 from rsed.policy.arch import PooledHistoryEncoder
-from rsed.types import PRNGKey
 
 
 class PooledHistoryGaussPolicy(nnx.Module):
@@ -105,7 +104,7 @@ class PooledHistoryGaussPolicy(nnx.Module):
 
     def sample(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         observations: Array,
         designs: Array,
         mask: Array,
@@ -113,7 +112,7 @@ class PooledHistoryGaussPolicy(nnx.Module):
         """Encode the cached history and sample a new design.
 
         Args:
-            rng_key: PRNGKey
+            rng_key: Array
                 Random key for the sample.
             observations: Array
                 Full observation cache, shape ``(..., T + 1, obs_dim)``.
@@ -161,7 +160,7 @@ class PooledHistoryGaussPolicy(nnx.Module):
 
     def sample_and_log_prob(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         observations: Array,
         designs: Array,
         mask: Array,
@@ -169,7 +168,7 @@ class PooledHistoryGaussPolicy(nnx.Module):
         """Encode the cached history, sample a design, and return its log-prob.
 
         Args:
-            rng_key: PRNGKey
+            rng_key: Array
                 Random key for the sample.
             observations: Array
                 Full observation cache, shape ``(..., T + 1, obs_dim)``.
@@ -272,7 +271,7 @@ class PooledHistoryUniformPolicy(nnx.Module):
 
     def sample(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         observations: Array,
         designs: Array,
         mask: Array,
@@ -280,7 +279,7 @@ class PooledHistoryUniformPolicy(nnx.Module):
         """Draw an independent uniform design.
 
         Args:
-            rng_key: PRNGKey
+            rng_key: Array
                 Random key for the sample.
             observations: Array
                 Full observation cache, shape ``(..., T + 1, obs_dim)``.

@@ -26,7 +26,6 @@ from rsed.types import KalmanBelief
 from rsed.types import Kernel
 from rsed.types import Likelihood
 from rsed.types import Prior
-from rsed.types import PRNGKey
 from rsed.types import SMCBelief
 
 
@@ -49,7 +48,7 @@ class ParametricDynamics(NamedTuple):
     def design_dim(self) -> int:
         return self.likelihood.design_dim
 
-    def sample(self, rng_key: PRNGKey, observation: Array, design: Array) -> Array:
+    def sample(self, rng_key: Array, observation: Array, design: Array) -> Array:
         return self.likelihood.sample(rng_key, self.theta, observation, design)
 
     def log_prob(self, next_observation: Array, observation: Array, design: Array) -> Array:
@@ -110,7 +109,7 @@ class SMCBeliefDynamics(NamedTuple):
 
     def sample(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         alpha: float,
         belief: SMCBelief,
         observation: Array,
@@ -121,7 +120,7 @@ class SMCBeliefDynamics(NamedTuple):
     @partial(jax.vmap, in_axes=(None, 0, None, 0, 0, 0))
     def _sample_vmapped(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         alpha: float,
         belief: SMCBelief,
         observation: Array,
@@ -158,12 +157,12 @@ class SMCBeliefDynamics(NamedTuple):
         )
         return jax.nn.logsumexp(jnp.log(nominal_weights) + log_liks)
 
-    def init_belief(self, rng_key: PRNGKey) -> SMCBelief:
+    def init_belief(self, rng_key: Array) -> SMCBelief:
         return initialize_smc_belief(rng_key, self.prior, self.num_particles)
 
     def update_belief(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         alpha: float,
         belief: SMCBelief,
         observations: Array,
@@ -175,7 +174,7 @@ class SMCBeliefDynamics(NamedTuple):
     @partial(jax.vmap, in_axes=(None, 0, None, 0, 0, 0, None))
     def _update_belief_vmapped(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         alpha: float,
         belief: SMCBelief,
         observations: Array,
@@ -260,12 +259,12 @@ class KalmanBeliefDynamics(NamedTuple):
     def param_dim(self) -> int:
         return self.likelihood.param_dim
 
-    def init_belief(self, rng_key: PRNGKey) -> KalmanBelief:
+    def init_belief(self, rng_key: Array) -> KalmanBelief:
         return initialize_kalman_belief(self.prior)
 
     def update_belief(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         alpha: float,
         belief: KalmanBelief,
         observations: Array,
@@ -277,7 +276,7 @@ class KalmanBeliefDynamics(NamedTuple):
     @partial(jax.vmap, in_axes=(None, 0, None, 0, 0, 0, None))
     def _update_belief_vmapped(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         alpha: float,
         belief: KalmanBelief,
         observations: Array,
@@ -304,7 +303,7 @@ class KalmanBeliefDynamics(NamedTuple):
 
     def sample(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         alpha: float,
         belief: KalmanBelief,
         observation: Array,
@@ -315,7 +314,7 @@ class KalmanBeliefDynamics(NamedTuple):
     @partial(jax.vmap, in_axes=(None, 0, None, 0, 0, 0))
     def _sample_vmapped(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         alpha: float,
         belief: KalmanBelief,
         observation: Array,

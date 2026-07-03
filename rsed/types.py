@@ -6,11 +6,9 @@ from __future__ import annotations
 
 from typing import Any, Callable, NamedTuple, Protocol, Union, runtime_checkable
 
-import chex
 from flax.core import FrozenDict
 from jax import Array
 
-PRNGKey = chex.PRNGKey
 Parameters = dict[str, Any] | FrozenDict[str, Any]
 
 MDPReward = Callable[[Array, Array], Array]
@@ -23,7 +21,7 @@ class Prior(Protocol):
 
     def log_prob(self, theta: Array) -> Array: ...
 
-    def sample(self, rng_key: PRNGKey, sample_shape: tuple[int, ...]) -> Array: ...
+    def sample(self, rng_key: Array, sample_shape: tuple[int, ...]) -> Array: ...
 
 
 @runtime_checkable
@@ -39,11 +37,11 @@ class Likelihood(Protocol):
     design_dim: int
     param_dim: int
 
-    def init(self, rng_key: PRNGKey) -> Array: ...
+    def init(self, rng_key: Array) -> Array: ...
 
     def sample(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         theta: Array,
         observations: Array,
         design: Array,
@@ -92,7 +90,7 @@ class Dynamics(Protocol):
 
     def sample(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         observations: Array,
         design: Array,
     ) -> Array: ...
@@ -129,7 +127,7 @@ class BeliefDynamics(Protocol):
 
     def sample(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         alpha: float,
         belief: "SMCBelief | KalmanBelief",
         observation: Array,
@@ -147,12 +145,12 @@ class BeliefDynamics(Protocol):
 
     def init_belief(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
     ) -> "SMCBelief | KalmanBelief": ...
 
     def update_belief(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         alpha: float,
         belief: "SMCBelief | KalmanBelief",
         observations: Array,
@@ -217,7 +215,7 @@ class Kernel(Protocol):
 
     def apply(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         alpha: float,
         prior: Prior,
         likelihood: Likelihood,

@@ -6,7 +6,6 @@ from typing import Any, Protocol, runtime_checkable
 
 from jax import Array
 
-from rsed.types import PRNGKey
 from rsed.types import SMCBelief
 
 
@@ -33,7 +32,7 @@ class RecurrentHistoryPolicy(Protocol):
 
     def sample(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         carry: Any,
         observation: Array,
         design: Array,
@@ -57,7 +56,7 @@ class RecurrentHistoryPolicy(Protocol):
 
     def sample_and_log_prob(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         carry: Any,
         observation: Array,
         design: Array,
@@ -96,7 +95,7 @@ class PooledHistoryPolicy(Protocol):
 
     def sample(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         observations: Array,
         designs: Array,
         mask: Array,
@@ -112,7 +111,7 @@ class PooledHistoryPolicy(Protocol):
 
     def sample_and_log_prob(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         observations: Array,
         designs: Array,
         mask: Array,
@@ -138,7 +137,7 @@ class BeliefPolicy(Protocol):
 
     def sample(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         belief: SMCBelief,
         observation: Array,
     ) -> tuple[Any, Array, Array]: ...
@@ -152,7 +151,7 @@ class BeliefPolicy(Protocol):
 
     def sample_and_log_prob(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         belief: SMCBelief,
         observation: Array,
     ) -> tuple[Any, Array, Array, Array]: ...

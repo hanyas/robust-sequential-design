@@ -7,7 +7,6 @@ import jax.numpy as jnp
 
 from rsed.types import Likelihood
 from rsed.types import Prior
-from rsed.types import PRNGKey
 from rsed.types import SMCBelief
 
 
@@ -106,7 +105,7 @@ def nominal_log_weights_from_alpha(
     return normalize_log_weights(raw_log_weights)
 
 
-def systematic_resampling(rng_key: PRNGKey, weights: Array) -> Array:
+def systematic_resampling(rng_key: Array, weights: Array) -> Array:
     num_particles = weights.shape[0]
     u = random.uniform(rng_key, ())
     cumsum = jnp.cumsum(weights)
@@ -115,7 +114,7 @@ def systematic_resampling(rng_key: PRNGKey, weights: Array) -> Array:
     return jnp.clip(indices, 0, num_particles - 1).astype(jnp.int32)
 
 
-def multinomial_resampling(rng_key: PRNGKey, weights: Array) -> Array:
+def multinomial_resampling(rng_key: Array, weights: Array) -> Array:
     num_particles = weights.shape[0]
     return random.choice(
         key=rng_key,

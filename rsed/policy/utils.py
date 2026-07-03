@@ -11,13 +11,12 @@ from jax import random
 import jax.numpy as jnp
 
 from rsed.types import Particles
-from rsed.types import PRNGKey
 from rsed.types import SMCBelief
 
 
 @partial(jax.jit, static_argnames=("data_size", "batch_size", "skip_last"))
 def batch_data(
-    rng_key: PRNGKey,
+    rng_key: Array,
     data_size: int,
     batch_size: int,
     skip_last: bool = True,
@@ -25,7 +24,7 @@ def batch_data(
     """Shuffle data indices and split into batches.
 
     Args:
-        rng_key: PRNGKey
+        rng_key: Array
             Random key for shuffling.
         data_size: int
             Total number of data points.

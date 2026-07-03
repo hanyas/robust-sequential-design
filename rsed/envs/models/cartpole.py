@@ -16,7 +16,6 @@ import jax.numpy as jnp
 
 from rsed.inference.utils import systematic_resampling
 from rsed.types import Kernel
-from rsed.types import PRNGKey
 
 _DESIGN_SHIFT = 0.0
 _DESIGN_SCALE = 5.0
@@ -43,7 +42,7 @@ class LogNormalPrior(NamedTuple):
     def log_prob(self, theta: Array) -> Array:
         return self._dist().log_prob(theta)
 
-    def sample(self, rng_key: PRNGKey, sample_shape: tuple[int, ...]) -> Array:
+    def sample(self, rng_key: Array, sample_shape: tuple[int, ...]) -> Array:
         return self._dist().sample(seed=rng_key, sample_shape=sample_shape)
 
 
@@ -93,11 +92,11 @@ class CartpoleLikelihood(NamedTuple):
         loc = obs + self._drift(theta, obs, design)
         return MultivariateNormalDiag(loc=loc, scale_diag=self._noise_std())
 
-    def init(self, rng_key: PRNGKey) -> Array:
+    def init(self, rng_key: Array) -> Array:
         return jnp.zeros(4)
 
     @partial(jnp.vectorize, signature="(k),(p),(o),(d)->(o)", excluded={0})
-    def sample(self, rng_key: PRNGKey, theta: Array, obs: Array, design: Array) -> Array:
+    def sample(self, rng_key: Array, theta: Array, obs: Array, design: Array) -> Array:
         return self._dist(theta, obs, design).sample(seed=rng_key)
 
     @partial(jnp.vectorize, signature="(o),(p),(o),(d)->()", excluded={0})

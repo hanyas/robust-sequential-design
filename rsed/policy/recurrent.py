@@ -16,7 +16,6 @@ import optax
 
 from rsed.policy.arch import GaussDecoder
 from rsed.policy.arch import GruHistoryEncoder
-from rsed.types import PRNGKey
 
 
 class RecurrentHistoryGaussPolicy(nnx.Module):
@@ -110,7 +109,7 @@ class RecurrentHistoryGaussPolicy(nnx.Module):
 
     def sample(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         carry: list[Array],
         observation: Array,
         design: Array,
@@ -118,7 +117,7 @@ class RecurrentHistoryGaussPolicy(nnx.Module):
         """Advance the encoder and sample a new design.
 
         Args:
-            rng_key: PRNGKey
+            rng_key: Array
                 Random key for the sample.
             carry: list[Array]
                 Per-cell GRU carry.
@@ -194,7 +193,7 @@ class RecurrentHistoryGaussPolicy(nnx.Module):
 
     def sample_and_log_prob(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         carry: list[Array],
         observation: Array,
         design: Array,
@@ -202,7 +201,7 @@ class RecurrentHistoryGaussPolicy(nnx.Module):
         """Advance the encoder, sample a design, and return its log-prob.
 
         Args:
-            rng_key: PRNGKey
+            rng_key: Array
                 Random key for the sample.
             carry: list[Array]
                 Per-cell GRU carry.
@@ -350,7 +349,7 @@ class RecurrentHistoryUniformPolicy(nnx.Module):
 
     def sample(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         carry,
         observation: Array,
         design: Array,
@@ -358,7 +357,7 @@ class RecurrentHistoryUniformPolicy(nnx.Module):
         """Draw an independent uniform design.
 
         Args:
-            rng_key: PRNGKey
+            rng_key: Array
                 Random key for the sample.
             carry:
                 Ignored. Kept for interface compatibility.

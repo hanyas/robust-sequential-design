@@ -17,17 +17,16 @@ from rsed.inference.belief import initialize_smc_belief
 from rsed.inference.belief import resample_smc_belief
 from rsed.inference.belief import update_smc_belief
 from rsed.inference.mala import create_mala_kernel
-from rsed.types import BeliefInfo
 from rsed.policy import RecurrentHistoryUniformPolicy
+from rsed.types import BeliefInfo
 from rsed.types import Kernel
 from rsed.types import Likelihood
 from rsed.types import Prior
-from rsed.types import PRNGKey
 from rsed.types import SMCBelief
 
 
 def generate_trajectory(
-    rng_key: PRNGKey,
+    rng_key: Array,
     prior: Prior,
     likelihood: Likelihood,
     policy: RecurrentHistoryUniformPolicy,
@@ -57,7 +56,7 @@ def generate_trajectory(
 
 
 def run_ibis(
-    rng_key: PRNGKey,
+    rng_key: Array,
     alpha: float,
     prior: Prior,
     likelihood: Likelihood,

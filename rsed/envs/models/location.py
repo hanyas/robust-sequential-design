@@ -14,7 +14,6 @@ import jax.numpy as jnp
 from rsed.envs.models.pendulum import GaussianPrior
 from rsed.inference.utils import systematic_resampling
 from rsed.types import Kernel
-from rsed.types import PRNGKey
 
 _DESIGN_SHIFT = 0.0
 _DESIGN_SCALE = 4.0
@@ -63,11 +62,11 @@ class LocationLikelihood(NamedTuple):
         log_mu = jnp.log(self._intensity(theta, design))
         return distrax.Normal(loc=log_mu, scale=self.noise_scale)
 
-    def init(self, rng_key: PRNGKey) -> Array:
+    def init(self, rng_key: Array) -> Array:
         return jnp.zeros(1)
 
     @partial(jnp.vectorize, signature="(k),(p),(o),(d)->(o)", excluded={0})
-    def sample(self, rng_key: PRNGKey, theta: Array, obs: Array, design: Array) -> Array:
+    def sample(self, rng_key: Array, theta: Array, obs: Array, design: Array) -> Array:
         y = self._dist(theta, obs, design).sample(seed=rng_key)
         return jnp.atleast_1d(y)
 

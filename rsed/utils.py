@@ -6,16 +6,15 @@ import jax
 import jax.numpy as jnp
 from jax import Array, random
 
-from rsed.types import PRNGKey
 
 T = TypeVar("T")
 
 
-def custom_split(rng_key: PRNGKey, num: int) -> tuple[Array, Array]:
+def custom_split(rng_key: Array, num: int) -> tuple[Array, Array]:
     """Split a key into a new key and an array of num subkeys.
 
     Args:
-        rng_key: PRNGKey
+        rng_key: Array
             Key to split.
         num: int
             Number of subkeys to generate.

@@ -10,7 +10,6 @@ from rsed.inference.utils import log_alpha_target
 from rsed.types import Kernel
 from rsed.types import Likelihood
 from rsed.types import Prior
-from rsed.types import PRNGKey
 from rsed.types import SMCBelief
 
 
@@ -23,7 +22,7 @@ class MALAKernel:
 
     def apply(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         alpha: float,
         prior: Prior,
         likelihood: Likelihood,
