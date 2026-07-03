@@ -10,7 +10,7 @@ from flax import nnx
 from jax import Array
 import jax.numpy as jnp
 
-from rsed.critic.recurrent import QHead
+from rsed.critic.head import QHead
 from rsed.arch import PooledHistoryEncoder
 
 
