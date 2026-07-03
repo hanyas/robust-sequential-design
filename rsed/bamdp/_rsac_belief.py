@@ -686,7 +686,7 @@ def actor_critic(
     should be an independent copy of ``critics`` (e.g.
     ``nnx.clone(critics)``).
 
-    See ``rsed.bamdp.rsac.actor_critic`` for the shared argument
+    See ``rsed.bamdp.actor_critic.actor_critic`` for the shared argument
     documentation.
 
     Returns:

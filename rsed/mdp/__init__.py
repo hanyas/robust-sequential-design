@@ -1,4 +1,4 @@
-from .rsac import (
+from .actor_critic import (
     actor_critic,
     entropy_loss,
     compute_td_targets,
