@@ -26,6 +26,7 @@ def make_iso_proposal(scale: float = 0.1) -> Callable:
             ``proposal(rng_key, particles, weights) -> proposals``;
             ``weights`` is accepted for interface parity and ignored.
     """
+
     def proposal(rng_key: Array, particles: Array, _weights: Array) -> Array:
         return particles + scale * random.normal(rng_key, particles.shape)
 
@@ -47,6 +48,7 @@ def make_cov_proposal(scale: float = 1.0) -> Callable:
         Callable
             ``proposal(rng_key, particles, weights) -> proposals``.
     """
+
     def proposal(rng_key: Array, particles: Array, weights: Array) -> Array:
         mu = jnp.einsum("n,nd->d", weights, particles)
         divisor = jnp.sum(weights) - jnp.sum(weights**2) / jnp.sum(weights)
