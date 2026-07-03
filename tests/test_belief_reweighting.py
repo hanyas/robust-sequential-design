@@ -1,31 +1,35 @@
 from __future__ import annotations
 
 import jax
+from jax import Array
+from jax import random
 import jax.numpy as jnp
-from jax import Array, random
 
 from rsed.envs import create_pendulum_ssm
-from rsed.inference import (
-    effective_sample_size,
-    nominal_log_weights_from_alpha,
-    prepend_tree,
-    systematic_resampling,
-    weighted_mean,
-    weighted_quantiles,
-    weighted_variance,
-)
-from rsed.inference.belief import initialize_smc_belief, resample_smc_belief, update_smc_belief
-from rsed.inference.rwmh import create_random_walk_kernel, make_cov_proposal
-from rsed.policy.recurrent import create_uniform_recurrent_policy
-from rsed.policy.types import RecurrentPolicy
-from rsed.types import Kernel, Likelihood, Prior, PRNGKey, SMCBelief
+from rsed.inference import effective_sample_size
+from rsed.inference import nominal_log_weights_from_alpha
+from rsed.inference import prepend_tree
+from rsed.inference import systematic_resampling
+from rsed.inference import weighted_mean
+from rsed.inference import weighted_quantiles
+from rsed.inference import weighted_variance
+from rsed.inference.belief import initialize_smc_belief
+from rsed.inference.belief import resample_smc_belief
+from rsed.inference.belief import update_smc_belief
+from rsed.inference.rwmh import create_random_walk_kernel
+from rsed.inference.rwmh import make_cov_proposal
+from rsed.policy import RecurrentHistoryUniformPolicy
+from rsed.types import Kernel
+from rsed.types import Likelihood
+from rsed.types import Prior
+from rsed.types import SMCBelief
 
 
 def _generate_trajectory(
-    rng_key: PRNGKey,
+    rng_key: Array,
     prior: Prior,
     likelihood: Likelihood,
-    policy: RecurrentPolicy,
+    policy: RecurrentHistoryUniformPolicy,
     init_obs: Array,
     num_time_steps: int,
 ) -> tuple[Array, Array, Array]:
@@ -35,7 +39,7 @@ def _generate_trajectory(
     def step(carry, step_key):
         prev_obs, prev_design = carry
         policy_key, obs_key = random.split(step_key)
-        _, design, _ = policy.sample(policy_key, {}, None, prev_design, prev_obs)
+        _, design, _ = policy.sample(policy_key, None, prev_obs, prev_design)
         next_obs = likelihood.sample(obs_key, theta_true, prev_obs, design)
         return (next_obs, design), (design, next_obs)
 
@@ -52,7 +56,7 @@ def _generate_trajectory(
 
 
 def _run_ibis(
-    rng_key: PRNGKey,
+    rng_key: Array,
     alpha: float,
     prior: Prior,
     likelihood: Likelihood,
@@ -92,7 +96,7 @@ def _run_ibis(
                 prior=prior,
                 likelihood=likelihood,
                 belief=current_belief,
-                observations=observations,
+                observations=all_observations,
                 designs=designs,
                 time_index=time_index,
             )
@@ -109,6 +113,7 @@ def _run_ibis(
         return belief, belief
 
     prev_observations = jnp.vstack([init_obs, observations[:-1]])
+    all_observations = jnp.vstack([init_obs, observations])
 
     rng_key, init_key, scan_key = random.split(rng_key, 3)
     init_belief = initialize_smc_belief(init_key, prior, num_particles)
@@ -153,7 +158,7 @@ def test_smc_nominal_belief_deterministic_reweighting() -> None:
 
     ssm = create_pendulum_ssm(num_time_steps=5)
 
-    policy = create_uniform_recurrent_policy(
+    policy = RecurrentHistoryUniformPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )

@@ -3,29 +3,34 @@
 from __future__ import annotations
 
 import jax
+from jax import Array
+from jax import random
 import jax.numpy as jnp
-from jax import Array, random
 
 from rsed.envs import create_pendulum_ssm
 from rsed.envs.types import SSM
-from rsed.inference import effective_sample_size, systematic_resampling
-from rsed.inference.belief import (
-    initialize_kalman_belief,
-    initialize_smc_belief,
-    resample_smc_belief,
-    update_kalman_belief,
-    update_smc_belief,
-)
-from rsed.inference.rwmh import create_random_walk_kernel, make_cov_proposal
-from rsed.policy import RecurrentUniformPolicy
-from rsed.types import KalmanBelief, Kernel, Likelihood, PRNGKey, Prior, SMCBelief
+from rsed.inference import effective_sample_size
+from rsed.inference import systematic_resampling
+from rsed.inference.belief import initialize_kalman_belief
+from rsed.inference.belief import initialize_smc_belief
+from rsed.inference.belief import resample_smc_belief
+from rsed.inference.belief import update_kalman_belief
+from rsed.inference.belief import update_smc_belief
+from rsed.inference.rwmh import create_random_walk_kernel
+from rsed.inference.rwmh import make_cov_proposal
+from rsed.policy import RecurrentHistoryUniformPolicy
+from rsed.types import KalmanBelief
+from rsed.types import Kernel
+from rsed.types import Likelihood
+from rsed.types import Prior
+from rsed.types import SMCBelief
 
 
 def _generate_trajectory(
-    rng_key: PRNGKey,
+    rng_key: Array,
     prior: Prior,
     likelihood: Likelihood,
-    policy: RecurrentUniformPolicy,
+    policy: RecurrentHistoryUniformPolicy,
     init_obs: Array,
     num_time_steps: int,
 ) -> tuple[Array, Array, Array]:
@@ -154,7 +159,7 @@ def test_ibis_matches_kalman_posterior() -> None:
 
     ssm = create_pendulum_ssm(num_time_steps=num_time_steps)
 
-    policy = RecurrentUniformPolicy(
+    policy = RecurrentHistoryUniformPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )
