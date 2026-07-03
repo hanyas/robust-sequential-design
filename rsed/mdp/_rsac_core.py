@@ -111,9 +111,7 @@ def init_entropy_state(
     """
     entropy_mult = EntropyMult(init_value=init_value)
     entropy_target = jnp.asarray(-design_dim, jnp.float32)
-    entropy_opt = (
-        nnx.Optimizer(entropy_mult, optax.adam(entropy_lr), wrt=nnx.Param) if entropy_lr is not None else None
-    )
+    entropy_opt = nnx.Optimizer(entropy_mult, optax.adam(entropy_lr), wrt=nnx.Param) if entropy_lr is not None else None
     return entropy_mult, entropy_target, entropy_opt
 
 
@@ -186,16 +184,16 @@ def update_entropy(
 
 @partial(nnx.jit, static_argnames=("polyak_lr",))
 def update_target(
-    targets: Critic,
-    critics: Critic,
+    targets: nnx.Module,
+    critics: nnx.Module,
     polyak_lr: float,
 ) -> None:
     """In-place Polyak averaging of the target critic.
 
     Args:
-        targets: Critic
+        targets: nnx.Module
             Target ensemble, mutated in place.
-        critics: Critic
+        critics: nnx.Module
             Online ensemble providing the new parameter values.
         polyak_lr: float
             Soft-update step.
