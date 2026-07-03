@@ -606,10 +606,7 @@ class AttentionHistoryEncoder(nnx.Module):
         self.output_dim = int(output_dim)
         self.normalizer = normalizer
         self.input_proj = nnx.Linear(obs_dim + design_dim, hidden_dim, rngs=rngs)
-        blocks = [
-            SetAttentionBlock(hidden_dim=hidden_dim, num_heads=num_heads, rngs=rngs)
-            for _ in range(num_blocks)
-        ]
+        blocks = [SetAttentionBlock(hidden_dim=hidden_dim, num_heads=num_heads, rngs=rngs) for _ in range(num_blocks)]
         self.blocks = nnx.List(blocks)
         self.final_norm = nnx.LayerNorm(hidden_dim, rngs=rngs)
         self.output_proj = nnx.Linear(hidden_dim, output_dim, rngs=rngs)

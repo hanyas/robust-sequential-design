@@ -16,9 +16,9 @@ from rsed.bamdp.smc import smc_for_bamdp
 from rsed.envs import create_pendulum_bamdp
 from rsed.inference.rwmh import create_random_walk_kernel
 from rsed.inference.rwmh import make_cov_proposal
+from rsed.policy import AttentionBeliefEncoder
 from rsed.policy import BeliefGaussPolicy
 from rsed.policy import GaussDecoder
-from rsed.policy import AttentionBeliefEncoder
 from rsed.policy import Tanh
 from rsed.policy.arch import MultiHeadGaussDecoder
 

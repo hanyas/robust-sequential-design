@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import jax
-import jax.numpy as jnp
 from distrax import Bijector
+import jax
 from jax import Array
+import jax.numpy as jnp
 
 
 class Tanh(Bijector):
