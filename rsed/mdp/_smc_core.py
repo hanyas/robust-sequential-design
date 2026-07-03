@@ -289,4 +289,3 @@ def backward_tracing(
         reverse=True,
     )
     return append_tree(traced_particles, last_particles)
-

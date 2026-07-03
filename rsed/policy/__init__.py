@@ -5,12 +5,12 @@ from rsed.arch import EntropyMult
 from rsed.arch import GruHistoryEncoder
 from rsed.arch import MomentsBeliefEncoder
 from rsed.arch import PooledHistoryEncoder
-from rsed.policy.decoder import GaussDecoder
-from rsed.policy.decoder import MultiHeadGaussDecoder
 from rsed.policy.belief import BeliefGaussPolicy
 from rsed.policy.belief import BeliefUniformPolicy
 from rsed.policy.belief import train_belief_gauss_policy
 from rsed.policy.bijector import Tanh
+from rsed.policy.decoder import GaussDecoder
+from rsed.policy.decoder import MultiHeadGaussDecoder
 from rsed.policy.pooled import PooledHistoryGaussPolicy
 from rsed.policy.pooled import PooledHistoryUniformPolicy
 from rsed.policy.pooled import train_pooled_history_gauss_policy

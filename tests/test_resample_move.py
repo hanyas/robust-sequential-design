@@ -16,11 +16,13 @@ from typing import NamedTuple
 
 import jax
 from jax import Array
-import jax.numpy as jnp
 from jax import random
+import jax.numpy as jnp
 
-from rsed.envs import LogNormalPrior, SMCBeliefDynamics
-from rsed.inference import effective_sample_size, systematic_resampling
+from rsed.envs import LogNormalPrior
+from rsed.envs import SMCBeliefDynamics
+from rsed.inference import effective_sample_size
+from rsed.inference import systematic_resampling
 from rsed.types import SMCBelief
 
 
@@ -47,9 +49,7 @@ def test_move_kernel_receives_resampled_particles() -> None:
     num_particles = 100
     # Two weight groups engineered to give ESS / N = 0.8 exactly:
     # 50 particles share mass 0.75, 50 share mass 0.25.
-    weights = jnp.concatenate(
-        [jnp.full((50,), 0.75 / 50), jnp.full((50,), 0.25 / 50)]
-    )
+    weights = jnp.concatenate([jnp.full((50,), 0.75 / 50), jnp.full((50,), 0.25 / 50)])
     particles = jnp.exp(0.1 * random.normal(random.PRNGKey(0), (num_particles, 1)))
     belief = SMCBelief(
         particles=particles,

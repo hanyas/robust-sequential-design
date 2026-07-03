@@ -16,10 +16,10 @@ from jax.scipy.special import logsumexp
 import numpy as np
 import optax
 
+from rsed.arch import EntropyMult
 from rsed.buffer import EpisodeBatch
 from rsed.buffer import EpisodeBuffer
 from rsed.critic import Critic
-from rsed.arch import EntropyMult
 from rsed.policy import Policy
 from rsed.types import Dynamics
 from rsed.types import MDPReward

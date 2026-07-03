@@ -16,7 +16,6 @@ from rsed.types import Prior
 from rsed.types import SMCBelief
 
 
-
 def log_path_likelihood(
     likelihood: Likelihood,
     theta: Array,

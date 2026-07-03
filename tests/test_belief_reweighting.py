@@ -7,15 +7,15 @@ import jax.numpy as jnp
 
 from rsed.envs import create_pendulum_ssm
 from rsed.inference import effective_sample_size
+from rsed.inference import initialize_smc_belief
 from rsed.inference import nominal_log_weights_from_alpha
 from rsed.inference import prepend_tree
+from rsed.inference import resample_smc_belief
 from rsed.inference import systematic_resampling
+from rsed.inference import update_smc_belief
 from rsed.inference import weighted_mean
 from rsed.inference import weighted_quantiles
 from rsed.inference import weighted_variance
-from rsed.inference import initialize_smc_belief
-from rsed.inference import resample_smc_belief
-from rsed.inference import update_smc_belief
 from rsed.inference.rwmh import create_random_walk_kernel
 from rsed.inference.rwmh import make_cov_proposal
 from rsed.policy import RecurrentHistoryUniformPolicy

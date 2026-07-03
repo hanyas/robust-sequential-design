@@ -10,10 +10,10 @@ import jax.numpy as jnp
 from rsed.envs import create_pendulum_ssm
 from rsed.envs.types import SSM
 from rsed.inference import effective_sample_size
-from rsed.inference import systematic_resampling
 from rsed.inference import initialize_kalman_belief
 from rsed.inference import initialize_smc_belief
 from rsed.inference import resample_smc_belief
+from rsed.inference import systematic_resampling
 from rsed.inference import update_kalman_belief
 from rsed.inference import update_smc_belief
 from rsed.inference.rwmh import create_random_walk_kernel

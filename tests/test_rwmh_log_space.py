@@ -12,11 +12,13 @@ tolerances asserted here.
 from __future__ import annotations
 
 import jax
-import jax.numpy as jnp
 from jax import random
+import jax.numpy as jnp
 
-from rsed.envs import CartpoleLikelihood, LogNormalPrior
-from rsed.inference import create_log_random_walk_kernel, make_cov_proposal
+from rsed.envs import CartpoleLikelihood
+from rsed.envs import LogNormalPrior
+from rsed.inference import create_log_random_walk_kernel
+from rsed.inference import make_cov_proposal
 from rsed.types import SMCBelief
 
 

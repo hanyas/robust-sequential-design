@@ -11,10 +11,10 @@ import jax.numpy as jnp
 
 from rsed.envs import create_pendulum_ssm
 from rsed.inference import effective_sample_size
-from rsed.inference import prepend_tree
-from rsed.inference import systematic_resampling
 from rsed.inference import initialize_smc_belief
+from rsed.inference import prepend_tree
 from rsed.inference import resample_smc_belief
+from rsed.inference import systematic_resampling
 from rsed.inference import update_smc_belief
 from rsed.inference.mala import create_mala_kernel
 from rsed.policy import RecurrentHistoryUniformPolicy
