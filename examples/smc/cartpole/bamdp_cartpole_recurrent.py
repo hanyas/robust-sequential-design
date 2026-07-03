@@ -14,8 +14,8 @@ import matplotlib.pyplot as plt
 from rsed.bamdp.smc import score_climbing
 from rsed.bamdp.smc import smc_for_bamdp
 from rsed.envs import create_cartpole_bamdp
-from rsed.inference.rwmh import create_random_walk_kernel
-from rsed.inference.rwmh import make_log_cov_proposal
+from rsed.inference.rwmh import create_log_random_walk_kernel
+from rsed.inference.rwmh import make_cov_proposal
 from rsed.policy import GaussDecoder
 from rsed.policy import GruHistoryEncoder
 from rsed.policy import MultiHeadGaussDecoder
@@ -56,8 +56,8 @@ def main():
 
     args = p.parse_args()
 
-    kernel = create_random_walk_kernel(
-        proposal_fn=make_log_cov_proposal(scale=args.rwmh_scale),
+    kernel = create_log_random_walk_kernel(
+        proposal_fn=make_cov_proposal(scale=args.rwmh_scale),
         num_moves=args.rwmh_num_moves,
     )
     env = create_cartpole_bamdp(

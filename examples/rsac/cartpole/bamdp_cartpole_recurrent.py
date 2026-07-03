@@ -16,8 +16,8 @@ from rsed.bamdp import execute_policy
 from rsed.critic import QHead
 from rsed.critic import create_recurrent_history_critic_ensemble
 from rsed.envs import create_cartpole_bamdp
-from rsed.inference import create_random_walk_kernel
-from rsed.inference import make_log_cov_proposal
+from rsed.inference import create_log_random_walk_kernel
+from rsed.inference import make_cov_proposal
 from rsed.policy import MLP
 from rsed.policy import GruHistoryEncoder
 from rsed.policy import MultiHeadGaussDecoder
@@ -70,8 +70,8 @@ def main():
 
     args = p.parse_args()
 
-    kernel = create_random_walk_kernel(
-        proposal_fn=make_log_cov_proposal(scale=args.rwmh_scale),
+    kernel = create_log_random_walk_kernel(
+        proposal_fn=make_cov_proposal(scale=args.rwmh_scale),
         num_moves=args.rwmh_num_moves,
     )
     env = create_cartpole_bamdp(

@@ -11,10 +11,10 @@ from .belief import resample_smc_belief
 from .belief import update_kalman_belief
 from .belief import update_smc_belief
 from .mala import create_mala_kernel
+from .rwmh import create_log_random_walk_kernel
 from .rwmh import create_random_walk_kernel
 from .rwmh import make_cov_proposal
 from .rwmh import make_iso_proposal
-from .rwmh import make_log_cov_proposal
 from .utils import alpha_expectation
 from .utils import effective_sample_size
 from .utils import log_alpha_target
@@ -34,6 +34,7 @@ __all__ = [
     "alpha_expectation",
     "append_tree",
     "create_mala_kernel",
+    "create_log_random_walk_kernel",
     "create_random_walk_kernel",
     "effective_sample_size",
     "initialize_kalman_belief",
@@ -42,7 +43,6 @@ __all__ = [
     "log_path_likelihood",
     "make_cov_proposal",
     "make_iso_proposal",
-    "make_log_cov_proposal",
     "multinomial_resampling",
     "nominal_expectation",
     "nominal_kalman_belief",
