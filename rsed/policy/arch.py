@@ -12,7 +12,7 @@ from jax import Array
 import jax.numpy as jnp
 
 from rsed.envs.types import Normalizer
-from rsed.inference.utils import weighted_quantiles
+from rsed.inference.statistics import weighted_quantiles
 
 
 class MLP(nnx.Module):

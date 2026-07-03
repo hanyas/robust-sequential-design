@@ -11,7 +11,7 @@ from jax import Array
 import jax.numpy as jnp
 
 from rsed.critic.recurrent import QHead
-from rsed.inference.utils import nominal_log_weights_from_alpha
+from rsed.inference.tilting import nominal_log_weights_from_alpha
 from rsed.policy.arch import AttentionBeliefEncoder
 from rsed.types import SMCBelief
 

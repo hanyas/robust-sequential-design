@@ -15,9 +15,9 @@ from jax import random
 import jax.numpy as jnp
 import optax
 
-from rsed.inference.utils import effective_sample_size
-from rsed.inference.utils import normalize_log_weights
-from rsed.inference.utils import systematic_resampling
+from rsed.inference.weights import effective_sample_size
+from rsed.inference.weights import normalize_log_weights
+from rsed.inference.weights import systematic_resampling
 from rsed.policy import train_belief_gauss_policy
 from rsed.policy import train_pooled_history_gauss_policy
 from rsed.policy import train_recurrent_history_gauss_policy

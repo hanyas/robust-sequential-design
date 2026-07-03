@@ -13,9 +13,9 @@ from rsed.inference import systematic_resampling
 from rsed.inference import weighted_mean
 from rsed.inference import weighted_quantiles
 from rsed.inference import weighted_variance
-from rsed.inference.belief import initialize_smc_belief
-from rsed.inference.belief import resample_smc_belief
-from rsed.inference.belief import update_smc_belief
+from rsed.inference import initialize_smc_belief
+from rsed.inference import resample_smc_belief
+from rsed.inference import update_smc_belief
 from rsed.inference.rwmh import create_random_walk_kernel
 from rsed.inference.rwmh import make_cov_proposal
 from rsed.policy import RecurrentHistoryUniformPolicy

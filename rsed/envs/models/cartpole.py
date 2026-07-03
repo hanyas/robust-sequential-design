@@ -14,7 +14,7 @@ from distrax import Transformed
 from jax import Array
 import jax.numpy as jnp
 
-from rsed.inference.utils import systematic_resampling
+from rsed.inference.weights import systematic_resampling
 from rsed.types import Kernel
 
 _DESIGN_SHIFT = 0.0

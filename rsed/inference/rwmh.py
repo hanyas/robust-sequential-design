@@ -7,7 +7,7 @@ from jax import Array
 from jax import random
 import jax.numpy as jnp
 
-from rsed.inference.utils import log_alpha_target
+from rsed.inference.tilting import log_alpha_target
 from rsed.types import Kernel
 from rsed.types import Likelihood
 from rsed.types import Prior

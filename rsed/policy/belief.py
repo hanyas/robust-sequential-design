@@ -13,7 +13,7 @@ from jax import random
 import jax.numpy as jnp
 import optax
 
-from rsed.inference.utils import nominal_log_weights_from_alpha
+from rsed.inference.tilting import nominal_log_weights_from_alpha
 from rsed.policy.arch import AttentionBeliefEncoder
 from rsed.policy.arch import GaussDecoder
 from rsed.types import SMCBelief

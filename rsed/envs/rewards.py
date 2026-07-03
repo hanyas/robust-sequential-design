@@ -9,8 +9,8 @@ import jax
 from jax import Array
 import jax.numpy as jnp
 
-from rsed.inference.belief import nominal_kalman_belief
-from rsed.inference.utils import nominal_log_weights_from_alpha
+from rsed.inference.kalman import nominal_kalman_belief
+from rsed.inference.tilting import nominal_log_weights_from_alpha
 from rsed.types import BAMDPReward
 from rsed.types import KalmanBelief
 from rsed.types import Likelihood
@@ -149,7 +149,7 @@ def kalman_robust_info_gain_increment(
     Both expectations have closed forms when $b_t^\alpha$ is the alpha-tilted
     Gaussian posterior and $f = \mathcal{N}(\cdot; H\theta + h, R)$ is
     linear-Gaussian. The nominal posterior is recovered from the alpha-tilted
-    belief via :func:`rsed.inference.belief.nominal_kalman_belief`. Requires
+    belief via :func:`rsed.inference.kalman.nominal_kalman_belief`. Requires
     $\alpha \neq 1$.
 
     Args:

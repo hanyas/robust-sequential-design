@@ -5,12 +5,35 @@ from jax import Array
 from jax import random
 import jax.numpy as jnp
 
-from rsed.inference.utils import gaussian_log_prob
-from rsed.inference.utils import log_alpha_target
+from rsed.inference.tilting import log_alpha_target
 from rsed.types import Kernel
 from rsed.types import Likelihood
 from rsed.types import Prior
 from rsed.types import SMCBelief
+
+
+def gaussian_log_prob(x: Array, mean: Array, step_size: float) -> Array:
+    """Isotropic Gaussian log-density with standard deviation ``step_size``.
+
+    Used for the forward/reverse proposal terms of the MALA acceptance
+    ratio.
+
+    Args:
+        x: Array
+            Evaluation point, shape (..., dim).
+        mean: Array
+            Mean, shape (..., dim).
+        step_size: float
+            Standard deviation shared by all dimensions.
+
+    Returns:
+        Array
+            Log-density, shape (...).
+    """
+    dim = x.shape[-1]
+    variance = step_size**2
+    quadratic = jnp.sum(jnp.square(x - mean), axis=-1) / variance
+    return -0.5 * (quadratic + dim * jnp.log(2.0 * jnp.pi * variance))
 
 
 class MALAKernel:

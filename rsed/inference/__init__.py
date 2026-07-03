@@ -4,28 +4,29 @@ from rsed.types import HistoryInfo
 from rsed.utils import append_tree
 from rsed.utils import prepend_tree
 
-from .belief import initialize_kalman_belief
-from .belief import initialize_smc_belief
-from .belief import nominal_kalman_belief
-from .belief import resample_smc_belief
-from .belief import update_kalman_belief
-from .belief import update_smc_belief
+from .ibis import initialize_smc_belief
+from .ibis import resample_smc_belief
+from .ibis import update_smc_belief
+from .kalman import initialize_kalman_belief
+from .kalman import nominal_kalman_belief
+from .kalman import update_kalman_belief
 from .mala import create_mala_kernel
 from .rwmh import create_log_random_walk_kernel
 from .rwmh import create_random_walk_kernel
 from .rwmh import make_cov_proposal
 from .rwmh import make_iso_proposal
-from .utils import alpha_expectation
-from .utils import effective_sample_size
-from .utils import log_alpha_target
-from .utils import log_path_likelihood
-from .utils import multinomial_resampling
-from .utils import nominal_expectation
-from .utils import nominal_log_weights_from_alpha
-from .utils import systematic_resampling
-from .utils import weighted_mean
-from .utils import weighted_quantiles
-from .utils import weighted_variance
+from .statistics import weighted_mean
+from .statistics import weighted_quantiles
+from .statistics import weighted_variance
+from .tilting import alpha_expectation
+from .tilting import log_alpha_target
+from .tilting import log_path_likelihood
+from .tilting import nominal_expectation
+from .tilting import nominal_log_weights_from_alpha
+from .weights import effective_sample_size
+from .weights import multinomial_resampling
+from .weights import normalize_log_weights
+from .weights import systematic_resampling
 
 __all__ = [
     "BeliefInfo",
@@ -33,8 +34,8 @@ __all__ = [
     "Cache",
     "alpha_expectation",
     "append_tree",
-    "create_mala_kernel",
     "create_log_random_walk_kernel",
+    "create_mala_kernel",
     "create_random_walk_kernel",
     "effective_sample_size",
     "initialize_kalman_belief",
@@ -47,6 +48,7 @@ __all__ = [
     "nominal_expectation",
     "nominal_kalman_belief",
     "nominal_log_weights_from_alpha",
+    "normalize_log_weights",
     "prepend_tree",
     "resample_smc_belief",
     "systematic_resampling",

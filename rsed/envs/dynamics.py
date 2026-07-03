@@ -11,15 +11,15 @@ from jax import Array
 from jax import random
 import jax.numpy as jnp
 
-from rsed.inference.belief import initialize_kalman_belief
-from rsed.inference.belief import initialize_smc_belief
-from rsed.inference.belief import nominal_kalman_belief
-from rsed.inference.belief import resample_smc_belief
-from rsed.inference.belief import update_kalman_belief
-from rsed.inference.belief import update_smc_belief
-from rsed.inference.utils import effective_sample_size
-from rsed.inference.utils import nominal_log_weights_from_alpha
-from rsed.inference.utils import systematic_resampling
+from rsed.inference.ibis import initialize_smc_belief
+from rsed.inference.ibis import resample_smc_belief
+from rsed.inference.ibis import update_smc_belief
+from rsed.inference.kalman import initialize_kalman_belief
+from rsed.inference.kalman import nominal_kalman_belief
+from rsed.inference.kalman import update_kalman_belief
+from rsed.inference.tilting import nominal_log_weights_from_alpha
+from rsed.inference.weights import effective_sample_size
+from rsed.inference.weights import systematic_resampling
 from rsed.types import BeliefInfo
 from rsed.types import GaussianLikelihood
 from rsed.types import KalmanBelief

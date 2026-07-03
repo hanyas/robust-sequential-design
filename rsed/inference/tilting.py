@@ -1,13 +1,20 @@
+"""
+The alpha-tilting machinery: the tempered posterior target and the
+de-tilting identity that recovers nominal quantities from a single
+alpha-tilted particle cloud.
+"""
+
 from __future__ import annotations
 
 import jax
 from jax import Array
-from jax import random
 import jax.numpy as jnp
 
+from rsed.inference.weights import normalize_log_weights
 from rsed.types import Likelihood
 from rsed.types import Prior
 from rsed.types import SMCBelief
+
 
 
 def log_path_likelihood(
@@ -106,61 +113,6 @@ def log_alpha_target(
     return log_prior + alpha * log_lik, log_lik, log_prior
 
 
-def gaussian_log_prob(x: Array, mean: Array, step_size: float) -> Array:
-    """Isotropic Gaussian log-density with standard deviation ``step_size``.
-
-    Used for the forward/reverse proposal terms of the MALA acceptance
-    ratio.
-
-    Args:
-        x: Array
-            Evaluation point, shape (..., dim).
-        mean: Array
-            Mean, shape (..., dim).
-        step_size: float
-            Standard deviation shared by all dimensions.
-
-    Returns:
-        Array
-            Log-density, shape (...).
-    """
-    dim = x.shape[-1]
-    variance = step_size**2
-    quadratic = jnp.sum(jnp.square(x - mean), axis=-1) / variance
-    return -0.5 * (quadratic + dim * jnp.log(2.0 * jnp.pi * variance))
-
-
-def normalize_log_weights(log_weights: Array) -> tuple[Array, Array]:
-    """Normalise log-weights and return both log and linear forms.
-
-    Args:
-        log_weights: Array
-            Unnormalised log-weights, shape (..., M).
-
-    Returns:
-        tuple[Array, Array]
-            ``(log_weights, weights)`` normalised along the last axis.
-    """
-    log_norm = jax.nn.logsumexp(log_weights, axis=-1, keepdims=True)
-    normalized = log_weights - log_norm
-    return normalized, jnp.exp(normalized)
-
-
-def effective_sample_size(log_weights: Array) -> Array:
-    """Kish effective sample size of a set of log-weights.
-
-    Args:
-        log_weights: Array
-            Unnormalised log-weights, shape (..., M).
-
-    Returns:
-        Array
-            ESS in [1, M], shape (...).
-    """
-    weights = jnp.exp(log_weights - jax.nn.logsumexp(log_weights, axis=-1, keepdims=True))
-    return 1.0 / jnp.sum(jnp.square(weights), axis=-1)
-
-
 def nominal_log_weights_from_alpha(
     belief: SMCBelief,
     alpha: float,
@@ -186,121 +138,6 @@ def nominal_log_weights_from_alpha(
     """
     raw_log_weights = belief.log_weights + (1.0 - alpha) * belief.cumulative_loglik
     return normalize_log_weights(raw_log_weights)
-
-
-def systematic_resampling(rng_key: Array, weights: Array) -> Array:
-    """Systematic resampling: one uniform, stratified inverse-CDF lookups.
-
-    Args:
-        rng_key: Array
-            Random key.
-        weights: Array
-            Normalised weights, shape (M,).
-
-    Returns:
-        Array
-            Ancestor indices, shape (M,).
-    """
-    num_particles = weights.shape[0]
-    u = random.uniform(rng_key, ())
-    cumsum = jnp.cumsum(weights)
-    grid = (jnp.arange(num_particles, dtype=weights.dtype) + u) / num_particles
-    indices = jnp.searchsorted(cumsum, grid, side="right")
-    return jnp.clip(indices, 0, num_particles - 1).astype(jnp.int32)
-
-
-def multinomial_resampling(rng_key: Array, weights: Array) -> Array:
-    """Multinomial resampling: i.i.d. categorical draws from the weights.
-
-    Args:
-        rng_key: Array
-            Random key.
-        weights: Array
-            Normalised weights, shape (M,).
-
-    Returns:
-        Array
-            Ancestor indices, shape (M,).
-    """
-    num_particles = weights.shape[0]
-    return random.choice(
-        key=rng_key,
-        a=jnp.arange(num_particles, dtype=jnp.int32),
-        shape=(num_particles,),
-        p=weights,
-    )
-
-
-def weighted_mean(values: Array, weights: Array) -> Array:
-    """Weighted mean over the particle axis.
-
-    Args:
-        values: Array
-            Particle values, shape (..., M, D).
-        weights: Array
-            Normalised weights, shape (..., M).
-
-    Returns:
-        Array
-            Mean, shape (..., D).
-    """
-    return jnp.einsum("...m,...md->...d", weights, values)
-
-
-def weighted_variance(values: Array, weights: Array) -> Array:
-    """Weighted per-dimension variance over the particle axis.
-
-    Args:
-        values: Array
-            Particle values, shape (..., M, D).
-        weights: Array
-            Normalised weights, shape (..., M).
-
-    Returns:
-        Array
-            Variance, shape (..., D).
-    """
-    mean = weighted_mean(values, weights)
-    centered = values - mean[..., None, :]
-    return jnp.einsum("...m,...md->...d", weights, jnp.square(centered))
-
-
-def _weighted_quantiles_1d(values: Array, weights: Array, probs: Array) -> Array:
-    order = jnp.argsort(values)
-    sorted_values = values[order]
-    sorted_weights = weights[order]
-    cdf = jnp.cumsum(sorted_weights)
-    cdf = cdf / jnp.maximum(cdf[-1], 1e-12)
-    return jnp.interp(probs, cdf, sorted_values)
-
-
-def weighted_quantiles(values: Array, weights: Array, probs: Array) -> Array:
-    """Weighted per-dimension quantiles via the empirical CDF.
-
-    Args:
-        values: Array
-            Particle values, shape (..., M, D).
-        weights: Array
-            Normalised weights, shape (..., M).
-        probs: Array
-            Quantile levels in [0, 1], shape (Q,).
-
-    Returns:
-        Array
-            Quantiles, shape (..., D, Q).
-    """
-    batch_shape = values.shape[:-2]
-    num_dims = values.shape[-1]
-
-    flat_values = values.reshape((-1, values.shape[-2], num_dims))
-    flat_weights = weights.reshape((-1, weights.shape[-1]))
-
-    def per_batch(v: Array, w: Array) -> Array:
-        # v: (M, P), w: (M,)  ->  (P, Q): per-dim quantiles stacked along axis 0.
-        return jax.vmap(_weighted_quantiles_1d, in_axes=(1, None, None))(v, w, probs)
-
-    flat_quants = jax.vmap(per_batch)(flat_values, flat_weights)
-    return flat_quants.reshape(batch_shape + (num_dims, probs.shape[0]))
 
 
 def _particle_expectation(weights: Array, values: Array) -> Array:
