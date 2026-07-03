@@ -16,55 +16,19 @@ from jax.scipy.special import logsumexp
 import numpy as np
 import optax
 
-from rsed.arch import EntropyMult
 from rsed.buffer import EpisodeBatch
 from rsed.buffer import EpisodeBuffer
 from rsed.critic import Critic
+from rsed.mdp._rsac_core import exp_transform
+from rsed.mdp._rsac_core import init_entropy_state
+from rsed.mdp._rsac_core import masked_mean
+from rsed.mdp._rsac_core import soft_value
+from rsed.mdp._rsac_core import update_entropy
+from rsed.mdp._rsac_core import update_target
 from rsed.policy import Policy
 from rsed.types import Dynamics
 from rsed.types import MDPReward
 from rsed.utils import prepend_tree
-
-
-def exp_transform(v: Array, risk_param: float) -> Array:
-    """Apply the exponential utility transform ``T_eta``.
-
-    In float32 the underlying ``expm1(risk_param * v)`` overflows once
-    ``risk_param * v`` exceeds roughly 88; keep risk-scaled values
-    inside that envelope.
-
-    Args:
-        v: Array
-            Input values.
-        risk_param: float
-            Risk parameter. ``0`` returns ``v`` unchanged.
-
-    Returns:
-        Array
-            Transformed values, same shape as ``v``.
-    """
-    if risk_param == 0.0:
-        return v
-    return jnp.expm1(risk_param * v) / risk_param
-
-
-def soft_value(Y: Array, risk_param: float) -> Array:
-    """Sample estimate of the soft value ``V`` from per-sample surrogates.
-
-    Args:
-        Y: Array
-            Per-sample surrogate values, shape ``(M, ...)``.
-        risk_param: float
-            Risk parameter.
-
-    Returns:
-        Array
-            Soft value estimate, shape ``(...)``.
-    """
-    M = Y.shape[0]
-    if risk_param == 0.0:
-        return jnp.mean(Y, axis=0)
-    return (logsumexp(risk_param * Y, axis=0) - jnp.log(M)) / risk_param
 
 
 @partial(
@@ -144,29 +108,6 @@ def execute_policy(
         "designs": jnp.swapaxes(all_designs, 0, 1),
         "rewards": jnp.swapaxes(all_rewards, 0, 1),
     }
-
-
-def masked_mean(x: Array, mask: Array) -> Array:
-    """Masked mean with broadcasting over leading axes.
-
-    Args:
-        x: Array
-            Values to average. May carry additional leading axes beyond
-            ``mask``.
-        mask: Array
-            Binary mask of shape ``(T, N)``. ``1.0`` on training positions,
-            ``0.0`` on burn-in.
-
-    Returns:
-        Array
-            Scalar masked mean.
-    """
-    mask_b = jnp.broadcast_to(
-        mask.reshape((1,) * (x.ndim - mask.ndim) + mask.shape),
-        x.shape,
-    )
-    denom = jnp.maximum(jnp.sum(mask_b), 1.0)
-    return jnp.sum(x * mask_b) / denom
 
 
 @partial(
@@ -435,99 +376,6 @@ def update_policy(
     return loss, log_prob_mean
 
 
-def entropy_loss(
-    entropy_mult: EntropyMult,
-    entropy_target: Array,
-    log_prob: Array,
-) -> Array:
-    """SAC v2 dual loss for the entropy multiplier (rlkit form).
-
-    Minimises ``−log entropy_mult · sg(log_prob + entropy_target)`` in
-    log-space. Gradient w.r.t. ``log entropy_mult`` is constant in the
-    multiplier itself, which keeps updates well-scaled when the
-    multiplier drifts; both ``log_prob`` and ``entropy_target`` are
-    treated as constants via ``stop_gradient``.
-
-    Args:
-        entropy_mult: EntropyMult
-            Entropy-multiplier module holding ``log_value``.
-        entropy_target: Array
-            Target design log-probability (scalar).
-        log_prob: Array
-            Mean log-probability of freshly sampled designs (scalar).
-
-    Returns:
-        Array
-            Scalar dual loss.
-    """
-    return -entropy_mult.log_value.value * jax.lax.stop_gradient(log_prob + entropy_target)
-
-
-@nnx.jit
-def update_entropy(
-    entropy_mult: EntropyMult,
-    entropy_opt: nnx.Optimizer,
-    entropy_target: Array,
-    log_prob: Array,
-) -> Array:
-    """One Adam step on ``log entropy_mult`` against the SAC v2 dual loss.
-
-    ``entropy_target`` is passed as a JAX scalar so its value can change
-    per epoch (annealing) without triggering a recompile.
-
-    Args:
-        entropy_mult: EntropyMult
-            Entropy-multiplier module, mutated in place.
-        entropy_opt: nnx.Optimizer
-            Optimizer wrapping ``entropy_mult``.
-        entropy_target: Array
-            Target design log-probability (scalar).
-        log_prob: Array
-            Mean log-probability of freshly sampled designs (scalar).
-
-    Returns:
-        Array
-            Scalar dual loss.
-    """
-
-    def _loss(m):
-        return entropy_loss(
-            entropy_mult=m,
-            entropy_target=entropy_target,
-            log_prob=log_prob,
-        )
-
-    loss, grads = nnx.value_and_grad(_loss)(entropy_mult)
-    entropy_opt.update(entropy_mult, grads)
-    return loss
-
-
-@partial(nnx.jit, static_argnames=("polyak_lr",))
-def update_target(
-    targets: Critic,
-    critics: Critic,
-    polyak_lr: float,
-) -> None:
-    """In-place Polyak averaging of the target critic.
-
-    Args:
-        targets: Critic
-            Target ensemble, mutated in place.
-        critics: Critic
-            Online ensemble providing the new parameter values.
-        polyak_lr: float
-            Soft-update step.
-    """
-    t_params = nnx.state(targets, nnx.Param)
-    o_params = nnx.state(critics, nnx.Param)
-    new_params = jax.tree.map(
-        lambda o, t: polyak_lr * o + (1.0 - polyak_lr) * t,
-        o_params,
-        t_params,
-    )
-    nnx.update(targets, new_params)
-
-
 def actor_critic(
     rng_key: Array,
     risk_param: float,
@@ -643,9 +491,11 @@ def actor_critic(
     obs_dim = dynamics.obs_dim
     design_dim = dynamics.design_dim
 
-    entropy_mult = EntropyMult(init_value=entropy_mult)
-    entropy_target = jnp.asarray(-design_dim, jnp.float32)
-    entropy_opt = nnx.Optimizer(entropy_mult, optax.adam(entropy_lr), wrt=nnx.Param) if entropy_lr is not None else None
+    entropy_mult, entropy_target, entropy_opt = init_entropy_state(
+        init_value=entropy_mult,
+        entropy_lr=entropy_lr,
+        design_dim=design_dim,
+    )
 
     buffer = EpisodeBuffer(
         obs_dim=obs_dim,
