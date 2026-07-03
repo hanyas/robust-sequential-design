@@ -19,8 +19,8 @@ from rsed.inference.rwmh import make_cov_proposal
 from rsed.policy import AttentionBeliefEncoder
 from rsed.policy import BeliefGaussPolicy
 from rsed.policy import GaussDecoder
+from rsed.policy import MultiHeadGaussDecoder
 from rsed.policy import Tanh
-from rsed.policy.arch import MultiHeadGaussDecoder
 
 # jax.config.update("jax_enable_x64", True)
 

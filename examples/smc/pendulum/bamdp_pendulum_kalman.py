@@ -17,9 +17,9 @@ from rsed.bamdp.smc import smc_for_bamdp
 from rsed.envs import create_pendulum_kalman_bamdp
 from rsed.policy import GaussDecoder
 from rsed.policy import GruHistoryEncoder
+from rsed.policy import MultiHeadGaussDecoder
 from rsed.policy import RecurrentHistoryGaussPolicy
 from rsed.policy import Tanh
-from rsed.policy.arch import MultiHeadGaussDecoder
 
 # jax.config.update("jax_enable_x64", True)
 

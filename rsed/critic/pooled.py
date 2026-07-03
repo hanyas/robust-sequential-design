@@ -11,7 +11,7 @@ from jax import Array
 import jax.numpy as jnp
 
 from rsed.critic.recurrent import QHead
-from rsed.policy.arch import PooledHistoryEncoder
+from rsed.arch import PooledHistoryEncoder
 
 
 class PooledHistoryCriticEnsemble(nnx.Module):

@@ -19,7 +19,7 @@ import optax
 from rsed.buffer import EpisodeBatch
 from rsed.buffer import EpisodeBuffer
 from rsed.critic import Critic
-from rsed.policy import EntropyMult
+from rsed.arch import EntropyMult
 from rsed.policy import Policy
 from rsed.types import Dynamics
 from rsed.types import MDPReward

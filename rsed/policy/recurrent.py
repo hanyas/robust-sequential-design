@@ -14,8 +14,8 @@ from jax import random
 import jax.numpy as jnp
 import optax
 
-from rsed.policy.arch import GaussDecoder
-from rsed.policy.arch import GruHistoryEncoder
+from rsed.arch import GruHistoryEncoder
+from rsed.policy.decoder import GaussDecoder
 
 
 class RecurrentHistoryGaussPolicy(nnx.Module):

@@ -14,7 +14,7 @@ import jax.numpy as jnp
 from jax.scipy.special import logsumexp
 import optax
 
-from rsed.policy import EntropyMult
+from rsed.arch import EntropyMult
 
 
 def exp_transform(v: Array, risk_param: float) -> Array:

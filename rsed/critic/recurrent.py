@@ -11,8 +11,8 @@ import jax
 from jax import Array
 import jax.numpy as jnp
 
-from rsed.policy.arch import MLP
-from rsed.policy.arch import GruHistoryEncoder
+from rsed.arch import GruHistoryEncoder
+from rsed.arch import MLP
 
 
 class QHead(nnx.Module):

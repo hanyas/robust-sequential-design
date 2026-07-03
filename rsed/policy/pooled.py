@@ -13,8 +13,8 @@ from jax import random
 import jax.numpy as jnp
 import optax
 
-from rsed.policy.arch import GaussDecoder
-from rsed.policy.arch import PooledHistoryEncoder
+from rsed.arch import PooledHistoryEncoder
+from rsed.policy.decoder import GaussDecoder
 
 
 class PooledHistoryGaussPolicy(nnx.Module):
