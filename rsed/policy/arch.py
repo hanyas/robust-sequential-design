@@ -462,12 +462,14 @@ class SetAttentionBlock(nnx.Module):
             rngs=rngs,
         )
         self.norm2 = nnx.LayerNorm(hidden_dim, rngs=rngs)
-        self.ff = nnx.Linear(hidden_dim, hidden_dim, rngs=rngs)
+        mlp_dim = 4 * hidden_dim
+        self.ff1 = nnx.Linear(hidden_dim, mlp_dim, rngs=rngs)
+        self.ff2 = nnx.Linear(mlp_dim, hidden_dim, rngs=rngs)
 
     def __call__(self, x: Array, mask: Array | None = None) -> Array:
         normed = self.norm1(x)
         x = x + self.attention(normed, mask=mask)
-        x = x + nnx.relu(self.ff(self.norm2(x)))
+        x = x + self.ff2(nnx.relu(self.ff1(self.norm2(x))))
         return x
 
 
