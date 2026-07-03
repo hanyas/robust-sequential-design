@@ -205,6 +205,7 @@ class SMCBeliefDynamics(NamedTuple):
                 rng_key=resample_key,
                 belief=current,
                 resample_fn=self.resample_fn,
+                ess_threshold=self.ess_threshold,
             )
             return self.kernel.apply(
                 rng_key=move_key,
