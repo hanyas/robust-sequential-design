@@ -526,7 +526,7 @@ def update_target(
 
 def actor_critic(
     rng_key: Array,
-    alpha: float,
+    risk_param: float,
     policy: Policy,
     critics: Critic,
     targets: Critic,
@@ -569,9 +569,11 @@ def actor_critic(
     Args:
         rng_key: Array
             Random key.
-        alpha: float
-            Risk sensitivity (the ``T_eta`` risk parameter, used directly).
-            ``0`` is risk-neutral; negative is risk-averse.
+        risk_param: float
+            Risk parameter ``eta`` of the exponential utility ``T_eta``,
+            used directly. ``0`` is risk-neutral; negative is
+            risk-averse. Unlike the BA-MDP trainer, no Sibson ``alpha``
+            conversion is applied.
         policy: Policy
             Recurrent Gaussian policy, mutated in place.
         critics: Critic
@@ -631,8 +633,6 @@ def actor_critic(
         Policy
             The trained online policy.
     """
-    risk_param = alpha
-
     policy_opt = nnx.Optimizer(policy, optax.adam(policy_lr), wrt=nnx.Param)
     critic_opt = nnx.Optimizer(critics, optax.adam(critic_lr), wrt=nnx.Param)
 

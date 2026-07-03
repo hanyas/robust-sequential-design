@@ -54,7 +54,7 @@ def main():
     p.add_argument("--num-sim-envs", type=int, default=32)
     p.add_argument("--num-time-steps", type=int, default=100)
 
-    p.add_argument("--alpha", type=float, default=0.01)
+    p.add_argument("--risk-param", type=float, default=0.01)
     p.add_argument("--discount", type=float, default=0.99)
 
     p.add_argument("--num-epochs", type=int, default=100)
@@ -149,11 +149,11 @@ def main():
         )
         returns = results["rewards"].sum(axis=1)
         N = returns.shape[0]
-        J_alpha = (logsumexp(args.alpha * returns) - jnp.log(N)) / args.alpha
+        J_eta = (logsumexp(args.risk_param * returns) - jnp.log(N)) / args.risk_param
         base_entropy = policy.entropy()
         print(
             f"Epoch {epoch:3d} | "
-            f"J_alpha={float(J_alpha):.3f} | "
+            f"J_eta={float(J_eta):.3f} | "
             f"mean_R={float(jnp.mean(returns)):.3f} | "
             f"min_R={float(jnp.min(returns)):.3f} | "
             f"max_R={float(jnp.max(returns)):.3f} | "
@@ -163,7 +163,7 @@ def main():
     rng_key, sub_key = random.split(rng_key)
     policy = actor_critic(
         rng_key=sub_key,
-        alpha=args.alpha,
+        risk_param=args.risk_param,
         policy=policy,
         critics=critics,
         targets=targets,
