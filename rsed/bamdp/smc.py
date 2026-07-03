@@ -35,7 +35,6 @@ from rsed.types import Cache
 from rsed.types import History
 from rsed.types import HistoryInfo
 from rsed.types import Particles
-from rsed.types import PRNGKey
 from rsed.types import SMCBelief
 from rsed.utils import append_tree
 from rsed.utils import prepend_tree
@@ -43,7 +42,7 @@ from rsed.utils import tree_take
 
 
 def resample_history(
-    rng_key: PRNGKey,
+    rng_key: Array,
     history: History,
     resample_fn: Callable,
     ess_threshold: float = 0.75,
@@ -51,7 +50,7 @@ def resample_history(
     """Adaptively resample history particles when ESS drops below threshold.
 
     Args:
-        rng_key: PRNGKey
+        rng_key: Array
             Random key.
         history: History
             Current history particle cloud.
@@ -91,7 +90,7 @@ def resample_history(
 
 
 def smc_step(
-    rng_key: PRNGKey,
+    rng_key: Array,
     history: History,
     belief: SMCBelief,
     cache: Cache,
@@ -115,25 +114,25 @@ def smc_step(
     ``logsumexp(history.log_weights) == 0`` by invariant.
 
     Args:
-        rng_key: PRNGKey
+        rng_key: Array
             Random key.
         history: History
             Current history particle cloud.
-        cache: Cache
-            Accumulated observation/design history buffers.
         belief: SMCBelief
             Per-history-particle beliefs.
-        dynamics: BeliefDynamics
-            Belief-conditioned transition; ``dynamics.sample`` advances the
-            state and ``dynamics.update_belief`` performs the IBIS step.
-        policy: RecurrentHistoryPolicy
-            Recurrent design policy.
-        reward_fn: BAMDPReward
-            ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t^alpha``.
+        cache: Cache
+            Accumulated observation/design history buffers.
         alpha: float
             Robustness parameter in (0, 1). The per-step log-potential
             is ``log Psi_t = risk_param * g_t^alpha`` with
             ``risk_param = (alpha - 1) / alpha``.
+        policy: RecurrentHistoryPolicy
+            Recurrent design policy.
+        dynamics: BeliefDynamics
+            Belief-conditioned transition; ``dynamics.sample`` advances the
+            state and ``dynamics.update_belief`` performs the IBIS step.
+        reward_fn: BAMDPReward
+            ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t^alpha``.
         slew_rate: float
             Penalty on design changes.
         entropy_mult: float
@@ -144,11 +143,11 @@ def smc_step(
             ESS threshold for history resampling. ``0.0`` disables resampling.
         resample_fn: Callable
             Resampling function for history particles.
-        time_index: int
-            Current time step (1-indexed for the kernel).
         stochastic: bool
             If True, sample designs from the policy; otherwise use the
             deterministic mean.
+        time_index: int
+            Current time step (1-indexed for the kernel).
 
     Returns:
         tuple[History, Cache, SMCBelief, Array, HistoryInfo, BeliefInfo]
@@ -265,7 +264,7 @@ def smc_step(
     ),
 )
 def smc_for_bamdp(
-    rng_key: PRNGKey,
+    rng_key: Array,
     num_time_steps: int,
     num_particles: int,
     alpha: float,
@@ -288,21 +287,21 @@ def smc_for_bamdp(
     ``ess_threshold=0.0`` (to disable outer resampling), and ``slew_rate=0.0``.
 
     Args:
-        rng_key: PRNGKey
+        rng_key: Array
             Random key.
+        num_time_steps: int
+            Number of experimental steps T.
+        num_particles: int
+            Number of history particles N.
+        alpha: float
+            Robustness parameter in (0, 1).
+        policy: RecurrentHistoryPolicy
+            Recurrent design policy (frozen during the sweep).
         dynamics: BeliefDynamics
             Belief-conditioned transition object (``sample`` /
             ``init_belief`` / ``update_belief``).
         reward_fn: BAMDPReward
             ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t^alpha``.
-        alpha: float
-            Robustness parameter in (0, 1).
-        num_time_steps: int
-            Number of experimental steps T.
-        num_particles: int
-            Number of history particles N.
-        policy: RecurrentHistoryPolicy
-            Recurrent design policy (frozen during the sweep).
         slew_rate: float
             Penalty on design changes.
         entropy_mult: float
@@ -404,7 +403,7 @@ def smc_for_bamdp(
 
 @partial(nnx.jit, static_argnames=("resample", "resample_fn"))
 def backward_tracing(
-    rng_key: PRNGKey,
+    rng_key: Array,
     history: History,
     beliefs: SMCBelief,
     resample: bool = True,
@@ -413,7 +412,7 @@ def backward_tracing(
     """Genealogy tracking to recover smoothed trajectories and beliefs.
 
     Args:
-        rng_key: PRNGKey
+        rng_key: Array
             Random key (used when resample=True).
         history: History
             Output of smc_for_bamdp (time-major), shape (T+1, N, ...).
@@ -464,15 +463,13 @@ def backward_tracing(
         jax.tree.map(lambda x: x[:-1], beliefs),
         traced_indices_inner,
     )
-    traced_indices = jnp.concatenate(
-        [traced_indices_inner, ancestor[None, :]], axis=0
-    )
+    traced_indices = jnp.concatenate([traced_indices_inner, ancestor[None, :]], axis=0)
 
     return traced_particles, traced_beliefs, traced_indices
 
 
 def score_climbing(
-    rng_key: PRNGKey,
+    rng_key: Array,
     num_time_steps: int,
     num_particles: int,
     alpha: float,
@@ -495,32 +492,32 @@ def score_climbing(
     returned for convenience.
 
     Args:
-        rng_key: PRNGKey
+        rng_key: Array
             Random key.
-        dynamics: BeliefDynamics
-            Belief-conditioned transition object.
-        reward_fn: BAMDPReward
-            ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t^alpha``.
-        alpha: float
-            Robustness parameter in (0, 1).
         num_time_steps: int
             Number of experimental steps T.
         num_particles: int
             Number of history particles N.
+        alpha: float
+            Robustness parameter in (0, 1).
         policy: RecurrentHistoryPolicy
             Recurrent policy, updated in place.
+        dynamics: BeliefDynamics
+            Belief-conditioned transition object.
+        reward_fn: BAMDPReward
+            ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t^alpha``.
         slew_rate: float
             Penalty on design changes $\|\xi_t - \xi_{t-1}\|^2$.
         num_epochs: int
             Number of E-M iterations.
         batch_size: int
             Mini-batch size for M-step gradient updates.
+        entropy_mult: float
+            Per-step entropy bonus weight passed to the E-step SMC sweep.
         learning_rate: float
             Adam learning rate used for the M-step.
         grad_clip: float
             Global L2 gradient-norm clip applied before the Adam update.
-        entropy_mult: float
-            Per-step entropy bonus weight passed to the E-step SMC sweep.
         ess_threshold: float
             ESS threshold for resampling.
         resample_fn: Callable

@@ -89,6 +89,19 @@ def quadratic_reward(
 
     Wraps the current state angle into $[0, 2\pi)$ before penalising
     deviation from ``goal``.
+
+    Args:
+        goal: Array
+            Target state, shape (obs_dim,).
+        goal_cost: Array
+            Per-dimension weights on the squared state deviation.
+        design_cost: Array
+            Per-dimension weights on the squared design magnitude.
+
+    Returns:
+        MDPReward
+            ``reward_fn(observation, design) -> reward`` batched over the
+            leading axis.
     """
 
     @partial(jax.vmap, in_axes=(0, 0))
@@ -110,6 +123,15 @@ def robust_info_gain_reward(likelihood: Likelihood) -> BAMDPReward:
 
     Closes over ``likelihood`` only; ``alpha`` is supplied at call time
     so the same reward closure can be reused across robustness levels.
+
+    Args:
+        likelihood: Likelihood
+            Observation likelihood evaluated per belief particle.
+
+    Returns:
+        BAMDPReward
+            ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t^alpha``
+            batched over the leading axis.
     """
 
     @partial(jax.vmap, in_axes=(None, 0, 0, 0, 0))
@@ -166,6 +188,10 @@ def kalman_info_gain_increment(
             Previous observation $x_t$.
         design: Array
             Design $\xi_t$ applied at the current step.
+
+    Returns:
+        Array
+            Scalar info-gain increment $g_t$.
     """
     H, h, R = likelihood.statistics(observation, design)
     d = next_observation.shape[-1]
@@ -192,6 +218,16 @@ def kalman_info_gain_reward(likelihood: Likelihood) -> BAMDPReward:
 
     The ``alpha`` argument required by the :data:`BAMDPReward` signature is
     ignored; the belief is assumed to be the nominal Gaussian posterior.
+
+    Args:
+        likelihood: Likelihood
+            Linear-Gaussian likelihood exposing
+            ``statistics(observation, design) -> (H, h, R)``.
+
+    Returns:
+        BAMDPReward
+            ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t``
+            batched over the leading axis.
     """
 
     @partial(jax.vmap, in_axes=(None, 0, 0, 0, 0))
@@ -241,10 +277,10 @@ def kalman_robust_info_gain_increment(
     Args:
         alpha: float
             Robustness parameter.
-        likelihood: GaussianLikelihood
+        likelihood: Likelihood
             Linear-Gaussian likelihood exposing
             ``statistics(observation, design) -> (H, h, R)``.
-        prior: KalmanBelief
+        prior: Prior
             Gaussian prior with ``mean`` and ``cov`` attributes.
         belief: KalmanBelief
             Alpha-tilted Gaussian posterior.
@@ -254,6 +290,10 @@ def kalman_robust_info_gain_increment(
             Previous observation $x_t$.
         design: Array
             Design $\xi_t$ applied at the current step.
+
+    Returns:
+        Array
+            Scalar robust info-gain increment $g_t^\alpha$.
     """
     H, h, R = likelihood.statistics(observation, design)
     d = next_observation.shape[-1]
@@ -290,7 +330,23 @@ def kalman_robust_info_gain_reward(
     prior: Prior,
 ) -> BAMDPReward:
     r"""Robust closed-form one-step info-gain increment $g_t^\alpha$ for the
-    linear-Gaussian case. ``alpha`` is supplied at call time."""
+    linear-Gaussian case.
+
+    ``alpha`` is supplied at call time so the same reward closure can be
+    reused across robustness levels.
+
+    Args:
+        likelihood: Likelihood
+            Linear-Gaussian likelihood exposing
+            ``statistics(observation, design) -> (H, h, R)``.
+        prior: Prior
+            Gaussian prior with ``mean`` and ``cov`` attributes.
+
+    Returns:
+        BAMDPReward
+            ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t^alpha``
+            batched over the leading axis.
+    """
 
     @partial(jax.vmap, in_axes=(None, 0, 0, 0, 0))
     def _vmapped_fn(

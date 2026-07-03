@@ -13,8 +13,6 @@ from jax import random
 import jax.numpy as jnp
 import optax
 
-from rsed.types import History
-from rsed.types import Particles
 from rsed.inference.utils import effective_sample_size
 from rsed.inference.utils import normalize_log_weights
 from rsed.inference.utils import systematic_resampling
@@ -22,15 +20,16 @@ from rsed.policy import RecurrentHistoryGaussPolicy
 from rsed.policy import train_recurrent_history_gauss_policy
 from rsed.policy.utils import batch_data
 from rsed.types import Dynamics
+from rsed.types import History
 from rsed.types import MDPReward
-from rsed.types import PRNGKey
+from rsed.types import Particles
 from rsed.utils import append_tree
 from rsed.utils import prepend_tree
 from rsed.utils import tree_take
 
 
 def resample_history(
-    rng_key: PRNGKey,
+    rng_key: Array,
     history: History,
     resample_fn: Callable,
     ess_threshold: float = 0.75,
@@ -38,7 +37,7 @@ def resample_history(
     """Adaptively resample a History when ESS drops below threshold.
 
     Args:
-        rng_key: PRNGKey
+        rng_key: Array
             Random key.
         history: History
             Current particle cloud.
@@ -74,7 +73,7 @@ def resample_history(
 
 
 def smc_step(
-    rng_key: PRNGKey,
+    rng_key: Array,
     history: History,
     policy: RecurrentHistoryGaussPolicy,
     dynamics: Dynamics,
@@ -87,14 +86,14 @@ def smc_step(
     """A single SMC step.
 
     Args:
-        rng_key: PRNGKey
+        rng_key: Array
             Random key.
         history: History
             Current particle cloud.
-        dynamics: Dynamics
-            Sample-able transition.
         policy: RecurrentHistoryGaussPolicy
             Recurrent policy.
+        dynamics: Dynamics
+            Sample-able transition.
         reward_fn: MDPReward
             ``reward_fn(obs, design) -> reward``.
         temperature: float
@@ -159,7 +158,7 @@ def smc_step(
 
 
 def smc_for_mdp(
-    rng_key: PRNGKey,
+    rng_key: Array,
     num_time_steps: int,
     num_particles: int,
     policy: RecurrentHistoryGaussPolicy,
@@ -173,18 +172,18 @@ def smc_for_mdp(
     """Run an SMC forward sweep for MDP trajectory sampling.
 
     Args:
-        rng_key: PRNGKey
+        rng_key: Array
             Random key.
-        dynamics: Dynamics
-            Sample-able transition.
-        reward_fn: MDPReward
-            ``reward_fn(obs, design) -> reward``.
         num_time_steps: int
             Number of time steps T.
         num_particles: int
             Number of trajectory particles N.
         policy: RecurrentHistoryGaussPolicy
             Recurrent policy (frozen during the sweep).
+        dynamics: Dynamics
+            Sample-able transition.
+        reward_fn: MDPReward
+            ``reward_fn(obs, design) -> reward``.
         temperature: float
             Inverse temperature on reward.
         ess_threshold: float
@@ -242,7 +241,7 @@ def smc_for_mdp(
 
 
 def backward_tracing(
-    rng_key: PRNGKey,
+    rng_key: Array,
     history: History,
     resample: bool = True,
     resample_fn: Callable = systematic_resampling,
@@ -250,7 +249,7 @@ def backward_tracing(
     """Genealogy tracking to recover smoothed trajectories.
 
     Args:
-        rng_key: PRNGKey
+        rng_key: Array
             Random key (used when resample=True).
         history: History
             Output of smc_for_mdp (time-major).
@@ -297,7 +296,7 @@ def backward_tracing(
 
 
 def score_climbing(
-    rng_key: PRNGKey,
+    rng_key: Array,
     num_time_steps: int,
     num_particles: int,
     policy: RecurrentHistoryGaussPolicy,
@@ -317,18 +316,18 @@ def score_climbing(
     returned for convenience.
 
     Args:
-        rng_key: PRNGKey
+        rng_key: Array
             Random key.
-        dynamics: Dynamics
-            Sample-able transition.
-        reward_fn: MDPReward
-            ``reward_fn(obs, design) -> reward``.
         num_time_steps: int
             Trajectory length T.
         num_particles: int
             SMC particle count N.
         policy: RecurrentHistoryGaussPolicy
             Recurrent policy, updated in place.
+        dynamics: Dynamics
+            Sample-able transition.
+        reward_fn: MDPReward
+            ``reward_fn(obs, design) -> reward``.
         temperature: float
             Inverse temperature.
         num_epochs: int

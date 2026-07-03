@@ -14,9 +14,8 @@ import jax.numpy as jnp
 import optax
 
 from rsed.inference.utils import nominal_log_weights_from_alpha
-from rsed.policy.arch import GaussDecoder
 from rsed.policy.arch import AttentionBeliefEncoder
-from rsed.types import PRNGKey
+from rsed.policy.arch import GaussDecoder
 from rsed.types import SMCBelief
 
 
@@ -86,14 +85,14 @@ class BeliefGaussPolicy(nnx.Module):
 
     def sample(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         belief: SMCBelief,
         observation: Array,
     ) -> tuple[None, Array, Array]:
         """Sample a design from the belief- and observation-conditioned policy.
 
         Args:
-            rng_key: PRNGKey
+            rng_key: Array
                 Random key for the sample.
             belief: SMCBelief
                 Current particle approximation of the posterior.
@@ -137,14 +136,14 @@ class BeliefGaussPolicy(nnx.Module):
 
     def sample_and_log_prob(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         belief: SMCBelief,
         observation: Array,
     ) -> tuple[None, Array, Array, Array]:
         """Sample a design and return its log-prob.
 
         Args:
-            rng_key: PRNGKey
+            rng_key: Array
                 Random key for the sample.
             belief: SMCBelief
                 Current particle approximation of the posterior.
@@ -246,7 +245,7 @@ class BeliefUniformPolicy(nnx.Module):
 
     def sample(
         self,
-        rng_key: PRNGKey,
+        rng_key: Array,
         belief: SMCBelief,
         observation: Array,
         sample_shape: tuple[int, ...] = (),
@@ -254,7 +253,7 @@ class BeliefUniformPolicy(nnx.Module):
         """Draw an independent uniform design.
 
         Args:
-            rng_key: PRNGKey
+            rng_key: Array
                 Random key for the sample.
             belief: SMCBelief
                 Ignored.
@@ -300,6 +299,9 @@ def train_belief_gauss_policy(
             Flat batch of belief states (leading axis ``(B, ...)``).
         observations: Array
             Flat batch of observations $x_t$, shape (B, obs_dim).
+        sign: float
+            Sign multiplier on the loss: ``1.0`` maximises the mean design
+            log-probability, ``-1.0`` minimises it.
 
     Returns:
         tuple[Array, Array]

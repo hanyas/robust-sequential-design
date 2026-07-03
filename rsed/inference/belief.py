@@ -10,7 +10,6 @@ from rsed.types import GaussianLikelihood
 from rsed.types import KalmanBelief
 from rsed.types import Likelihood
 from rsed.types import Prior
-from rsed.types import PRNGKey
 from rsed.types import SMCBelief
 from rsed.utils import tree_take
 
@@ -19,14 +18,14 @@ from .utils import normalize_log_weights
 
 
 def initialize_smc_belief(
-    rng_key: PRNGKey,
+    rng_key: Array,
     prior: Prior,
     num_particles: int,
 ) -> SMCBelief:
     """Initialize an SMC belief by sampling particles from the prior.
 
     Args:
-        rng_key: PRNGKey
+        rng_key: Array
             Random key.
         prior: Prior
             Prior distribution over theta.
@@ -55,7 +54,7 @@ def initialize_smc_belief(
 
 
 def resample_smc_belief(
-    rng_key: PRNGKey,
+    rng_key: Array,
     belief: SMCBelief,
     resample_fn: Callable,
     ess_threshold: float = 0.75,
@@ -63,7 +62,7 @@ def resample_smc_belief(
     """Conditionally resample belief particles when ESS drops below threshold.
 
     Args:
-        rng_key: PRNGKey
+        rng_key: Array
             Random key.
         belief: SMCBelief
             Current belief particle cloud.
@@ -144,7 +143,7 @@ def initialize_kalman_belief(prior) -> KalmanBelief:
     """Initialize a Gaussian belief from a Gaussian prior.
 
     Args:
-        prior
+        prior:
             Gaussian prior distribution with a ``to_belief`` method.
 
     Returns:
@@ -211,7 +210,7 @@ def nominal_kalman_belief(belief: KalmanBelief, prior, alpha: float) -> KalmanBe
     Args:
         belief: KalmanBelief
             Current $\alpha$-tilted Gaussian belief.
-        prior
+        prior:
             Gaussian prior with ``mean`` and ``cov`` attributes.
         alpha: float
             Robustness parameter; must be non-zero.
