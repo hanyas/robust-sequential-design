@@ -19,7 +19,6 @@ See `examples/` for demonstrations, organised by algorithm and model:
 - `examples/smc/` — score climbing via nested SMC on the pendulum, location-finding, and cartpole BA-MDPs, one script per state representation (`belief` / `pooled` / `recurrent`).
 - `examples/rsac/` — risk-sensitive soft actor-critic on the same models, same naming scheme.
 - `examples/mcmc/` — standalone IBIS runs with RWMH / MALA rejuvenation kernels.
-- `examples/diagnostics/` — probes of the learned components.
 
 For instance, to train a design policy on the pendulum BA-MDP:
 
