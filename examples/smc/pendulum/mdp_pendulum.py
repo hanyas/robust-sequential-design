@@ -11,8 +11,8 @@ import jax.numpy as jnp
 import matplotlib.pyplot as plt
 
 from rsed.envs import create_pendulum_mdp
-from rsed.mdp.smc import score_climbing
-from rsed.mdp.smc import smc_for_mdp
+from rsed.mdp import score_climbing
+from rsed.mdp import smc_for_mdp
 from rsed.policy import GaussDecoder
 from rsed.policy import GruHistoryEncoder
 from rsed.policy import MultiHeadGaussDecoder

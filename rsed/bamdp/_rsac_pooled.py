@@ -169,7 +169,7 @@ def rollout_policy(
 ) -> tuple[Cache, PooledBatch]:
     """Roll ``num_sim_envs`` parallel envs out for ``num_time_steps`` decisions.
 
-    Mirrors ``rsed.bamdp.smc.smc_for_bamdp``: build the initial trajectory
+    Mirrors ``rsed.bamdp.smc_for_bamdp``: build the initial trajectory
     ``Cache`` and per-env belief, then ``jax.lax.scan`` over ``step_policy``
     for 1-indexed ``time_index`` from ``1`` to ``T``.
 

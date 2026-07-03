@@ -12,8 +12,8 @@ from jax import random
 import jax.numpy as jnp
 import matplotlib.pyplot as plt
 
-from rsed.bamdp.smc import score_climbing
-from rsed.bamdp.smc import smc_for_bamdp
+from rsed.bamdp import score_climbing
+from rsed.bamdp import smc_for_bamdp
 from rsed.envs import create_pendulum_kalman_bamdp
 from rsed.policy import GaussDecoder
 from rsed.policy import GruHistoryEncoder

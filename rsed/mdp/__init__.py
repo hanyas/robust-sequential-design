@@ -10,7 +10,8 @@ from .rsac import (
     update_policy,
     update_target,
 )
-from .smc import backward_tracing, resample_history, score_climbing, smc_for_mdp
+from ._smc_core import backward_tracing, resample_history, smc_for_mdp
+from .score_climbing import score_climbing
 
 __all__ = [
     "actor_critic",

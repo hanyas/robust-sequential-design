@@ -1,10 +1,10 @@
+from ._smc_core import backward_tracing
+from ._smc_core import resample_history
+from ._smc_core import smc_for_bamdp
+from ._smc_core import smc_step
 from .rsac import actor_critic
 from .rsac import execute_policy
-from .smc import backward_tracing
-from .smc import resample_history
-from .smc import score_climbing
-from .smc import smc_for_bamdp
-from .smc import smc_step
+from .score_climbing import score_climbing
 
 __all__ = [
     "actor_critic",

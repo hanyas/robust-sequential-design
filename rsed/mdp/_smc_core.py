@@ -6,19 +6,15 @@ from __future__ import annotations
 
 from typing import Callable
 
-from flax import nnx
 import jax
 from jax import Array
 from jax import random
 import jax.numpy as jnp
-import optax
 
 from rsed.inference.weights import effective_sample_size
 from rsed.inference.weights import normalize_log_weights
 from rsed.inference.weights import systematic_resampling
 from rsed.policy import RecurrentHistoryGaussPolicy
-from rsed.policy import train_recurrent_history_gauss_policy
-from rsed.policy.utils import batch_data
 from rsed.types import Dynamics
 from rsed.types import History
 from rsed.types import MDPReward
@@ -294,98 +290,3 @@ def backward_tracing(
     )
     return append_tree(traced_particles, last_particles)
 
-
-def score_climbing(
-    rng_key: Array,
-    num_time_steps: int,
-    num_particles: int,
-    policy: RecurrentHistoryGaussPolicy,
-    dynamics: Dynamics,
-    reward_fn: MDPReward,
-    temperature: float,
-    num_epochs: int,
-    batch_size: int,
-    learning_rate: float = 3e-4,
-    ess_threshold: float = 0.75,
-    resample_fn: Callable = systematic_resampling,
-    callback: Callable | None = None,
-) -> RecurrentHistoryGaussPolicy:
-    """Score-climbing loop: alternate SMC (E) and policy gradient (M).
-
-    The policy is mutated in place by the M-step updates; the same module is
-    returned for convenience.
-
-    Args:
-        rng_key: Array
-            Random key.
-        num_time_steps: int
-            Trajectory length T.
-        num_particles: int
-            SMC particle count N.
-        policy: RecurrentHistoryGaussPolicy
-            Recurrent policy, updated in place.
-        dynamics: Dynamics
-            Sample-able transition.
-        reward_fn: MDPReward
-            ``reward_fn(obs, design) -> reward``.
-        temperature: float
-            Inverse temperature.
-        num_epochs: int
-            Number of E-M iterations.
-        batch_size: int
-            Mini-batch size for M-step gradient updates.
-        learning_rate: float
-            Adam learning rate used for the M-step.
-        ess_threshold: float
-            Adaptive resampling threshold.
-        resample_fn: Callable
-            Resampling strategy.
-        callback: Callable | None
-            Optional ``fn(epoch)`` called at the start of every epoch and
-            once more after the final epoch.
-
-    Returns:
-        RecurrentHistoryGaussPolicy
-            The updated policy module.
-    """
-    optimizer = nnx.Optimizer(policy, optax.adamw(learning_rate), wrt=nnx.Param)
-
-    if callback is not None:
-        callback(0)
-
-    for epoch in range(num_epochs):
-        # --- E-step: SMC forward sweep ---
-        rng_key, sub_key = random.split(rng_key, 2)
-        history = smc_for_mdp(
-            rng_key=sub_key,
-            num_time_steps=num_time_steps,
-            num_particles=num_particles,
-            policy=policy,
-            dynamics=dynamics,
-            reward_fn=reward_fn,
-            temperature=temperature,
-            ess_threshold=ess_threshold,
-            resample_fn=resample_fn,
-        )
-
-        rng_key, sub_key = random.split(rng_key)
-        particles = backward_tracing(rng_key=sub_key, history=history, resample_fn=resample_fn)
-
-        # --- M-step: maximise policy log-prob on sampled data ---
-        rng_key, sub_key = random.split(rng_key)
-        batch_indices = batch_data(sub_key, num_particles, batch_size)
-        for batch_idx in batch_indices:
-            designs = jax.tree.map(lambda x: x[:, batch_idx], particles.designs)
-            observations = jax.tree.map(lambda x: x[:, batch_idx], particles.observations)
-
-            train_recurrent_history_gauss_policy(
-                policy=policy,
-                optimizer=optimizer,
-                observations=observations,
-                designs=designs,
-            )
-
-        if callback is not None:
-            callback(epoch + 1)
-
-    return policy
