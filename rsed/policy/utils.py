@@ -41,6 +41,11 @@ def batch_data(
 
     if skip_last:
         num_batches = data_size // batch_size
+        if num_batches == 0:
+            raise ValueError(
+                f"batch_size ({batch_size}) exceeds data_size ({data_size}); "
+                "no complete batch to draw with skip_last=True."
+            )
         batch_idx = batch_idx[: num_batches * batch_size]
     else:
         num_batches = math.ceil(data_size / batch_size)

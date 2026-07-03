@@ -108,7 +108,9 @@ class BeliefDynamics(Protocol):
     r"""Belief-conditioned transition for a Bayes-adaptive MDP.
 
     The transition conditions on the current belief over $\theta$ — the
-    ``sample`` call draws a $\theta$ from the (alpha-tilted) belief and
+    ``sample`` call draws a $\theta$ from the *nominal* posterior
+    (recovered from the alpha-tilted belief by deterministic
+    reweighting, matching the objective's nominal path measure) and
     pushes the state forward through the underlying likelihood. The
     belief itself evolves via ``init_belief`` / ``update_belief``.
 
@@ -268,8 +270,9 @@ class Particles(NamedTuple):
 class History(NamedTuple):
     """Weighted particle cloud produced by the SMC forward sweep.
 
-    Accumulates one entry per time step. After smc_for_mdp, observations has
-    length T+1 while all other fields have length T.
+    Accumulates one entry per time step. After ``smc_for_mdp`` /
+    ``smc_for_bamdp`` every field has leading length T+1; index 0 holds
+    the initial entry prepended by the sweep.
 
     Attributes:
         particles: Particles

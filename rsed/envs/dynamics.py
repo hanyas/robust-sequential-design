@@ -151,11 +151,11 @@ class SMCBeliefDynamics(NamedTuple):
         observation: Array,
         design: Array,
     ) -> Array:
-        _, nominal_weights = nominal_log_weights_from_alpha(belief, alpha)
+        nominal_log_weights, _ = nominal_log_weights_from_alpha(belief, alpha)
         log_liks = jax.vmap(self.likelihood.log_prob, in_axes=(None, 0, None, None))(
             next_observation, belief.particles, observation, design
         )
-        return jax.nn.logsumexp(jnp.log(nominal_weights) + log_liks)
+        return jax.nn.logsumexp(nominal_log_weights + log_liks)
 
     def init_belief(self, rng_key: Array) -> SMCBelief:
         return initialize_smc_belief(rng_key, self.prior, self.num_particles)

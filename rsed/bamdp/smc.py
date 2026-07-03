@@ -318,9 +318,10 @@ def smc_for_bamdp(
 
     Returns:
         tuple[History, SMCBelief, Array, HistoryInfo, BeliefInfo]
-            Time-major history (T+1, N, ...), decision-time beliefs
-            (T, N, ...) at each step before the IBIS update, a scalar
-            log-evidence estimate, and per-step outer/inner SMC
+            Time-major history ``(T+1, N, ...)``; beliefs
+            ``(T+1, N, ...)`` holding every step's decision-time belief
+            with the final post-update belief appended; a scalar
+            log-evidence estimate; and per-step outer/inner SMC
             diagnostics stacked along the leading time axis (T, ...).
     """
     design_dim = policy.dim

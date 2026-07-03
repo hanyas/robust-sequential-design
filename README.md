@@ -14,8 +14,21 @@ $ pip install -e .
 
 ## Examples
 
-See `examples/` for demonstrations. For instance, to train a policy on the linear pendulum BA-MDP:
+See `examples/` for demonstrations, organised by algorithm and model:
+
+- `examples/smc/` — score climbing via nested SMC on the pendulum, location-finding, and cartpole BA-MDPs, one script per state representation (`belief` / `pooled` / `recurrent`).
+- `examples/rsac/` — risk-sensitive soft actor-critic on the same models, same naming scheme.
+- `examples/mcmc/` — standalone IBIS runs with RWMH / MALA rejuvenation kernels.
+- `examples/diagnostics/` — probes of the learned components.
+
+For instance, to train a design policy on the pendulum BA-MDP:
 
 ```bash
-python examples/smc_bamdp_linear.py
+python examples/smc/pendulum/bamdp_pendulum_recurrent.py
+```
+
+or with the actor-critic on the location-finding BA-MDP:
+
+```bash
+python examples/rsac/location/bamdp_location_pooled.py
 ```

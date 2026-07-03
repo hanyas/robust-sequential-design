@@ -2,8 +2,12 @@ from rsed.buffer import EpisodeBatch
 from rsed.buffer import EpisodeBuffer
 from rsed.buffer import PooledBatch
 from rsed.buffer import PooledBuffer
+from rsed.critic import BeliefCriticEnsemble
+from rsed.critic import PooledHistoryCriticEnsemble
 from rsed.critic import QHead
 from rsed.critic import RecurrentHistoryCriticEnsemble
+from rsed.critic import create_belief_critic_ensemble
+from rsed.critic import create_pooled_history_critic_ensemble
 from rsed.critic import create_recurrent_history_critic_ensemble
 from rsed.critic.types import RecurrentHistoryCritic
 from rsed.envs import BAMDP
@@ -73,6 +77,7 @@ from rsed.types import SMCBelief
 
 __all__ = [
     "BAMDP",
+    "BeliefCriticEnsemble",
     "BeliefDynamics",
     "BeliefGaussPolicy",
     "BeliefInfo",
@@ -104,6 +109,7 @@ __all__ = [
     "MultiHeadGaussDecoder",
     "ParametricDynamics",
     "Particles",
+    "PooledHistoryCriticEnsemble",
     "PooledHistoryGaussPolicy",
     "PooledBatch",
     "PooledBuffer",
@@ -123,6 +129,8 @@ __all__ = [
     "alpha_expectation",
     "create_cartpole_bamdp",
     "create_cartpole_ssm",
+    "create_belief_critic_ensemble",
+    "create_pooled_history_critic_ensemble",
     "create_recurrent_history_critic_ensemble",
     "create_pendulum_bamdp",
     "create_pendulum_mdp",

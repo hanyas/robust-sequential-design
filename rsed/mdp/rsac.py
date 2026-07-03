@@ -29,6 +29,10 @@ from rsed.utils import prepend_tree
 def exp_transform(v: Array, risk_param: float) -> Array:
     """Apply the exponential utility transform ``T_eta``.
 
+    In float32 the underlying ``expm1(risk_param * v)`` overflows once
+    ``risk_param * v`` exceeds roughly 88; keep risk-scaled values
+    inside that envelope.
+
     Args:
         v: Array
             Input values.

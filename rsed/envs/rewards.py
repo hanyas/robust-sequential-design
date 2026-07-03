@@ -19,36 +19,6 @@ from rsed.types import Prior
 from rsed.types import SMCBelief
 
 
-def info_gain_increment(
-    belief: SMCBelief,
-    log_likelihoods: Array,
-) -> Array:
-    r"""Compute the one-step information gain increment.
-
-    Args:
-        belief: SMCBelief
-            Current belief, before incorporating the new log-likelihoods.
-        log_likelihoods: Array
-            Per-particle log-likelihoods
-            $\log f(x_{t+1} \mid x_t, \xi_t, \theta^{(i)})$.
-
-    Returns:
-        Array
-            Scalar information gain increment $g_t$.
-    """
-    # Updated (unnormalized) log-weights and normalized weights
-    updated_log_weights = belief.log_weights + log_likelihoods
-    updated_weights = jax.nn.softmax(updated_log_weights)
-
-    # E_{q_t}[log f_t]
-    posterior_expectation = jnp.dot(updated_weights, log_likelihoods)
-
-    # log E_{q_{t-1}}[f_t]
-    log_marginal = jax.nn.logsumexp(updated_log_weights) - jax.nn.logsumexp(belief.log_weights)
-
-    return posterior_expectation - log_marginal
-
-
 def robust_info_gain_increment(
     alpha: float,
     belief: SMCBelief,
@@ -152,98 +122,6 @@ def robust_info_gain_reward(likelihood: Likelihood) -> BAMDPReward:
         alpha: float,
         next_observation: Array,
         belief: SMCBelief,
-        observation: Array,
-        design: Array,
-    ) -> Array:
-        return _vmapped_fn(alpha, next_observation, belief, observation, design)
-
-    return reward_fn
-
-
-def kalman_info_gain_increment(
-    likelihood: Likelihood,
-    belief: KalmanBelief,
-    next_observation: Array,
-    observation: Array,
-    design: Array,
-) -> Array:
-    r"""Closed-form risk-neutral one-step info gain $g_t$ for the
-    linear-Gaussian case.
-
-    $g_t = \mathbb{E}_{b_t}[\log f(x_{t+1} \mid x_t, \xi_t, \theta)]
-         - \log \mathbb{E}_{b_t}[f(x_{t+1} \mid x_t, \xi_t, \theta)]$
-
-    with $b_t = \mathcal{N}(\mu, \Sigma)$ (assumed to be the nominal posterior)
-    and $f = \mathcal{N}(\cdot; H\theta + h, R)$.
-
-    Args:
-        likelihood: Likelihood
-            Linear-Gaussian likelihood exposing
-            ``statistics(observation, design) -> (H, h, R)``.
-        belief: KalmanBelief
-            Gaussian posterior over $\theta$.
-        next_observation: Array
-            New observation $x_{t+1}$.
-        observation: Array
-            Previous observation $x_t$.
-        design: Array
-            Design $\xi_t$ applied at the current step.
-
-    Returns:
-        Array
-            Scalar info-gain increment $g_t$.
-    """
-    H, h, R = likelihood.statistics(observation, design)
-    d = next_observation.shape[-1]
-
-    # fmt: off
-    pred_mean = H @ belief.mean + h
-    pred_cov = R + H @ belief.cov @ H.T
-    log_E_f = distrax.MultivariateNormalFullCovariance(
-        loc=pred_mean, covariance_matrix=pred_cov
-    ).log_prob(next_observation)
-    # fmt: on
-
-    R_inv = jnp.linalg.inv(R)
-    diff = next_observation - pred_mean
-    quad = diff @ R_inv @ diff + jnp.trace(R_inv @ H @ belief.cov @ H.T)
-    E_log_f = -0.5 * d * jnp.log(2.0 * jnp.pi) - 0.5 * jnp.linalg.slogdet(R)[1] - 0.5 * quad
-
-    return E_log_f - log_E_f
-
-
-def kalman_info_gain_reward(likelihood: Likelihood) -> BAMDPReward:
-    r"""Risk-neutral closed-form one-step info gain $g_t$ for the
-    linear-Gaussian case.
-
-    The ``alpha`` argument required by the :data:`BAMDPReward` signature is
-    ignored; the belief is assumed to be the nominal Gaussian posterior.
-
-    Args:
-        likelihood: Likelihood
-            Linear-Gaussian likelihood exposing
-            ``statistics(observation, design) -> (H, h, R)``.
-
-    Returns:
-        BAMDPReward
-            ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t``
-            batched over the leading axis.
-    """
-
-    @partial(jax.vmap, in_axes=(None, 0, 0, 0, 0))
-    def _vmapped_fn(
-        alpha: float,
-        next_observation: Array,
-        belief: KalmanBelief,
-        observation: Array,
-        design: Array,
-    ) -> Array:
-        return kalman_info_gain_increment(likelihood, belief, next_observation, observation, design)
-
-    def reward_fn(
-        alpha: float,
-        next_observation: Array,
-        belief: KalmanBelief,
         observation: Array,
         design: Array,
     ) -> Array:
