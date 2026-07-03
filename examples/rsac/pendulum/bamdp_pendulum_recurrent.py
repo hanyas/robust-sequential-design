@@ -1,5 +1,6 @@
 """
-Risk-sensitive soft actor-critic on the linear BA-MDP.
+Risk-sensitive soft actor-critic with a recurrent history encoder on the
+pendulum BA-MDP.
 """
 
 import argparse
@@ -9,7 +10,6 @@ from flax import nnx
 from jax import random
 import jax.numpy as jnp
 from jax.scipy.special import logsumexp
-import matplotlib.pyplot as plt
 
 from rsed.bamdp import actor_critic
 from rsed.bamdp import execute_policy
@@ -19,11 +19,10 @@ from rsed.envs import create_pendulum_bamdp
 from rsed.inference.rwmh import create_random_walk_kernel
 from rsed.inference.rwmh import make_cov_proposal
 from rsed.policy import MLP
-from rsed.policy import GaussDecoder
 from rsed.policy import GruHistoryEncoder
+from rsed.policy import MultiHeadGaussDecoder
 from rsed.policy import RecurrentHistoryGaussPolicy
 from rsed.policy import Tanh
-from rsed.policy.arch import MultiHeadGaussDecoder
 
 
 def main():
@@ -43,7 +42,7 @@ def main():
 
     p.add_argument("--num-epochs", type=int, default=1000)
     p.add_argument("--batch-size", type=int, default=32)
-    p.add_argument("--num-updates", type=int, default=128)
+    p.add_argument("--num-updates-per-epoch", type=int, default=128)
     p.add_argument("--max-buffer-size", type=int, default=10_000)
     p.add_argument("--min-buffer-size", type=int, default=1000)
     p.add_argument("--num-design-samples", type=int, default=16)
@@ -69,7 +68,6 @@ def main():
 
     p.add_argument("--eval-every", type=int, default=10)
     p.add_argument("--num-eval-episodes", type=int, default=1024)
-    p.add_argument("--no-plot", action="store_true")
 
     args = p.parse_args()
 
@@ -173,12 +171,12 @@ def main():
         max_buffer_size=args.max_buffer_size,
         min_buffer_size=args.min_buffer_size,
         batch_size=args.batch_size,
-        num_updates=args.num_updates,
+        num_updates_per_epoch=args.num_updates_per_epoch,
         discount=args.discount,
         policy_lr=args.policy_lr,
         critic_lr=args.critic_lr,
         polyak_lr=args.polyak_lr,
-        entropy_lr=args.entropy_lr,
+        entropy_lr=args.entropy_lr if args.entropy_lr > 0.0 else None,
         entropy_mult=args.entropy_mult,
         entropy_decay=args.entropy_decay,
         callback=callback,

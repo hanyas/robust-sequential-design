@@ -19,10 +19,9 @@ from rsed.critic import create_belief_critic_ensemble
 from rsed.envs import create_location_bamdp
 from rsed.inference.mala import create_mala_kernel
 from rsed.policy import MLP
+from rsed.policy import AttentionBeliefEncoder
 from rsed.policy import BeliefGaussPolicy
 from rsed.policy import GaussDecoder
-from rsed.policy import MCBeliefEncoder
-from rsed.policy import RecurrentUniformPolicy
 from rsed.policy import Tanh
 
 
@@ -59,23 +58,26 @@ def main():
 
     p.add_argument("--alpha", type=float, default=1.05)
     p.add_argument("--discount", type=float, default=0.995)
-    p.add_argument("--entropy-mult", type=float, default=0.2)
-    p.add_argument("--ess-threshold", type=float, default=0.75)
 
     p.add_argument("--mala-step-size", type=float, default=0.05)
     p.add_argument("--mala-num-moves", type=int, default=3)
+    p.add_argument("--ess-threshold", type=float, default=0.75)
 
-    p.add_argument("--num-epochs", type=int, default=10000)
-    p.add_argument("--num-episodes-per-epoch", type=int, default=128)
-    p.add_argument("--num-steps-per-epoch", type=int, default=64)
-    p.add_argument("--num-init-episodes", type=int, default=512)
-    p.add_argument("--num-action-samples", type=int, default=32)
+    p.add_argument("--num-epochs", type=int, default=10_000)
+    p.add_argument("--num-sim-envs", type=int, default=128)
     p.add_argument("--batch-size", type=int, default=256)
-    p.add_argument("--buffer-size", type=int, default=4_000)
+    p.add_argument("--max-buffer-size", type=int, default=128)
+    p.add_argument("--min-buffer-size", type=int, default=16)
+    p.add_argument("--num-updates-per-epoch", type=int, default=30)
+    p.add_argument("--num-design-samples", type=int, default=32)
 
-    p.add_argument("--actor-lr", type=float, default=3e-4)
+    p.add_argument("--policy-lr", type=float, default=3e-4)
     p.add_argument("--critic-lr", type=float, default=3e-4)
     p.add_argument("--polyak-lr", type=float, default=0.005)
+
+    p.add_argument("--entropy-lr", type=float, default=0.0)
+    p.add_argument("--entropy-mult", type=float, default=0.2)
+    p.add_argument("--entropy-decay", type=float, default=0.0)
 
     p.add_argument("--encoder-hidden", type=int, default=128)
     p.add_argument("--encoder-num-heads", type=int, default=8)
@@ -107,7 +109,7 @@ def main():
     prior_std = jnp.sqrt(jnp.diag(env.dynamics.prior.cov))
 
     def make_encoder(rngs):
-        return MCBeliefEncoder(
+        return AttentionBeliefEncoder(
             particle_dim=env.param_dim,
             hidden_dim=args.encoder_hidden,
             num_heads=args.encoder_num_heads,
@@ -147,11 +149,7 @@ def main():
         alpha=args.alpha,
         rngs=rngs,
     )
-    target = nnx.clone(critics)
-    uniform_policy = RecurrentUniformPolicy(
-        low=-jnp.ones(env.design_dim),
-        high=jnp.ones(env.design_dim),
-    )
+    targets = nnx.clone(critics)
 
     rng_key = random.PRNGKey(args.seed)
 
@@ -160,12 +158,12 @@ def main():
             return
         results = execute_policy(
             rng_key=random.fold_in(rng_key, epoch),
+            alpha=args.alpha,
             policy=policy,
             dynamics=env.dynamics,
             reward_fn=env.reward_fn,
-            alpha=args.alpha,
             num_time_steps=env.num_time_steps,
-            num_episodes=args.num_eval_episodes,
+            num_sim_envs=args.num_eval_episodes,
             stochastic=False,
         )
         returns = results["rewards"].sum(axis=1)
@@ -185,26 +183,27 @@ def main():
     rng_key, sub_key = random.split(rng_key)
     policy = actor_critic(
         rng_key=sub_key,
-        num_time_steps=env.num_time_steps,
-        dynamics=env.dynamics,
-        reward_fn=env.reward_fn,
+        alpha=args.alpha,
         policy=policy,
         critics=critics,
-        init_policy=uniform_policy,
-        target=target,
-        alpha=args.alpha,
-        entropy_mult=args.entropy_mult,
+        targets=targets,
+        dynamics=env.dynamics,
+        reward_fn=env.reward_fn,
         num_epochs=args.num_epochs,
-        num_episodes_per_epoch=args.num_episodes_per_epoch,
-        num_steps_per_epoch=args.num_steps_per_epoch,
-        num_init_episodes=args.num_init_episodes,
-        num_action_samples=args.num_action_samples,
-        buffer_size=args.buffer_size,
+        num_sim_envs=args.num_sim_envs,
+        num_time_steps=env.num_time_steps,
+        num_updates_per_epoch=args.num_updates_per_epoch,
+        num_design_samples=args.num_design_samples,
+        max_buffer_size=args.max_buffer_size,
+        min_buffer_size=args.min_buffer_size,
         batch_size=args.batch_size,
         discount=args.discount,
-        actor_lr=args.actor_lr,
+        policy_lr=args.policy_lr,
         critic_lr=args.critic_lr,
         polyak_lr=args.polyak_lr,
+        entropy_lr=args.entropy_lr if args.entropy_lr > 0.0 else None,
+        entropy_mult=args.entropy_mult,
+        entropy_decay=args.entropy_decay,
         callback=callback,
     )
     print("\nTraining complete.")
@@ -215,12 +214,12 @@ def main():
     rng_key, sub_key = random.split(rng_key)
     result = execute_policy(
         rng_key=sub_key,
+        alpha=args.alpha,
         policy=policy,
         dynamics=env.dynamics,
         reward_fn=env.reward_fn,
-        alpha=args.alpha,
         num_time_steps=env.num_time_steps,
-        num_episodes=args.num_eval_episodes,
+        num_sim_envs=args.num_eval_episodes,
         stochastic=False,
     )
     plot_trajectories(result["observations"], result["designs"])

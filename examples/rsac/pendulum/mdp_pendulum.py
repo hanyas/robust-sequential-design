@@ -1,5 +1,5 @@
 """
-Risk-sensitive soft actor-critic on the linear MDP.
+Risk-sensitive soft actor-critic on the pendulum MDP.
 """
 
 import argparse
@@ -59,7 +59,7 @@ def main():
 
     p.add_argument("--num-epochs", type=int, default=100)
     p.add_argument("--batch-size", type=int, default=64)
-    p.add_argument("--num-updates", type=int, default=512)
+    p.add_argument("--num-updates-per-epoch", type=int, default=512)
     p.add_argument("--max-buffer-size", type=int, default=10_000)
     p.add_argument("--min-buffer-size", type=int, default=1000)
     p.add_argument("--num-design-samples", type=int, default=16)
@@ -178,19 +178,19 @@ def main():
         max_buffer_size=args.max_buffer_size,
         min_buffer_size=args.min_buffer_size,
         batch_size=args.batch_size,
-        num_updates=args.num_updates,
+        num_updates_per_epoch=args.num_updates_per_epoch,
         discount=args.discount,
         policy_lr=args.policy_lr,
         critic_lr=args.critic_lr,
         polyak_lr=args.polyak_lr,
-        entropy_lr=args.entropy_lr,
+        entropy_lr=args.entropy_lr if args.entropy_lr > 0.0 else None,
         entropy_mult=args.entropy_mult,
         entropy_decay=args.entropy_decay,
         callback=callback,
     )
     print("\nTraining complete.")
 
-    if not args.no_plot:
+    if args.no_plot:
         return
 
     rng_key, sub_key = random.split(rng_key)
