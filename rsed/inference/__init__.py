@@ -7,6 +7,8 @@ from rsed.utils import prepend_tree
 from .ibis import initialize_smc_belief
 from .ibis import resample_smc_belief
 from .ibis import update_smc_belief
+from .imh import create_independence_kernel
+from .imh import create_log_independence_kernel
 from .kalman import initialize_kalman_belief
 from .kalman import nominal_kalman_belief
 from .kalman import update_kalman_belief
@@ -38,6 +40,8 @@ __all__ = [
     "TrainableKernel",
     "alpha_expectation",
     "append_tree",
+    "create_independence_kernel",
+    "create_log_independence_kernel",
     "create_log_random_walk_kernel",
     "create_mala_kernel",
     "create_random_walk_kernel",

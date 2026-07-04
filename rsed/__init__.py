@@ -34,6 +34,8 @@ from rsed.envs import robust_info_gain_reward
 from rsed.inference import Kernel
 from rsed.inference import TrainableKernel
 from rsed.inference import alpha_expectation
+from rsed.inference import create_independence_kernel
+from rsed.inference import create_log_independence_kernel
 from rsed.inference import initialize_kalman_belief
 from rsed.inference import initialize_smc_belief
 from rsed.inference import log_alpha_target
@@ -132,6 +134,8 @@ __all__ = [
     "create_cartpole_bamdp",
     "create_cartpole_ssm",
     "create_belief_critic_ensemble",
+    "create_independence_kernel",
+    "create_log_independence_kernel",
     "create_pooled_history_critic_ensemble",
     "create_recurrent_history_critic_ensemble",
     "create_pendulum_bamdp",
