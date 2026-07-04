@@ -40,16 +40,16 @@ def main():
     p.add_argument("--rwmh-num-moves", type=int, default=3)
     p.add_argument("--ess-threshold", type=float, default=0.75)
 
-    p.add_argument("--encoder-pooling", type=int, default=256)
-    p.add_argument("--encoder-hidden", type=int, nargs="+", default=(256, 256))
-    p.add_argument("--head-hidden", type=int, nargs="+", default=(256, 256))
-    p.add_argument("--init-log-std", type=float, default=0.0)
-    p.add_argument("--min-log-std", type=float, default=-5.0)
-    p.add_argument("--max-log-std", type=float, default=2.0)
+    p.add_argument("--policy-encoder-pooling", type=int, default=256)
+    p.add_argument("--policy-encoder-hidden", type=int, nargs="+", default=(256, 256))
+    p.add_argument("--policy-head-hidden", type=int, nargs="+", default=(256, 256))
+    p.add_argument("--policy-init-log-std", type=float, default=0.0)
+    p.add_argument("--policy-min-log-std", type=float, default=-5.0)
+    p.add_argument("--policy-max-log-std", type=float, default=2.0)
 
     p.add_argument("--num-epochs", type=int, default=10_000)
-    p.add_argument("--batch-size", type=int, default=1024)
-    p.add_argument("--learning-rate", type=float, default=3e-4)
+    p.add_argument("--policy-batch-size", type=int, default=1024)
+    p.add_argument("--policy-learning-rate", type=float, default=3e-4)
     p.add_argument("--entropy-mult", type=float, default=0.0)
 
     p.add_argument("--eval-every", type=int, default=10)
@@ -74,27 +74,27 @@ def main():
     encoder = PooledHistoryEncoder(
         obs_dim=env.obs_dim,
         design_dim=env.design_dim,
-        hidden_dim=args.encoder_hidden,
-        pooling_dim=args.encoder_pooling,
+        hidden_dim=args.policy_encoder_hidden,
+        pooling_dim=args.policy_encoder_pooling,
         normalizer=env.normalizer,
         rngs=rngs,
     )
     # decoder = GaussDecoder(
-    #     input_dim=args.encoder_pooling,
-    #     hidden_dim=args.head_hidden,
+    #     input_dim=args.policy_encoder_pooling,
+    #     hidden_dim=args.policy_head_hidden,
     #     output_dim=env.design_dim,
-    #     init_log_std=args.init_log_std,
-    #     min_log_std=args.min_log_std,
-    #     max_log_std=args.max_log_std,
+    #     init_log_std=args.policy_init_log_std,
+    #     min_log_std=args.policy_min_log_std,
+    #     max_log_std=args.policy_max_log_std,
     #     rngs=rngs,
     # )
     decoder = MultiHeadGaussDecoder(
-        input_dim=args.encoder_pooling,
-        hidden_dim=args.head_hidden,
+        input_dim=args.policy_encoder_pooling,
+        hidden_dim=args.policy_head_hidden,
         output_dim=env.design_dim,
-        init_log_std=args.init_log_std,
-        min_log_std=args.min_log_std,
-        max_log_std=args.max_log_std,
+        init_log_std=args.policy_init_log_std,
+        min_log_std=args.policy_min_log_std,
+        max_log_std=args.policy_max_log_std,
         rngs=rngs,
     )
     policy = PooledHistoryGaussPolicy(
@@ -121,13 +121,13 @@ def main():
 
         history, _, log_evidence, _, _ = smc_for_bamdp(
             rng_key=random.fold_in(rng_key, epoch),
-            num_time_steps=env.num_time_steps,
-            num_particles=args.num_eval_episodes,
-            alpha=args.alpha,
             policy=policy,
             dynamics=env.dynamics,
             reward_fn=env.reward_fn,
+            alpha=args.alpha,
             slew_rate=0.0,
+            num_time_steps=env.num_time_steps,
+            num_particles=args.num_eval_episodes,
             ess_threshold=0.0,
             stochastic=False,
         )
@@ -211,18 +211,18 @@ def main():
     rng_key, sub_key = random.split(rng_key)
     policy = score_climbing(
         rng_key=sub_key,
-        num_time_steps=env.num_time_steps,
-        num_particles=args.num_history_particles,
-        alpha=args.alpha,
         policy=policy,
         dynamics=env.dynamics,
         reward_fn=env.reward_fn,
+        alpha=args.alpha,
         slew_rate=args.slew_rate,
-        num_epochs=args.num_epochs,
-        batch_size=args.batch_size,
         entropy_mult=args.entropy_mult,
-        learning_rate=args.learning_rate,
+        num_time_steps=env.num_time_steps,
+        num_particles=args.num_history_particles,
         ess_threshold=args.ess_threshold,
+        num_epochs=args.num_epochs,
+        policy_batch_size=args.policy_batch_size,
+        policy_learning_rate=args.policy_learning_rate,
         callback=callback,
     )
     print("\nTraining complete.")

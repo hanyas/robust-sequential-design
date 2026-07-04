@@ -54,16 +54,16 @@ def main():
     p.add_argument("--temperature", type=float, default=0.1)
     p.add_argument("--ess-threshold", type=float, default=0.5)
 
-    p.add_argument("--encoder-hidden", type=int, nargs="+", default=(256, 256))
-    p.add_argument("--encoder-cells", type=int, nargs="+", default=(32, 32))
-    p.add_argument("--head-hidden", type=int, nargs="+", default=(256, 256))
-    p.add_argument("--init-log-std", type=float, default=0.0)
-    p.add_argument("--min-log-std", type=float, default=-5.0)
-    p.add_argument("--max-log-std", type=float, default=2.0)
+    p.add_argument("--policy-encoder-hidden", type=int, nargs="+", default=(256, 256))
+    p.add_argument("--policy-encoder-cells", type=int, nargs="+", default=(32, 32))
+    p.add_argument("--policy-head-hidden", type=int, nargs="+", default=(256, 256))
+    p.add_argument("--policy-init-log-std", type=float, default=0.0)
+    p.add_argument("--policy-min-log-std", type=float, default=-5.0)
+    p.add_argument("--policy-max-log-std", type=float, default=2.0)
 
     p.add_argument("--num-epochs", type=int, default=100)
-    p.add_argument("--batch-size", type=int, default=32)
-    p.add_argument("--learning-rate", type=float, default=1e-3)
+    p.add_argument("--policy-batch-size", type=int, default=32)
+    p.add_argument("--policy-learning-rate", type=float, default=1e-3)
 
     p.add_argument("--num-eval-rollouts", type=int, default=1024)
     p.add_argument("--no-plot", action="store_true")
@@ -78,26 +78,26 @@ def main():
     encoder = GruHistoryEncoder(
         obs_dim=mdp.obs_dim,
         design_dim=mdp.design_dim,
-        hidden_dim=args.encoder_hidden,
-        cell_dim=args.encoder_cells,
+        hidden_dim=args.policy_encoder_hidden,
+        cell_dim=args.policy_encoder_cells,
         rngs=rngs,
     )
     # decoder = GaussDecoder(
-    #     input_dim=args.encoder_cells[-1],
-    #     hidden_dim=args.head_hidden,
+    #     input_dim=args.policy_encoder_cells[-1],
+    #     hidden_dim=args.policy_head_hidden,
     #     output_dim=mdp.design_dim,
-    #     init_log_std=args.init_log_std,
-    #     min_log_std=args.min_log_std,
-    #     max_log_std=args.max_log_std,
+    #     init_log_std=args.policy_init_log_std,
+    #     min_log_std=args.policy_min_log_std,
+    #     max_log_std=args.policy_max_log_std,
     #     rngs=rngs,
     # )
     decoder = MultiHeadGaussDecoder(
-        input_dim=args.encoder_cells[-1],
-        hidden_dim=args.head_hidden,
+        input_dim=args.policy_encoder_cells[-1],
+        hidden_dim=args.policy_head_hidden,
         output_dim=mdp.design_dim,
-        init_log_std=args.init_log_std,
-        min_log_std=args.min_log_std,
-        max_log_std=args.max_log_std,
+        init_log_std=args.policy_init_log_std,
+        min_log_std=args.policy_min_log_std,
+        max_log_std=args.policy_max_log_std,
         rngs=rngs,
     )
     policy = RecurrentHistoryGaussPolicy(
@@ -111,12 +111,12 @@ def main():
     def callback(epoch):
         history = smc_for_mdp(
             rng_key=random.fold_in(rng_key, epoch),
-            num_time_steps=mdp.num_time_steps,
-            num_particles=args.num_eval_rollouts,
             policy=policy,
             dynamics=mdp.dynamics,
             reward_fn=mdp.reward_fn,
             temperature=args.temperature,
+            num_time_steps=mdp.num_time_steps,
+            num_particles=args.num_eval_rollouts,
             ess_threshold=0.0,
             stochastic=False,
         )
@@ -133,16 +133,16 @@ def main():
     rng_key, sub_key = random.split(rng_key)
     policy = score_climbing(
         rng_key=sub_key,
-        num_time_steps=mdp.num_time_steps,
-        num_particles=args.num_particles,
         policy=policy,
         dynamics=mdp.dynamics,
         reward_fn=mdp.reward_fn,
         temperature=args.temperature,
-        num_epochs=args.num_epochs,
-        batch_size=args.batch_size,
-        learning_rate=args.learning_rate,
+        num_time_steps=mdp.num_time_steps,
+        num_particles=args.num_particles,
         ess_threshold=args.ess_threshold,
+        num_epochs=args.num_epochs,
+        policy_batch_size=args.policy_batch_size,
+        policy_learning_rate=args.policy_learning_rate,
         callback=callback,
     )
     print("\nTraining complete.")
@@ -153,12 +153,12 @@ def main():
     rng_key, sub_key = random.split(rng_key)
     history = smc_for_mdp(
         rng_key=sub_key,
-        num_time_steps=mdp.num_time_steps,
-        num_particles=args.num_eval_rollouts,
         policy=policy,
         dynamics=mdp.dynamics,
         reward_fn=mdp.reward_fn,
         temperature=args.temperature,
+        num_time_steps=mdp.num_time_steps,
+        num_particles=args.num_eval_rollouts,
         ess_threshold=0.0,
         stochastic=False,
     )
