@@ -40,6 +40,7 @@ def execute_policy(
     policy: Policy,
     dynamics: Dynamics,
     reward_fn: MDPReward,
+    *,
     num_time_steps: int,
     num_sim_envs: int,
     stochastic: bool = True,
@@ -378,29 +379,29 @@ def update_policy(
 
 def actor_critic(
     rng_key: Array,
-    risk_param: float,
     policy: Policy,
     critics: Critic,
     targets: Critic,
     dynamics: Dynamics,
     reward_fn: MDPReward,
     *,
-    num_epochs: int,
-    num_sim_envs: int,
+    risk_param: float,
+    discount: float = 0.99,
+    entropy_mult: float = 1.0,
     num_time_steps: int,
-    num_design_samples: int,
-    window_length: int,
-    burn_in_length: int,
+    num_sim_envs: int,
     max_buffer_size: int,
     min_buffer_size: int,
-    batch_size: int,
+    window_length: int,
+    burn_in_length: int,
+    num_epochs: int,
     num_updates_per_epoch: int,
-    discount: float = 0.99,
+    batch_size: int,
+    num_design_samples: int,
     policy_lr: float = 3e-4,
     critic_lr: float = 3e-4,
     polyak_lr: float = 0.005,
     entropy_lr: float | None = 3e-4,
-    entropy_mult: float = 1.0,
     entropy_decay: float = 0.0,
     callback: Callable | None = None,
 ) -> Policy:
@@ -421,11 +422,6 @@ def actor_critic(
     Args:
         rng_key: Array
             Random key.
-        risk_param: float
-            Risk parameter ``eta`` of the exponential utility ``T_eta``,
-            used directly. ``0`` is risk-neutral; negative is
-            risk-averse. Unlike the BA-MDP trainer, no Sibson ``alpha``
-            conversion is applied.
         policy: Policy
             Recurrent Gaussian policy, mutated in place.
         critics: Critic
@@ -436,30 +432,39 @@ def actor_critic(
             Sample-able transition.
         reward_fn: MDPReward
             ``reward_fn(obs, design) -> reward``.
-        num_epochs: int
-            Number of training epochs.
-        num_sim_envs: int
-            Parallel episodes rolled out per epoch.
+        risk_param: float
+            Risk parameter ``eta`` of the exponential utility ``T_eta``,
+            used directly. ``0`` is risk-neutral; negative is
+            risk-averse. Unlike the BA-MDP trainer, no Sibson ``alpha``
+            conversion is applied.
+        discount: float
+            Reward discount factor gamma.
+        entropy_mult: float
+            Initial value of the SAC entropy multiplier (held in an
+            ``EntropyMult`` module). With ``entropy_lr=None`` this is
+            also the fixed value used throughout training.
         num_time_steps: int
             Episode horizon ``T``.
-        num_design_samples: int
-            Designs drawn per state in the V-estimate and policy loss (M).
-        window_length: int
-            ``L``, size of the loss-contributing tail of each sample. Pass
-            ``0`` or ``num_time_steps`` for full-episode training.
-        burn_in_length: int
-            ``W``, size of the encoder warm-up prefix (R2D2-style).
+        num_sim_envs: int
+            Parallel episodes rolled out per epoch.
         max_buffer_size: int
             Replay-buffer capacity in episodes.
         min_buffer_size: int
             Buffer size at which the warm-up phase ends and per-epoch
             gradient updates begin.
-        batch_size: int
-            Windows per gradient step.
+        window_length: int
+            ``L``, size of the loss-contributing tail of each sample. Pass
+            ``0`` or ``num_time_steps`` for full-episode training.
+        burn_in_length: int
+            ``W``, size of the encoder warm-up prefix (R2D2-style).
+        num_epochs: int
+            Number of training epochs.
         num_updates_per_epoch: int
             Gradient updates performed per epoch.
-        discount: float
-            Reward discount factor gamma.
+        batch_size: int
+            Windows per gradient step.
+        num_design_samples: int
+            Designs drawn per state in the V-estimate and policy loss (M).
         policy_lr: float
             Adam learning rate for the policy.
         critic_lr: float
@@ -470,10 +475,6 @@ def actor_critic(
             Adam learning rate for the SAC v2 dual update on
             ``log entropy_mult``. ``None`` keeps the multiplier fixed at
             ``entropy_mult``.
-        entropy_mult: float
-            Initial value of the SAC entropy multiplier (held in an
-            ``EntropyMult`` module). With ``entropy_lr=None`` this is
-            also the fixed value used throughout training.
         entropy_decay: float
             Per-epoch decrement applied to ``entropy_target``. Only takes
             effect when ``entropy_lr`` is set.
@@ -516,8 +517,8 @@ def actor_critic(
             policy=policy,
             dynamics=dynamics,
             reward_fn=reward_fn,
-            num_sim_envs=num_sim_envs,
             num_time_steps=num_time_steps,
+            num_sim_envs=num_sim_envs,
         )
         buffer.push(episodes)
 
@@ -531,8 +532,8 @@ def actor_critic(
             policy=policy,
             dynamics=dynamics,
             reward_fn=reward_fn,
-            num_sim_envs=num_sim_envs,
             num_time_steps=num_time_steps,
+            num_sim_envs=num_sim_envs,
         )
         buffer.push(episodes)
 

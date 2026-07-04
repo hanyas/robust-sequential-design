@@ -139,11 +139,11 @@ def step_policy(
 )
 def execute_policy(
     rng_key: Array,
-    alpha: float,
     policy: RecurrentHistoryGaussPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     *,
+    alpha: float,
     num_time_steps: int,
     num_sim_envs: int,
     stochastic: bool = True,
@@ -160,9 +160,6 @@ def execute_policy(
     Args:
         rng_key: Array
             Random key.
-        alpha: float
-            Sibson robustness parameter threaded into ``dynamics`` and
-            ``reward_fn``.
         policy: RecurrentHistoryGaussPolicy
             Recurrent Gaussian sampler used at every step.
         dynamics: BeliefDynamics
@@ -170,6 +167,9 @@ def execute_policy(
             ``init_belief`` / ``update_belief``.
         reward_fn: BAMDPReward
             ``reward_fn(alpha, next_obs, belief, obs, design) -> reward``.
+        alpha: float
+            Sibson robustness parameter threaded into ``dynamics`` and
+            ``reward_fn``.
         num_time_steps: int
             Number of time steps per episode (T).
         num_sim_envs: int
@@ -498,30 +498,30 @@ def update_policy(
 
 def actor_critic(
     rng_key: Array,
-    alpha: float,
     policy: RecurrentHistoryGaussPolicy,
     critics: RecurrentHistoryCriticEnsemble,
     targets: RecurrentHistoryCriticEnsemble,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     *,
-    num_epochs: int,
-    num_sim_envs: int,
+    alpha: float,
+    discount: float = 0.99,
+    entropy_mult: float = 1.0,
     num_time_steps: int,
-    num_updates_per_epoch: int,
-    num_design_samples: int,
+    num_sim_envs: int,
     max_buffer_size: int,
     min_buffer_size: int,
+    window_length: int = 0,
+    burn_in_length: int = 0,
+    num_epochs: int,
+    num_updates_per_epoch: int,
     batch_size: int,
-    discount: float = 0.99,
+    num_design_samples: int,
     policy_lr: float = 3e-4,
     critic_lr: float = 3e-4,
     polyak_lr: float = 0.005,
     entropy_lr: float | None = 3e-4,
-    entropy_mult: float = 1.0,
     entropy_decay: float = 0.0,
-    window_length: int = 0,
-    burn_in_length: int = 0,
     callback: Callable | None = None,
 ) -> RecurrentHistoryGaussPolicy:
     """Risk-sensitive SAC training loop on the BA-MDP, recurrent variant.
@@ -577,10 +577,10 @@ def actor_critic(
         rng_key, sub_key = random.split(rng_key)
         episodes = execute_policy(
             rng_key=sub_key,
-            alpha=alpha,
             policy=policy,
             dynamics=dynamics,
             reward_fn=reward_fn,
+            alpha=alpha,
             num_time_steps=num_time_steps,
             num_sim_envs=num_sim_envs,
         )
@@ -593,10 +593,10 @@ def actor_critic(
         rng_key, sub_key = random.split(rng_key)
         episodes = execute_policy(
             rng_key=sub_key,
-            alpha=alpha,
             policy=policy,
             dynamics=dynamics,
             reward_fn=reward_fn,
+            alpha=alpha,
             num_time_steps=num_time_steps,
             num_sim_envs=num_sim_envs,
         )

@@ -176,15 +176,15 @@ def rollout_policy(
     Args:
         rng_key: Array
             Random key.
-        alpha: float
-            Sibson robustness parameter threaded into ``dynamics`` and
-            ``reward_fn``.
         policy: PooledHistoryGaussPolicy
             Set-encoder Gaussian policy.
         dynamics: BeliefDynamics
             Belief-conditioned transition.
         reward_fn: BAMDPReward
             Per-step reward.
+        alpha: float
+            Sibson robustness parameter threaded into ``dynamics`` and
+            ``reward_fn``.
         num_time_steps: int
             Episode horizon ``T``.
         num_sim_envs: int
@@ -241,11 +241,11 @@ def rollout_policy(
 
 def execute_policy(
     rng_key: Array,
-    alpha: float,
     policy: PooledHistoryGaussPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     *,
+    alpha: float,
     num_time_steps: int,
     num_sim_envs: int,
     stochastic: bool = True,
@@ -259,14 +259,14 @@ def execute_policy(
     Args:
         rng_key: Array
             Random key.
-        alpha: float
-            Sibson robustness parameter.
         policy: PooledHistoryGaussPolicy
             Set-encoder Gaussian policy.
         dynamics: BeliefDynamics
             Belief-conditioned transition.
         reward_fn: BAMDPReward
             Per-step reward.
+        alpha: float
+            Sibson robustness parameter.
         num_time_steps: int
             Episode horizon ``T``.
         num_sim_envs: int
@@ -552,30 +552,30 @@ def update_policy(
 
 def actor_critic(
     rng_key: Array,
-    alpha: float,
     policy: PooledHistoryGaussPolicy,
     critics: PooledHistoryCriticEnsemble,
     targets: PooledHistoryCriticEnsemble,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     *,
-    num_epochs: int,
-    num_sim_envs: int,
+    alpha: float,
+    discount: float = 0.99,
+    entropy_mult: float = 1.0,
     num_time_steps: int,
-    num_updates_per_epoch: int,
-    num_design_samples: int,
+    num_sim_envs: int,
     max_buffer_size: int,
     min_buffer_size: int,
+    window_length: int = 0,
+    burn_in_length: int = 0,
+    num_epochs: int,
+    num_updates_per_epoch: int,
     batch_size: int,
-    discount: float = 0.99,
+    num_design_samples: int,
     policy_lr: float = 3e-4,
     critic_lr: float = 3e-4,
     polyak_lr: float = 0.005,
     entropy_lr: float | None = 3e-4,
-    entropy_mult: float = 1.0,
     entropy_decay: float = 0.0,
-    window_length: int = 0,
-    burn_in_length: int = 0,
     callback: Callable | None = None,
 ) -> PooledHistoryGaussPolicy:
     """Risk-sensitive SAC training loop on the BA-MDP, pooled variant.
