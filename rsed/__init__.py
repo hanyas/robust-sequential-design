@@ -31,10 +31,14 @@ from rsed.envs import create_pendulum_mdp
 from rsed.envs import create_pendulum_ssm
 from rsed.envs import quadratic_reward
 from rsed.envs import robust_info_gain_reward
+from rsed.inference import HistoryGaussProposal
 from rsed.inference import Kernel
 from rsed.inference import TrainableKernel
+from rsed.inference import PooledTransitionEncoder
 from rsed.inference import alpha_expectation
 from rsed.inference import create_independence_kernel
+from rsed.inference import create_learned_independence_kernel
+from rsed.inference import create_learned_random_walk_kernel
 from rsed.inference import create_log_independence_kernel
 from rsed.inference import initialize_kalman_belief
 from rsed.inference import initialize_smc_belief
@@ -44,6 +48,8 @@ from rsed.inference import nominal_expectation
 from rsed.inference import nominal_log_weights_from_alpha
 from rsed.inference import prepend_tree
 from rsed.inference import resample_smc_belief
+from rsed.inference import train_history_gauss_proposal
+from rsed.inference import train_history_gauss_step
 from rsed.inference import update_kalman_belief
 from rsed.inference import update_smc_belief
 from rsed.arch import AttentionBeliefEncoder
@@ -130,11 +136,15 @@ __all__ = [
     "PooledHistoryUniformPolicy",
     "RecurrentHistoryUniformPolicy",
     "Tanh",
+    "HistoryGaussProposal",
+    "PooledTransitionEncoder",
     "alpha_expectation",
     "create_cartpole_bamdp",
     "create_cartpole_ssm",
     "create_belief_critic_ensemble",
     "create_independence_kernel",
+    "create_learned_independence_kernel",
+    "create_learned_random_walk_kernel",
     "create_log_independence_kernel",
     "create_pooled_history_critic_ensemble",
     "create_recurrent_history_critic_ensemble",
@@ -154,6 +164,8 @@ __all__ = [
     "resample_smc_belief",
     "robust_info_gain_reward",
     "train_belief_gauss_policy",
+    "train_history_gauss_proposal",
+    "train_history_gauss_step",
     "train_recurrent_history_gauss_policy",
     "train_pooled_history_gauss_policy",
     "update_kalman_belief",

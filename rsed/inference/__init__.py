@@ -1,3 +1,7 @@
+from rsed.arch import PooledTransitionEncoder
+
+from .types import Kernel
+from .types import TrainableKernel
 from rsed.types import BeliefInfo
 from rsed.types import Cache
 from rsed.types import HistoryInfo
@@ -13,6 +17,13 @@ from .kalman import initialize_kalman_belief
 from .kalman import nominal_kalman_belief
 from .kalman import update_kalman_belief
 from .mala import create_mala_kernel
+from .proposal import HistoryGaussProposal
+from .proposal import LearnedIndependenceKernel
+from .proposal import LearnedRandomWalkKernel
+from .proposal import create_learned_independence_kernel
+from .proposal import create_learned_random_walk_kernel
+from .proposal import train_history_gauss_proposal
+from .proposal import train_history_gauss_step
 from .rwmh import create_log_random_walk_kernel
 from .rwmh import create_random_walk_kernel
 from .rwmh import make_cov_proposal
@@ -25,8 +36,6 @@ from .tilting import log_alpha_target
 from .tilting import log_path_likelihood
 from .tilting import nominal_expectation
 from .tilting import nominal_log_weights_from_alpha
-from .types import Kernel
-from .types import TrainableKernel
 from .weights import effective_sample_size
 from .weights import multinomial_resampling
 from .weights import normalize_log_weights
@@ -36,11 +45,17 @@ __all__ = [
     "BeliefInfo",
     "HistoryInfo",
     "Cache",
+    "HistoryGaussProposal",
     "Kernel",
+    "LearnedIndependenceKernel",
+    "LearnedRandomWalkKernel",
     "TrainableKernel",
+    "PooledTransitionEncoder",
     "alpha_expectation",
     "append_tree",
     "create_independence_kernel",
+    "create_learned_independence_kernel",
+    "create_learned_random_walk_kernel",
     "create_log_independence_kernel",
     "create_log_random_walk_kernel",
     "create_mala_kernel",
@@ -60,6 +75,8 @@ __all__ = [
     "prepend_tree",
     "resample_smc_belief",
     "systematic_resampling",
+    "train_history_gauss_proposal",
+    "train_history_gauss_step",
     "update_kalman_belief",
     "update_smc_belief",
     "weighted_mean",
