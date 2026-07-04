@@ -1,20 +1,25 @@
 """
-Shared function-approximation blocks used by both the policy and the
-critic packages: generic trunks, history / belief encoders, and the
+Shared function-approximation blocks used by the policy, critic, and
+inference packages: generic trunks, history / belief encoders, and the
 SAC entropy-multiplier container.
+
+This module must not import from other ``rsed`` packages at runtime:
+``rsed.inference`` (via the learned-proposal blocks) and ``rsed.envs``
+both import from here, so a top-level import in either direction is
+circular.
 """
 
 from __future__ import annotations
 
-from typing import Sequence
+from typing import TYPE_CHECKING, Sequence
 
 from flax import nnx
 import jax
 from jax import Array
 import jax.numpy as jnp
 
-from rsed.envs.types import Normalizer
-from rsed.inference.statistics import weighted_quantiles
+if TYPE_CHECKING:
+    from rsed.envs.types import Normalizer
 
 
 class MLP(nnx.Module):
@@ -282,6 +287,91 @@ class PooledHistoryEncoder(nnx.Module):
         """
         per_pair = self.encode(observations, designs)
         return jnp.sum(per_pair * mask[..., None], axis=-2)
+
+    @property
+    def dim(self) -> int:
+        return self.pooling_dim
+
+
+class PooledTransitionEncoder(nnx.Module):
+    """Permutation-invariant deep-set encoder over transition triples.
+
+    Each history step contributes one triple ``(design, observation,
+    next observation)`` — the sufficient inputs of one likelihood factor
+    ``f(x_s | x_{s-1}, xi_{s-1}, theta)`` — encoded by a shared MLP and
+    masked sum-pooled into a fixed-size vector. Because a product of
+    per-transition likelihood factors is order-invariant, the pooled
+    representation loses nothing the tilted posterior uses.
+    """
+
+    def __init__(
+        self,
+        obs_dim: int,
+        design_dim: int,
+        hidden_dim: Sequence[int],
+        pooling_dim: int,
+        *,
+        normalizer: Normalizer | None = None,
+        rngs: nnx.Rngs,
+    ):
+        """Build the per-triple MLP and optionally store an obs normaliser.
+
+        Args:
+            obs_dim: int
+                Observation dimensionality at each step.
+            design_dim: int
+                Design dimensionality at each step.
+            hidden_dim: Sequence[int]
+                Widths of the per-triple MLP's hidden layers.
+            pooling_dim: int
+                Width of the per-triple output and the pooled history vector.
+            normalizer: Normalizer | None
+                Constant per-dim affine layer applied to observations before
+                the per-triple MLP. ``None`` disables observation rescaling.
+            rngs: nnx.Rngs
+                Parameter RNG keys.
+        """
+        self.pooling_dim = int(pooling_dim)
+        self.normalizer = normalizer
+        self.encoder = MLP(
+            input_dim=design_dim + 2 * obs_dim,
+            hidden_dim=hidden_dim,
+            output_dim=pooling_dim,
+            rngs=rngs,
+        )
+
+    def __call__(
+        self,
+        observations: Array,
+        designs: Array,
+        mask: Array,
+    ) -> Array:
+        """Encode and sum-pool a batch of variable-length transition histories.
+
+        Triple ``s`` is ``(designs[..., s, :], observations[..., s, :],
+        observations[..., s + 1, :])``.
+
+        Args:
+            observations: Array
+                Full observation cache, shape ``(..., T + 1, obs_dim)``.
+            designs: Array
+                Full design cache, shape ``(..., T, design_dim)``.
+            mask: Array
+                Per-triple validity mask, shape ``(..., T)``. 1.0 for valid
+                triples, 0.0 for padded slots.
+
+        Returns:
+            Array
+                Sum-pooled history encoding, shape ``(..., pooling_dim)``.
+        """
+        if self.normalizer is not None:
+            observations = self.normalizer(observations)
+        triple = jnp.concatenate(
+            [designs, observations[..., :-1, :], observations[..., 1:, :]],
+            axis=-1,
+        )
+        per_triple = self.encoder(triple)
+        return jnp.sum(per_triple * mask[..., None], axis=-2)
 
     @property
     def dim(self) -> int:
@@ -678,6 +768,8 @@ class MomentsBeliefEncoder(nnx.Module):
             Array
                 Features of shape ``(B, (2 + num_quantiles) * particle_dim)``.
         """
+        from rsed.inference.statistics import weighted_quantiles
+
         particles_n = (particles - self.prior_mean) / self.prior_std
 
         mu = jnp.einsum("...m,...md->...d", weights, particles_n)
