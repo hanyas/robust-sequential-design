@@ -25,17 +25,18 @@ from rsed.utils import batch_data
 
 def score_climbing(
     rng_key: Array,
-    num_time_steps: int,
-    num_particles: int,
     policy: RecurrentHistoryGaussPolicy,
     dynamics: Dynamics,
     reward_fn: MDPReward,
+    *,
     temperature: float,
-    num_epochs: int,
-    batch_size: int,
-    learning_rate: float = 3e-4,
+    num_time_steps: int,
+    num_particles: int,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
+    num_epochs: int,
+    policy_batch_size: int,
+    policy_learning_rate: float = 3e-4,
     callback: Callable | None = None,
 ) -> RecurrentHistoryGaussPolicy:
     """Score-climbing loop: alternate SMC (E) and policy gradient (M).
@@ -46,10 +47,6 @@ def score_climbing(
     Args:
         rng_key: Array
             Random key.
-        num_time_steps: int
-            Trajectory length T.
-        num_particles: int
-            SMC particle count N.
         policy: RecurrentHistoryGaussPolicy
             Recurrent policy, updated in place.
         dynamics: Dynamics
@@ -58,16 +55,20 @@ def score_climbing(
             ``reward_fn(obs, design) -> reward``.
         temperature: float
             Inverse temperature.
-        num_epochs: int
-            Number of E-M iterations.
-        batch_size: int
-            Mini-batch size for M-step gradient updates.
-        learning_rate: float
-            Adam learning rate used for the M-step.
+        num_time_steps: int
+            Trajectory length T.
+        num_particles: int
+            SMC particle count N.
         ess_threshold: float
             Adaptive resampling threshold.
         resample_fn: Callable
             Resampling strategy.
+        num_epochs: int
+            Number of E-M iterations.
+        policy_batch_size: int
+            Mini-batch size for M-step gradient updates.
+        policy_learning_rate: float
+            Adam learning rate for the policy M-step.
         callback: Callable | None
             Optional ``fn(epoch)`` called at the start of every epoch and
             once more after the final epoch.
@@ -76,7 +77,7 @@ def score_climbing(
         RecurrentHistoryGaussPolicy
             The updated policy module.
     """
-    optimizer = nnx.Optimizer(policy, optax.adamw(learning_rate), wrt=nnx.Param)
+    optimizer = nnx.Optimizer(policy, optax.adamw(policy_learning_rate), wrt=nnx.Param)
 
     if callback is not None:
         callback(0)
@@ -86,12 +87,12 @@ def score_climbing(
         rng_key, sub_key = random.split(rng_key, 2)
         history = smc_for_mdp(
             rng_key=sub_key,
-            num_time_steps=num_time_steps,
-            num_particles=num_particles,
             policy=policy,
             dynamics=dynamics,
             reward_fn=reward_fn,
             temperature=temperature,
+            num_time_steps=num_time_steps,
+            num_particles=num_particles,
             ess_threshold=ess_threshold,
             resample_fn=resample_fn,
         )
@@ -101,7 +102,7 @@ def score_climbing(
 
         # --- M-step: maximise policy log-prob on sampled data ---
         rng_key, sub_key = random.split(rng_key)
-        batch_indices = batch_data(sub_key, num_particles, batch_size)
+        batch_indices = batch_data(sub_key, num_particles, policy_batch_size)
         for batch_idx in batch_indices:
             designs = jax.tree.map(lambda x: x[:, batch_idx], particles.designs)
             observations = jax.tree.map(lambda x: x[:, batch_idx], particles.observations)

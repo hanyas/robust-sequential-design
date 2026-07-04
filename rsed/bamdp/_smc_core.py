@@ -258,14 +258,15 @@ def smc_step(
 )
 def smc_for_bamdp(
     rng_key: Array,
-    num_time_steps: int,
-    num_particles: int,
-    alpha: float,
     policy: RecurrentHistoryPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
+    *,
+    alpha: float,
     slew_rate: float = 0.0,
     entropy_mult: float = 0.2,
+    num_time_steps: int,
+    num_particles: int,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
     stochastic: bool = True,
@@ -282,12 +283,6 @@ def smc_for_bamdp(
     Args:
         rng_key: Array
             Random key.
-        num_time_steps: int
-            Number of experimental steps T.
-        num_particles: int
-            Number of history particles N.
-        alpha: float
-            Robustness parameter in (0, 1).
         policy: RecurrentHistoryPolicy
             Recurrent design policy (frozen during the sweep).
         dynamics: BeliefDynamics
@@ -295,12 +290,18 @@ def smc_for_bamdp(
             ``init_belief`` / ``update_belief``).
         reward_fn: BAMDPReward
             ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t^alpha``.
+        alpha: float
+            Robustness parameter in (0, 1).
         slew_rate: float
             Penalty on design changes.
         entropy_mult: float
             Per-step entropy bonus weight. Adds ``-entropy_mult * log_prob``
             to the log-weight increment when ``stochastic=True``; ignored
             otherwise. Pass ``0.0`` for unbiased evaluation.
+        num_time_steps: int
+            Number of experimental steps T.
+        num_particles: int
+            Number of history particles N.
         ess_threshold: float
             ESS threshold for history resampling. ``0.0`` disables resampling.
         resample_fn: Callable
@@ -460,4 +461,3 @@ def backward_tracing(
     traced_indices = jnp.concatenate([traced_indices_inner, ancestor[None, :]], axis=0)
 
     return traced_particles, traced_beliefs, traced_indices
-

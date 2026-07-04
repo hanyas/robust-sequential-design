@@ -155,12 +155,13 @@ def smc_step(
 
 def smc_for_mdp(
     rng_key: Array,
-    num_time_steps: int,
-    num_particles: int,
     policy: RecurrentHistoryGaussPolicy,
     dynamics: Dynamics,
     reward_fn: MDPReward,
+    *,
     temperature: float = 0.1,
+    num_time_steps: int,
+    num_particles: int,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
     stochastic: bool = True,
@@ -170,10 +171,6 @@ def smc_for_mdp(
     Args:
         rng_key: Array
             Random key.
-        num_time_steps: int
-            Number of time steps T.
-        num_particles: int
-            Number of trajectory particles N.
         policy: RecurrentHistoryGaussPolicy
             Recurrent policy (frozen during the sweep).
         dynamics: Dynamics
@@ -182,6 +179,10 @@ def smc_for_mdp(
             ``reward_fn(obs, design) -> reward``.
         temperature: float
             Inverse temperature on reward.
+        num_time_steps: int
+            Number of time steps T.
+        num_particles: int
+            Number of trajectory particles N.
         ess_threshold: float
             ESS fraction below which we resample. Pass ``0.0`` to disable.
         resample_fn: Callable
