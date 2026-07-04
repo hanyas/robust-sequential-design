@@ -16,6 +16,10 @@ import optax
 
 from rsed.bamdp._smc_core import backward_tracing
 from rsed.bamdp._smc_core import smc_for_bamdp
+from rsed.inference.proposal import LearnedIndependenceKernel
+from rsed.inference.proposal import LearnedRandomWalkKernel
+from rsed.inference.proposal import train_history_gauss_proposal
+from rsed.inference.proposal import train_history_gauss_step
 from rsed.inference.weights import systematic_resampling
 from rsed.policy import train_belief_gauss_policy
 from rsed.policy import train_pooled_history_gauss_policy
@@ -25,8 +29,10 @@ from rsed.policy.pooled import PooledHistoryGaussPolicy
 from rsed.policy.types import RecurrentHistoryPolicy
 from rsed.types import BAMDPReward
 from rsed.types import BeliefDynamics
+from rsed.types import History
 from rsed.types import Particles
 from rsed.types import SMCBelief
+from rsed.inference.types import TrainableKernel
 from rsed.utils import batch_data
 
 
@@ -120,22 +126,105 @@ def flatten_pooled_triples(
     return observations, designs, time_indices, targets
 
 
+@jax.jit
+def flatten_kernel_rows(
+    history: History,
+    beliefs: SMCBelief,
+) -> tuple[Array, Array, Array, Array, Array]:
+    r"""Build filtering-time (history, tilted-cloud) rows for kernel training.
+
+    Builds the training rows consumed by the kernel ``train_...`` functions from
+    the raw sweep outputs — **not** from backward-traced trajectories.
+    At deployment the kernel fires at step ``t`` on the filtering
+    ensemble: every outer particle alive at that step, uniformly,
+    including lineages that are later resampled away. Traced data would
+    instead follow the smoothing marginals, whose ancestral coalescence
+    starves early-step coverage and never shows the kernel the surprising
+    prefixes that die — exactly where good rejuvenation matters. (The
+    policy M-step keeps traced data: score climbing's M-projection
+    requires samples of the twisted path measure; the kernel fit only
+    has to match its own deployment distribution.)
+
+    Each alive-at-``t`` particle's history prefix is reconstructed by
+    replaying the recorded ancestor indices through the same cache
+    recursion the sweep itself uses, so row ``(t, n)`` pairs the
+    observation/design caches and transition mask ``s < t`` of lineage
+    ``n`` at step ``t`` with ``beliefs[t]`` — the cloud that absorbed
+    exactly those ``t`` observations, in the same step-``t`` particle
+    indexing. Rows are row-major over ``(t, n)`` with ``t`` in ``1..T``.
+
+    Args:
+        history: History
+            Sweep output of ``smc_for_bamdp``, leading shape
+            ``(T + 1, N, ...)``; ``ancestors[t]`` are the resampling
+            indices applied at entry of step ``t``.
+        beliefs: SMCBelief
+            Time-major sweep beliefs, leading shape ``(T + 1, N, ...)``;
+            entry ``t`` has absorbed ``t`` transitions.
+
+    Returns:
+        tuple[Array, Array, Array, Array, Array]
+            ``(particles, weights, observations, designs, masks)`` with
+            leading axis ``T * N``: belief particles ``(T * N, M,
+            param_dim)`` and weights ``(T * N, M)``, observation caches
+            ``(T * N, T + 1, obs_dim)``, design caches ``(T * N, T,
+            design_dim)``, and transition masks ``(T * N, T)``.
+    """
+    observations = history.particles.observations
+    designs = history.particles.designs
+    num_steps = designs.shape[0] - 1
+    num_particles = designs.shape[1]
+
+    init_obs_cache = jnp.zeros((num_particles, num_steps + 1, observations.shape[-1]))
+    init_obs_cache = init_obs_cache.at[:, 0].set(observations[0])
+    init_design_cache = jnp.zeros((num_particles, num_steps, designs.shape[-1]))
+
+    def replay(carry, args):
+        obs_cache, design_cache = carry
+        time_index, ancestor, obs, design = args
+        obs_cache = obs_cache[ancestor].at[:, time_index].set(obs)
+        design_cache = design_cache[ancestor].at[:, time_index - 1].set(design)
+        return (obs_cache, design_cache), (obs_cache, design_cache)
+
+    time_indices = jnp.arange(1, num_steps + 1, dtype=jnp.int32)
+    _, (obs_caches, design_caches) = jax.lax.scan(
+        f=replay,
+        init=(init_obs_cache, init_design_cache),
+        xs=(time_indices, history.ancestors[1:], observations[1:], designs[1:]),
+    )
+
+    flat_size = num_steps * num_particles
+    flat_obs = obs_caches.reshape(flat_size, num_steps + 1, -1)
+    flat_designs = design_caches.reshape(flat_size, num_steps, -1)
+    flat_time = jnp.repeat(time_indices, num_particles)
+    masks = (jnp.arange(num_steps) < flat_time[..., None]).astype(flat_designs.dtype)
+
+    flat_beliefs = jax.tree.map(
+        lambda x: x[1:].reshape(flat_size, *x.shape[2:]),
+        beliefs,
+    )
+    return flat_beliefs.particles, flat_beliefs.weights, flat_obs, flat_designs, masks
+
+
 def score_climbing(
     rng_key: Array,
-    num_time_steps: int,
-    num_particles: int,
-    alpha: float,
     policy: RecurrentHistoryPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
+    *,
+    alpha: float,
     slew_rate: float,
-    num_epochs: int,
-    batch_size: int,
     entropy_mult: float = 0.0,
-    learning_rate: float = 3e-4,
-    grad_clip: float = 10.0,
+    num_time_steps: int,
+    num_particles: int,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
+    num_epochs: int,
+    policy_batch_size: int,
+    policy_learning_rate: float = 3e-4,
+    proposal_learning_rate: float = 3e-4,
+    proposal_batch_size: int | None = None,
+    max_gradient_norm: float = 10.0,
     callback: Callable | None = None,
 ) -> RecurrentHistoryPolicy:
     r"""Score-climbing loop for the BA-MDP: alternate nested SMC (E) and policy gradient (M).
@@ -143,40 +232,59 @@ def score_climbing(
     The policy is mutated in place by the M-step updates; the same module is
     returned for convenience.
 
+    When ``dynamics`` carries a :class:`rsed.inference.types.TrainableKernel`
+    (e.g. a learned independence-MH proposal), each epoch additionally
+    fits the kernel by amortised weighted maximum likelihood on the
+    E-step's filtering-time tilted clouds (see
+    :func:`flatten_kernel_rows`). The kernel presents its live
+    parameters at every jit boundary, so the next sweep — and any
+    evaluation reusing the same dynamics — sees the updates
+    automatically. The MH correction keeps the tilted target invariant
+    for every value of the kernel parameters, so this only changes
+    mixing, never the posterior. Static kernels pass through untouched.
+
     Args:
         rng_key: Array
             Random key.
-        num_time_steps: int
-            Number of experimental steps T.
-        num_particles: int
-            Number of history particles N.
-        alpha: float
-            Sibson robustness parameter. Must not equal 1, where the
-            Feynman-Kac potentials degenerate to uniform.
         policy: RecurrentHistoryPolicy
             Recurrent policy, updated in place.
         dynamics: BeliefDynamics
             Belief-conditioned transition object.
         reward_fn: BAMDPReward
             ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t^alpha``.
+        alpha: float
+            Sibson robustness parameter. Must not equal 1, where the
+            Feynman-Kac potentials degenerate to uniform.
         slew_rate: float
             Penalty on design changes $\|\xi_t - \xi_{t-1}\|^2$.
-        num_epochs: int
-            Number of E-M iterations.
-        batch_size: int
-            Mini-batch size for M-step gradient updates.
         entropy_mult: float
             Per-step entropy bonus weight passed to the E-step SMC sweep.
-        learning_rate: float
-            Adam learning rate used for the M-step.
-        grad_clip: float
-            Global L2 gradient-norm clip applied before the Adam update.
+        num_time_steps: int
+            Number of experimental steps T.
+        num_particles: int
+            Number of history particles N.
         ess_threshold: float
             ESS threshold for resampling.
         resample_fn: Callable
             Resampling function.
+        num_epochs: int
+            Number of E-M iterations.
+        policy_batch_size: int
+            Mini-batch size for the policy M-step gradient updates.
+        policy_learning_rate: float
+            Adam learning rate for the policy M-step.
+        proposal_learning_rate: float
+            Adam learning rate for the proposal M-step; ignored unless
+            ``dynamics.kernel`` is trainable.
+        proposal_batch_size: int | None
+            Mini-batch size for the proposal M-step; defaults to
+            ``policy_batch_size``. Ignored unless ``dynamics.kernel`` is
+            trainable.
+        max_gradient_norm: float
+            Global L2 gradient-norm clip applied before both M-steps'
+            Adam updates.
         callback: Callable | None
-            Optional fn(epoch) called each epoch.
+            Optional fn(epoch, diagnostics) called each epoch.
 
     Returns:
         RecurrentHistoryPolicy
@@ -193,12 +301,35 @@ def score_climbing(
     optimizer = nnx.Optimizer(
         policy,
         optax.chain(
-            optax.clip_by_global_norm(grad_clip),
-            optax.adam(learning_rate),
+            optax.clip_by_global_norm(max_gradient_norm),
+            optax.adam(policy_learning_rate),
         ),
         wrt=nnx.Param,
     )
     sign = 1.0 if alpha > 1.0 else -1.0
+
+    kernel = getattr(dynamics, "kernel", None)
+    train_kernel = isinstance(kernel, TrainableKernel)
+    if train_kernel:
+        kernel_optimizer = nnx.Optimizer(
+            kernel.module,
+            optax.chain(
+                optax.clip_by_global_norm(max_gradient_norm),
+                optax.adam(proposal_learning_rate),
+            ),
+            wrt=nnx.Param,
+        )
+        if proposal_batch_size is None:
+            proposal_batch_size = policy_batch_size
+        if isinstance(kernel, LearnedRandomWalkKernel):
+            train_kernel_fn = train_history_gauss_step
+        elif isinstance(kernel, LearnedIndependenceKernel):
+            train_kernel_fn = train_history_gauss_proposal
+        else:
+            raise ValueError(
+                f"no training routine for kernel {kernel.name!r}; add a "
+                "train_... function and dispatch it here."
+            )
 
     if callback is not None:
         callback(0, None)
@@ -208,21 +339,34 @@ def score_climbing(
         rng_key, sub_key = random.split(rng_key)
         history, beliefs, _, history_info, belief_info = smc_for_bamdp(
             rng_key=sub_key,
-            num_time_steps=num_time_steps,
-            num_particles=num_particles,
-            alpha=alpha,
             policy=policy,
             dynamics=dynamics,
             reward_fn=reward_fn,
+            alpha=alpha,
             slew_rate=slew_rate,
             entropy_mult=entropy_mult,
+            num_time_steps=num_time_steps,
+            num_particles=num_particles,
             ess_threshold=ess_threshold,
             resample_fn=resample_fn,
             stochastic=True,
         )
 
+        if train_kernel:
+            (
+                kernel_particles,
+                kernel_weights,
+                kernel_observations,
+                kernel_designs,
+                kernel_masks,
+            ) = flatten_kernel_rows(history=history, beliefs=beliefs)
+
         rng_key, sub_key = random.split(rng_key)
-        traced_particles, traced_beliefs, traced_indices = backward_tracing(
+        (
+            traced_particles,
+            traced_beliefs,
+            traced_indices,
+        ) = backward_tracing(
             rng_key=sub_key,
             history=history,
             beliefs=beliefs,
@@ -233,14 +377,18 @@ def score_climbing(
         grad_norms: list[Array] = []
 
         if isinstance(policy, BeliefGaussPolicy):
-            flat_designs, flat_observations, flat_beliefs = flatten_belief_triples(
+            (
+                flat_designs,
+                flat_observations,
+                flat_beliefs,
+            ) = flatten_belief_triples(
                 traced_particles=traced_particles,
                 traced_beliefs=traced_beliefs,
             )
             num_triples = flat_designs.shape[0]
 
             rng_key, sub_key = random.split(rng_key)
-            batch_indices = batch_data(sub_key, num_triples, batch_size)
+            batch_indices = batch_data(sub_key, num_triples, policy_batch_size)
             for batch_idx in batch_indices:
                 beliefs = jax.tree.map(lambda x: x[batch_idx, ...], flat_beliefs)
                 designs = jax.tree.map(lambda x: x[batch_idx, ...], flat_designs)
@@ -263,7 +411,7 @@ def score_climbing(
             flat_masks = (jnp.arange(flat_designs.shape[-2]) < (flat_time[..., None] - 1)).astype(flat_designs.dtype)
 
             rng_key, sub_key = random.split(rng_key)
-            batch_indices = batch_data(sub_key, num_triples, batch_size)
+            batch_indices = batch_data(sub_key, num_triples, policy_batch_size)
             for batch_idx in batch_indices:
                 loss, grad_norm = train_pooled_history_gauss_policy(
                     policy=policy,
@@ -278,7 +426,7 @@ def score_climbing(
                 grad_norms.append(grad_norm)
         else:
             rng_key, sub_key = random.split(rng_key)
-            batch_indices = batch_data(sub_key, num_particles, batch_size)
+            batch_indices = batch_data(sub_key, num_particles, policy_batch_size)
             for batch_idx in batch_indices:
                 designs = jax.tree.map(lambda x: x[:, batch_idx], traced_particles.designs)
                 observations = jax.tree.map(lambda x: x[:, batch_idx], traced_particles.observations)
@@ -292,12 +440,34 @@ def score_climbing(
                 losses.append(loss)
                 grad_norms.append(grad_norm)
 
+        kernel_losses: list[Array] = []
+        kernel_grad_norms: list[Array] = []
+
+        if train_kernel:
+            num_rows = kernel_weights.shape[0]
+            rng_key, sub_key = random.split(rng_key)
+            batch_indices = batch_data(sub_key, num_rows, proposal_batch_size)
+            for batch_idx in batch_indices:
+                loss, grad_norm = train_kernel_fn(
+                    proposal=kernel.module,
+                    optimizer=kernel_optimizer,
+                    particles=kernel_particles[batch_idx],
+                    weights=kernel_weights[batch_idx],
+                    observations=kernel_observations[batch_idx],
+                    designs=kernel_designs[batch_idx],
+                    masks=kernel_masks[batch_idx],
+                )
+                kernel_losses.append(loss)
+                kernel_grad_norms.append(grad_norm)
+
         diagnostics = {
             "history_info": history_info,
             "belief_info": belief_info,
             "traced_indices": traced_indices,
             "losses": jnp.stack(losses) if losses else jnp.zeros((0,)),
             "grad_norms": jnp.stack(grad_norms) if grad_norms else jnp.zeros((0,)),
+            "kernel_losses": jnp.stack(kernel_losses) if kernel_losses else jnp.zeros((0,)),
+            "kernel_grad_norms": jnp.stack(kernel_grad_norms) if kernel_grad_norms else jnp.zeros((0,)),
         }
         if callback is not None:
             callback(epoch + 1, diagnostics)

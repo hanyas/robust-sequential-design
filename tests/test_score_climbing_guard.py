@@ -17,13 +17,13 @@ def test_score_climbing_rejects_alpha_one() -> None:
     with pytest.raises(ValueError, match="alpha == 1"):
         score_climbing(
             rng_key=None,
-            num_time_steps=10,
-            num_particles=8,
-            alpha=1.0,
             policy=None,
             dynamics=None,
             reward_fn=None,
+            alpha=1.0,
             slew_rate=0.0,
+            num_time_steps=10,
+            num_particles=8,
             num_epochs=1,
-            batch_size=4,
+            policy_batch_size=4,
         )
