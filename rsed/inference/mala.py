@@ -6,7 +6,7 @@ from jax import random
 import jax.numpy as jnp
 
 from rsed.inference.tilting import log_alpha_target
-from rsed.types import Kernel
+from rsed.inference.types import Kernel
 from rsed.types import Likelihood
 from rsed.types import Prior
 from rsed.types import SMCBelief
@@ -154,3 +154,15 @@ def create_mala_kernel(
             The move kernel consumed by ``SMCBeliefDynamics``.
     """
     return MALAKernel(step_size=step_size, num_moves=num_moves)
+
+
+def _mala_flatten(kernel: MALAKernel):
+    return (), (kernel.step_size, kernel.num_moves)
+
+
+def _mala_unflatten(aux, children):
+    step_size, num_moves = aux
+    return MALAKernel(step_size=step_size, num_moves=num_moves)
+
+
+jax.tree_util.register_pytree_node(MALAKernel, _mala_flatten, _mala_unflatten)

@@ -15,7 +15,7 @@ from jax import Array
 import jax.numpy as jnp
 
 from rsed.inference.weights import systematic_resampling
-from rsed.types import Kernel
+from rsed.inference.types import Kernel
 
 _DESIGN_SHIFT = 0.0
 _DESIGN_SCALE = 5.0

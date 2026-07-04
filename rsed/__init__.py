@@ -31,6 +31,8 @@ from rsed.envs import create_pendulum_mdp
 from rsed.envs import create_pendulum_ssm
 from rsed.envs import quadratic_reward
 from rsed.envs import robust_info_gain_reward
+from rsed.inference import Kernel
+from rsed.inference import TrainableKernel
 from rsed.inference import alpha_expectation
 from rsed.inference import initialize_kalman_belief
 from rsed.inference import initialize_smc_belief
@@ -69,7 +71,6 @@ from rsed.types import GaussianLikelihood
 from rsed.types import History
 from rsed.types import HistoryInfo
 from rsed.types import KalmanBelief
-from rsed.types import Kernel
 from rsed.types import Likelihood
 from rsed.types import Particles
 from rsed.types import Prior
@@ -122,6 +123,7 @@ __all__ = [
     "SMCBelief",
     "SMCBeliefDynamics",
     "SSM",
+    "TrainableKernel",
     "BeliefUniformPolicy",
     "PooledHistoryUniformPolicy",
     "RecurrentHistoryUniformPolicy",

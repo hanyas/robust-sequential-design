@@ -23,7 +23,7 @@ from rsed.inference.weights import systematic_resampling
 from rsed.types import BeliefInfo
 from rsed.types import GaussianLikelihood
 from rsed.types import KalmanBelief
-from rsed.types import Kernel
+from rsed.inference.types import Kernel
 from rsed.types import Likelihood
 from rsed.types import Prior
 from rsed.types import SMCBelief
@@ -56,9 +56,8 @@ class ParametricDynamics(NamedTuple):
 
 
 def _smc_flatten(x):
-    return (x.prior,), (
+    return (x.prior, x.kernel), (
         x.likelihood,
-        x.kernel,
         x.ess_threshold,
         x.resample_fn,
         x.num_particles,
@@ -66,9 +65,10 @@ def _smc_flatten(x):
 
 
 def _smc_unflatten(aux, children):
-    likelihood, kernel, ess_threshold, resample_fn, num_particles = aux
+    likelihood, ess_threshold, resample_fn, num_particles = aux
+    prior, kernel = children
     return SMCBeliefDynamics(
-        prior=children[0],
+        prior=prior,
         likelihood=likelihood,
         kernel=kernel,
         ess_threshold=ess_threshold,
@@ -86,6 +86,13 @@ class SMCBeliefDynamics(NamedTuple):
     **not** stored on the object: it is supplied by the caller at every
     method invocation so the same dynamics can be reused across
     robustness levels.
+
+    The kernel travels in the pytree *children* (see ``_smc_flatten``),
+    not in the static aux data, so kernels carrying trainable parameter
+    state (:class:`rsed.inference.proposal.LearnedIndependenceKernel`)
+    enter jitted sweeps as traced data rather than being baked into the
+    compiled trace as stale constants. Every kernel class must therefore
+    be registered as a pytree.
     """
 
     prior: Prior

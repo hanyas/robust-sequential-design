@@ -19,7 +19,7 @@ from rsed.inference import update_smc_belief
 from rsed.inference.mala import create_mala_kernel
 from rsed.policy import RecurrentHistoryUniformPolicy
 from rsed.types import BeliefInfo
-from rsed.types import Kernel
+from rsed.inference.types import Kernel
 from rsed.types import Likelihood
 from rsed.types import Prior
 from rsed.types import SMCBelief

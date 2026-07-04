@@ -8,7 +8,7 @@ from jax import random
 import jax.numpy as jnp
 
 from rsed.inference.tilting import log_alpha_target
-from rsed.types import Kernel
+from rsed.inference.types import Kernel
 from rsed.types import Likelihood
 from rsed.types import Prior
 from rsed.types import SMCBelief
@@ -269,3 +269,25 @@ def create_log_random_walk_kernel(
             The move kernel consumed by ``SMCBeliefDynamics``.
     """
     return LogRandomWalkKernel(proposal_fn=proposal_fn, num_moves=num_moves)
+
+
+def _random_walk_flatten(kernel: RandomWalkKernel):
+    return (), (kernel.proposal_fn, kernel.num_moves)
+
+
+def _random_walk_unflatten(aux, children):
+    proposal_fn, num_moves = aux
+    return RandomWalkKernel(proposal_fn=proposal_fn, num_moves=num_moves)
+
+
+def _log_random_walk_flatten(kernel: LogRandomWalkKernel):
+    return (), (kernel.proposal_fn, kernel.num_moves)
+
+
+def _log_random_walk_unflatten(aux, children):
+    proposal_fn, num_moves = aux
+    return LogRandomWalkKernel(proposal_fn=proposal_fn, num_moves=num_moves)
+
+
+jax.tree_util.register_pytree_node(RandomWalkKernel, _random_walk_flatten, _random_walk_unflatten)
+jax.tree_util.register_pytree_node(LogRandomWalkKernel, _log_random_walk_flatten, _log_random_walk_unflatten)

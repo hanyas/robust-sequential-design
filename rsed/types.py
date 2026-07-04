@@ -1,5 +1,6 @@
-"""Cross-cutting types: distributions, dynamics, beliefs, kernels, and
-SMC bookkeeping containers / per-step diagnostics.
+"""Cross-cutting types: distributions, dynamics, beliefs, and SMC
+bookkeeping containers / per-step diagnostics. The move-kernel protocols
+live in ``rsed.inference.types``.
 """
 
 from __future__ import annotations
@@ -207,25 +208,6 @@ class KalmanBelief(NamedTuple):
 
 
 Belief = Union[SMCBelief, KalmanBelief]
-
-
-@runtime_checkable
-class Kernel(Protocol):
-    """An MCMC move kernel that refreshes particles after resampling."""
-
-    name: str
-
-    def apply(
-        self,
-        rng_key: Array,
-        alpha: float,
-        prior: Prior,
-        likelihood: Likelihood,
-        belief: SMCBelief,
-        observations: Array,
-        designs: Array,
-        time_index: int,
-    ) -> tuple[SMCBelief, Array]: ...
 
 
 class Cache(NamedTuple):

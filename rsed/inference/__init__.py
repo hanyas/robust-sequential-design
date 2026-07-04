@@ -23,6 +23,8 @@ from .tilting import log_alpha_target
 from .tilting import log_path_likelihood
 from .tilting import nominal_expectation
 from .tilting import nominal_log_weights_from_alpha
+from .types import Kernel
+from .types import TrainableKernel
 from .weights import effective_sample_size
 from .weights import multinomial_resampling
 from .weights import normalize_log_weights
@@ -32,6 +34,8 @@ __all__ = [
     "BeliefInfo",
     "HistoryInfo",
     "Cache",
+    "Kernel",
+    "TrainableKernel",
     "alpha_expectation",
     "append_tree",
     "create_log_random_walk_kernel",
