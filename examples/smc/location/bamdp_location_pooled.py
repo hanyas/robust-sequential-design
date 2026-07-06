@@ -1,5 +1,9 @@
 """
 Score-climbing deep-set history policy for the location-finding BA-MDP.
+The belief rejuvenation kernel is selectable: the handcrafted covariance-
+preconditioned random walk, or a learned proposal (amortized
+independence-MH or preconditioned random walk) trained alongside the
+design policy.
 """
 
 import argparse
@@ -14,8 +18,13 @@ import matplotlib.pyplot as plt
 from rsed.bamdp import score_climbing
 from rsed.bamdp import smc_for_bamdp
 from rsed.envs import create_location_bamdp
+from rsed.envs import create_location_ssm
+from rsed.inference import HistoryGaussProposal
+from rsed.inference import PooledTransitionEncoder
+from rsed.inference import create_learned_independence_kernel
+from rsed.inference import create_learned_random_walk_kernel
+from rsed.inference import make_cov_proposal
 from rsed.inference.rwmh import create_random_walk_kernel
-from rsed.inference.rwmh import make_cov_proposal
 from rsed.policy import GaussDecoder
 from rsed.policy import MultiHeadGaussDecoder
 from rsed.policy import PooledHistoryEncoder
@@ -36,9 +45,19 @@ def main():
     p.add_argument("--alpha", type=float, default=5.0)
     p.add_argument("--slew-rate", type=float, default=0.0)
 
-    p.add_argument("--rwmh-scale", type=float, default=1.0)
-    p.add_argument("--rwmh-num-moves", type=int, default=3)
+    p.add_argument(
+        "--proposal-type",
+        type=str,
+        default="custom-rwmh",
+        choices=("custom-rwmh", "learned-rwmh", "learned-imh"),
+    )
+    p.add_argument("--custom-rwmh-scale", type=float, default=1.0)
+    p.add_argument("--proposal-encoder-hidden", type=int, nargs="+", default=(128, 128))
+    p.add_argument("--proposal-encoder-pooling", type=int, default=64)
+    p.add_argument("--proposal-head-hidden", type=int, nargs="+", default=(128,))
+
     p.add_argument("--ess-threshold", type=float, default=0.75)
+    p.add_argument("--num-mcmc-moves", type=int, default=3)
 
     p.add_argument("--policy-encoder-pooling", type=int, default=256)
     p.add_argument("--policy-encoder-hidden", type=int, nargs="+", default=(256, 256))
@@ -50,6 +69,9 @@ def main():
     p.add_argument("--num-epochs", type=int, default=10_000)
     p.add_argument("--policy-batch-size", type=int, default=1024)
     p.add_argument("--policy-learning-rate", type=float, default=3e-4)
+    p.add_argument("--proposal-learning-rate", type=float, default=1e-4)
+    p.add_argument("--proposal-batch-size", type=int, default=1024)
+    p.add_argument("--max-gradient-norm", type=float, default=10.0)
     p.add_argument("--entropy-mult", type=float, default=0.0)
 
     p.add_argument("--eval-every", type=int, default=10)
@@ -58,18 +80,46 @@ def main():
 
     args = p.parse_args()
 
-    kernel = create_random_walk_kernel(
-        proposal_fn=make_cov_proposal(scale=args.rwmh_scale),
-        num_moves=args.rwmh_num_moves,
-    )
+    ssm = create_location_ssm()
+    rngs = nnx.Rngs(args.seed)
+
+    if args.proposal_type == "custom-rwmh":
+        kernel = create_random_walk_kernel(
+            proposal_fn=make_cov_proposal(scale=args.custom_rwmh_scale),
+            num_moves=args.num_mcmc_moves,
+        )
+    else:
+        # The independence proposal models theta itself; the random-walk
+        # proposal models the step increment, hence the zero location.
+        if args.proposal_type == "learned-imh":
+            proposal_loc = ssm.prior.mean
+            create_kernel = create_learned_independence_kernel
+        else:
+            proposal_loc = jnp.zeros(ssm.param_dim)
+            create_kernel = create_learned_random_walk_kernel
+        proposal = HistoryGaussProposal(
+            encoder=PooledTransitionEncoder(
+                obs_dim=ssm.obs_dim,
+                design_dim=ssm.design_dim,
+                hidden_dim=args.proposal_encoder_hidden,
+                pooling_dim=args.proposal_encoder_pooling,
+                rngs=rngs,
+            ),
+            hidden_dim=args.proposal_head_hidden,
+            param_dim=ssm.param_dim,
+            loc=proposal_loc,
+            scale=jnp.sqrt(jnp.diag(ssm.prior.cov)),
+            rngs=rngs,
+        )
+        kernel = create_kernel(
+            proposal=proposal,
+            num_moves=args.num_mcmc_moves,
+        )
     env = create_location_bamdp(
         kernel=kernel,
-        num_time_steps=args.num_time_steps,
         num_particles=args.num_belief_particles,
         ess_threshold=args.ess_threshold,
     )
-
-    rngs = nnx.Rngs(args.seed)
 
     encoder = PooledHistoryEncoder(
         obs_dim=env.obs_dim,
@@ -126,7 +176,7 @@ def main():
             reward_fn=env.reward_fn,
             alpha=args.alpha,
             slew_rate=0.0,
-            num_time_steps=env.num_time_steps,
+            num_time_steps=args.num_time_steps,
             num_particles=args.num_eval_episodes,
             ess_threshold=0.0,
             stochastic=False,
@@ -202,6 +252,13 @@ def main():
             lines.append(
                 f"  m_step/grad_norm: mean={float(jnp.mean(grad_norms)):.4f} " f"max={float(jnp.max(grad_norms)):.4f}"
             )
+            kernel_losses = diagnostics["kernel_losses"]
+            if kernel_losses.size > 0:
+                lines.append(
+                    f"  m_step/kernel   : mean={float(jnp.mean(kernel_losses)):.4f} "
+                    f"std={float(jnp.std(kernel_losses)):.4f} "
+                    f"(n_batches={int(kernel_losses.shape[0])})"
+                )
         else:
             lines.append("  (initial eval — no E/M diagnostics yet)")
 
@@ -217,12 +274,15 @@ def main():
         alpha=args.alpha,
         slew_rate=args.slew_rate,
         entropy_mult=args.entropy_mult,
-        num_time_steps=env.num_time_steps,
+        num_time_steps=args.num_time_steps,
         num_particles=args.num_history_particles,
         ess_threshold=args.ess_threshold,
         num_epochs=args.num_epochs,
         policy_batch_size=args.policy_batch_size,
         policy_learning_rate=args.policy_learning_rate,
+        proposal_learning_rate=args.proposal_learning_rate,
+        proposal_batch_size=args.proposal_batch_size,
+        max_gradient_norm=args.max_gradient_norm,
         callback=callback,
     )
     print("\nTraining complete.")

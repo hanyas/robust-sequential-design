@@ -42,7 +42,6 @@ def test_kernel_rows_match_belief_cumulative_loglik() -> None:
 
     env = create_pendulum_bamdp(
         kernel=create_random_walk_kernel(proposal_fn=make_cov_proposal(), num_moves=2),
-        num_time_steps=num_time_steps,
         num_particles=num_belief_particles,
     )
     likelihood = env.dynamics.likelihood

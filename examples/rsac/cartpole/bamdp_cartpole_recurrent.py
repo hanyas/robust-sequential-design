@@ -36,8 +36,8 @@ def main():
     p.add_argument("--discount", type=float, default=0.985)
 
     p.add_argument("--rwmh-scale", type=float, default=1.0)
-    p.add_argument("--rwmh-num-moves", type=int, default=3)
     p.add_argument("--ess-threshold", type=float, default=0.75)
+    p.add_argument("--num-mcmc-moves", type=int, default=3)
 
     p.add_argument("--num-epochs", type=int, default=25)
     p.add_argument("--batch-size", type=int, default=32)
@@ -76,11 +76,10 @@ def main():
 
     kernel = create_log_random_walk_kernel(
         proposal_fn=make_cov_proposal(scale=args.rwmh_scale),
-        num_moves=args.rwmh_num_moves,
+        num_moves=args.num_mcmc_moves,
     )
     env = create_cartpole_bamdp(
         kernel=kernel,
-        num_time_steps=args.num_time_steps,
         num_particles=args.num_belief_particles,
         ess_threshold=args.ess_threshold,
     )
@@ -144,7 +143,7 @@ def main():
             dynamics=env.dynamics,
             reward_fn=env.reward_fn,
             alpha=args.alpha,
-            num_time_steps=env.num_time_steps,
+            num_time_steps=args.num_time_steps,
             num_sim_envs=args.num_eval_episodes,
             stochastic=False,
         )
@@ -173,7 +172,7 @@ def main():
         alpha=args.alpha,
         discount=args.discount,
         entropy_mult=args.entropy_mult,
-        num_time_steps=env.num_time_steps,
+        num_time_steps=args.num_time_steps,
         num_sim_envs=args.num_sim_envs,
         max_buffer_size=args.max_buffer_size,
         min_buffer_size=args.min_buffer_size,

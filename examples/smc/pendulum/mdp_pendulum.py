@@ -71,7 +71,7 @@ def main():
     args = p.parse_args()
 
     TRUE_THETA = jnp.array([14.7, 0.0, 3.0])
-    mdp = create_pendulum_mdp(theta=TRUE_THETA, num_time_steps=args.num_time_steps)
+    mdp = create_pendulum_mdp(theta=TRUE_THETA)
 
     rngs = nnx.Rngs(args.seed)
 
@@ -115,7 +115,7 @@ def main():
             dynamics=mdp.dynamics,
             reward_fn=mdp.reward_fn,
             temperature=args.temperature,
-            num_time_steps=mdp.num_time_steps,
+            num_time_steps=args.num_time_steps,
             num_particles=args.num_eval_rollouts,
             ess_threshold=0.0,
             stochastic=False,
@@ -137,7 +137,7 @@ def main():
         dynamics=mdp.dynamics,
         reward_fn=mdp.reward_fn,
         temperature=args.temperature,
-        num_time_steps=mdp.num_time_steps,
+        num_time_steps=args.num_time_steps,
         num_particles=args.num_particles,
         ess_threshold=args.ess_threshold,
         num_epochs=args.num_epochs,
@@ -157,7 +157,7 @@ def main():
         dynamics=mdp.dynamics,
         reward_fn=mdp.reward_fn,
         temperature=args.temperature,
-        num_time_steps=mdp.num_time_steps,
+        num_time_steps=args.num_time_steps,
         num_particles=args.num_eval_rollouts,
         ess_threshold=0.0,
         stochastic=False,

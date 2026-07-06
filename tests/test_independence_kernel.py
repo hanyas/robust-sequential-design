@@ -161,7 +161,7 @@ def _run_ibis(
 def test_independence_kernel_matches_kalman_posterior(alpha: float) -> None:
     num_time_steps = 10
 
-    ssm = create_pendulum_ssm(num_time_steps=num_time_steps)
+    ssm = create_pendulum_ssm()
     policy = RecurrentHistoryUniformPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),

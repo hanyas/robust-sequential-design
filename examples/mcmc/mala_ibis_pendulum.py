@@ -150,7 +150,7 @@ if __name__ == "__main__":
     prior = ssm.prior
     likelihood = ssm.likelihood
     init_obs = likelihood.init(random.PRNGKey(0))
-    num_time_steps = ssm.num_time_steps
+    num_time_steps = 50
 
     policy = RecurrentHistoryUniformPolicy(
         low=jnp.array([-1.0]),

@@ -12,12 +12,12 @@ import jax.numpy as jnp
 from rsed.envs import create_pendulum_ssm
 from rsed.inference import effective_sample_size
 from rsed.inference import initialize_smc_belief
+from rsed.inference import make_cov_proposal
 from rsed.inference import prepend_tree
 from rsed.inference import resample_smc_belief
 from rsed.inference import systematic_resampling
 from rsed.inference import update_smc_belief
 from rsed.inference.rwmh import create_random_walk_kernel
-from rsed.inference.rwmh import make_cov_proposal
 from rsed.policy import RecurrentHistoryUniformPolicy
 from rsed.types import BeliefInfo
 from rsed.inference.types import Kernel
@@ -149,7 +149,7 @@ if __name__ == "__main__":
     prior = ssm.prior
     likelihood = ssm.likelihood
     init_obs = likelihood.init(random.PRNGKey(0))
-    num_time_steps = ssm.num_time_steps
+    num_time_steps = 50
 
     policy = RecurrentHistoryUniformPolicy(
         low=jnp.array([-1.0]),

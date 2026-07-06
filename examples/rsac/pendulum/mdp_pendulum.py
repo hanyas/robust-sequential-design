@@ -94,7 +94,7 @@ def main():
     args = p.parse_args()
 
     TRUE_THETA = jnp.array([14.7, 0.0, 3.0])
-    mdp = create_pendulum_mdp(theta=TRUE_THETA, num_time_steps=args.num_time_steps)
+    mdp = create_pendulum_mdp(theta=TRUE_THETA)
     rngs = nnx.Rngs(args.seed)
 
     def make_critic_encoder(rngs):
@@ -153,7 +153,7 @@ def main():
             policy=policy,
             dynamics=mdp.dynamics,
             reward_fn=mdp.reward_fn,
-            num_time_steps=mdp.num_time_steps,
+            num_time_steps=args.num_time_steps,
             num_sim_envs=args.num_eval_episodes,
             stochastic=False,
         )
@@ -181,7 +181,7 @@ def main():
         risk_param=args.risk_param,
         discount=args.discount,
         entropy_mult=args.entropy_mult,
-        num_time_steps=mdp.num_time_steps,
+        num_time_steps=args.num_time_steps,
         num_sim_envs=args.num_sim_envs,
         max_buffer_size=args.max_buffer_size,
         min_buffer_size=args.min_buffer_size,
@@ -209,7 +209,7 @@ def main():
         policy=policy,
         dynamics=mdp.dynamics,
         reward_fn=mdp.reward_fn,
-        num_time_steps=mdp.num_time_steps,
+        num_time_steps=args.num_time_steps,
         num_sim_envs=args.num_eval_episodes,
         stochastic=False,
     )

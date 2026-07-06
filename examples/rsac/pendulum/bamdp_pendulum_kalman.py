@@ -67,7 +67,7 @@ def main():
 
     args = p.parse_args()
 
-    env = create_pendulum_kalman_bamdp(num_time_steps=args.num_time_steps)
+    env = create_pendulum_kalman_bamdp()
 
     rngs = nnx.Rngs(args.seed)
 
@@ -128,7 +128,7 @@ def main():
             dynamics=env.dynamics,
             reward_fn=env.reward_fn,
             alpha=args.alpha,
-            num_time_steps=env.num_time_steps,
+            num_time_steps=args.num_time_steps,
             num_sim_envs=args.num_eval_episodes,
             stochastic=False,
         )
@@ -157,7 +157,7 @@ def main():
         alpha=args.alpha,
         discount=args.discount,
         entropy_mult=args.entropy_mult,
-        num_time_steps=env.num_time_steps,
+        num_time_steps=args.num_time_steps,
         num_sim_envs=args.num_sim_envs,
         max_buffer_size=args.max_buffer_size,
         min_buffer_size=args.min_buffer_size,

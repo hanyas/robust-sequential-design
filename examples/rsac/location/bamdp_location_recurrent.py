@@ -34,8 +34,8 @@ def main():
     p.add_argument("--discount", type=float, default=0.995)
 
     p.add_argument("--mala-step-size", type=float, default=0.05)
-    p.add_argument("--mala-num-moves", type=int, default=3)
     p.add_argument("--ess-threshold", type=float, default=0.75)
+    p.add_argument("--num-mcmc-moves", type=int, default=3)
 
     p.add_argument("--num-epochs", type=int, default=10_000)
     p.add_argument("--num-sim-envs", type=int, default=128)
@@ -73,11 +73,10 @@ def main():
 
     kernel = create_mala_kernel(
         step_size=args.mala_step_size,
-        num_moves=args.mala_num_moves,
+        num_moves=args.num_mcmc_moves,
     )
     env = create_location_bamdp(
         kernel=kernel,
-        num_time_steps=args.num_time_steps,
         num_particles=args.num_belief_particles,
         ess_threshold=args.ess_threshold,
     )
@@ -139,7 +138,7 @@ def main():
             dynamics=env.dynamics,
             reward_fn=env.reward_fn,
             alpha=args.alpha,
-            num_time_steps=env.num_time_steps,
+            num_time_steps=args.num_time_steps,
             num_sim_envs=args.num_eval_episodes,
             stochastic=False,
         )
@@ -168,7 +167,7 @@ def main():
         alpha=args.alpha,
         discount=args.discount,
         entropy_mult=args.entropy_mult,
-        num_time_steps=env.num_time_steps,
+        num_time_steps=args.num_time_steps,
         num_sim_envs=args.num_sim_envs,
         max_buffer_size=args.max_buffer_size,
         min_buffer_size=args.min_buffer_size,

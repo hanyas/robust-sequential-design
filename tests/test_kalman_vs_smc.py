@@ -12,12 +12,12 @@ from rsed.envs.types import SSM
 from rsed.inference import effective_sample_size
 from rsed.inference import initialize_kalman_belief
 from rsed.inference import initialize_smc_belief
+from rsed.inference import make_cov_proposal
 from rsed.inference import resample_smc_belief
 from rsed.inference import systematic_resampling
 from rsed.inference import update_kalman_belief
 from rsed.inference import update_smc_belief
 from rsed.inference.rwmh import create_random_walk_kernel
-from rsed.inference.rwmh import make_cov_proposal
 from rsed.policy import RecurrentHistoryUniformPolicy
 from rsed.types import KalmanBelief
 from rsed.inference.types import Kernel
@@ -157,7 +157,7 @@ def test_ibis_matches_kalman_posterior() -> None:
     num_time_steps = 10
     num_particles = 4096
 
-    ssm = create_pendulum_ssm(num_time_steps=num_time_steps)
+    ssm = create_pendulum_ssm()
 
     policy = RecurrentHistoryUniformPolicy(
         low=jnp.array([-1.0]),
