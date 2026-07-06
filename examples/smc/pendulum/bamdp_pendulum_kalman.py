@@ -7,7 +7,6 @@ import argparse
 
 from distrax import Block
 from flax import nnx
-import jax
 from jax import random
 import jax.numpy as jnp
 import matplotlib.pyplot as plt
@@ -20,6 +19,7 @@ from rsed.policy import GruHistoryEncoder
 from rsed.policy import MultiHeadGaussDecoder
 from rsed.policy import RecurrentHistoryGaussPolicy
 from rsed.policy import Tanh
+from rsed.utils import enable_compilation_cache
 
 # jax.config.update("jax_enable_x64", True)
 
@@ -33,6 +33,7 @@ def main():
 
     p.add_argument("--alpha", type=float, default=1.65)
     p.add_argument("--slew-rate", type=float, default=0.01)
+
     p.add_argument("--ess-threshold", type=float, default=0.75)
 
     p.add_argument("--policy-encoder-hidden", type=int, nargs="+", default=(256, 256))
@@ -43,15 +44,18 @@ def main():
     p.add_argument("--policy-max-log-std", type=float, default=2.0)
 
     p.add_argument("--num-epochs", type=int, default=100)
+    p.add_argument("--max-gradient-norm", type=float, default=10.0)
+
     p.add_argument("--policy-batch-size", type=int, default=64)
     p.add_argument("--policy-learning-rate", type=float, default=1e-3)
 
-    p.add_argument("--num-eval-episodes", type=int, default=1024)
+    p.add_argument("--num-eval-history-particles", type=int, default=1024)
     p.add_argument("--no-plot", action="store_true")
 
     args = p.parse_args()
 
-    env = create_pendulum_kalman_bamdp(num_time_steps=args.num_time_steps)
+    # enable_compilation_cache()
+    env = create_pendulum_kalman_bamdp()
 
     rngs = nnx.Rngs(args.seed)
     encoder = GruHistoryEncoder(
@@ -87,7 +91,7 @@ def main():
 
     rng_key = random.PRNGKey(args.seed)
 
-    def callback(epoch, diagnostics=None):
+    def callback(epoch, diagnostics):
         history, _, log_evidence, _, _ = smc_for_bamdp(
             rng_key=random.fold_in(rng_key, epoch),
             policy=policy,
@@ -95,8 +99,8 @@ def main():
             reward_fn=env.reward_fn,
             alpha=args.alpha,
             slew_rate=0.0,
-            num_time_steps=env.num_time_steps,
-            num_particles=args.num_eval_episodes,
+            num_time_steps=args.num_time_steps,
+            num_particles=args.num_eval_history_particles,
             ess_threshold=0.0,
             stochastic=False,
         )
@@ -120,7 +124,7 @@ def main():
         reward_fn=env.reward_fn,
         alpha=args.alpha,
         slew_rate=args.slew_rate,
-        num_time_steps=env.num_time_steps,
+        num_time_steps=args.num_time_steps,
         num_particles=args.num_history_particles,
         ess_threshold=args.ess_threshold,
         num_epochs=args.num_epochs,
