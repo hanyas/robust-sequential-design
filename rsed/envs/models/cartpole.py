@@ -9,13 +9,14 @@ import distrax
 from distrax import Block
 from distrax import Lambda
 from distrax import MultivariateNormalDiag
+from distrax import MultivariateNormalTri
 from distrax import ScalarAffine
 from distrax import Transformed
 from jax import Array
 import jax.numpy as jnp
 
-from rsed.inference.weights import systematic_resampling
 from rsed.inference.types import Kernel
+from rsed.inference.weights import systematic_resampling
 
 _DESIGN_SHIFT = 0.0
 _DESIGN_SCALE = 5.0
@@ -52,6 +53,7 @@ class CartpoleLikelihood(NamedTuple):
     design_dim: int = 1
     step_size: float = 0.05
     noise_scale: float = 0.1
+    jitter_scale: float = 1e-4
 
     def _bijector(self):
         return Block(ScalarAffine(shift=_DESIGN_SHIFT, scale=_DESIGN_SCALE), ndims=1)
@@ -84,13 +86,134 @@ class CartpoleLikelihood(NamedTuple):
 
         return self.step_size * jnp.array([ds, dq, dds, ddq])
 
+    def _drift(self, theta: Array, obs: Array, design: Array) -> Array:
+        s, q, ds, dq = obs
+        l, mp, mc = theta
+        u = self._bijector().forward(design)[0]
+
+        g = 9.81
+        cart_damp, cart_stiff = 1e-2, 1e-2
+        pole_damp, pole_stiff = 1e-2, 1e-2
+
+        sin_q = jnp.sin(q)
+        cos_q = jnp.cos(q)
+
+        # Uniform rod inertia about the pivot:
+        J = (4.0 / 3.0) * mp * l**2
+
+        # Mass-matrix entries for coordinates (s, q).
+        A = mc + mp
+        B = mp * l * cos_q
+
+        # Generalized force and torque.
+        rhs_s = u - cart_damp * ds - cart_stiff * s + mp * l * sin_q * dq**2
+        rhs_q = -mp * g * l * sin_q - pole_damp * dq - pole_stiff * q
+        inv_det = 1.0 / (A * J - B**2)
+
+        dds = inv_det * (J * rhs_s - B * rhs_q)
+        ddq = inv_det * (A * rhs_q - B * rhs_s)
+
+        return self.step_size * jnp.array([ds, dq, dds, ddq])
+
     def _noise_std(self) -> Array:
-        base = jnp.array([0.0, 0.0, self.noise_scale, 0.0])
-        return jnp.sqrt(self.step_size) * base + 1e-4
+        base = jnp.array([0.0, 0.0, self.noise_scale, self.noise_scale])
+        return jnp.sqrt(self.step_size) * base + self.jitter_scale
 
     def _dist(self, theta: Array, obs: Array, design: Array) -> MultivariateNormalDiag:
         loc = obs + self._drift(theta, obs, design)
         return MultivariateNormalDiag(loc=loc, scale_diag=self._noise_std())
+
+    ## More realistic cartpole model with correlated noise but extremly slow (unusable)
+
+    # cart_force_noise_scale: float = 0.08
+    # pole_torque_noise_scale: float = 0.005
+
+    # def _loc_and_scale_tril(self, theta: Array, obs: Array, design: Array):
+    #     s, q, ds, dq = obs
+    #     l, mp, mc = theta
+
+    #     dt = self.step_size
+    #     u = self._bijector().forward(design)[0]
+
+    #     g = 9.81
+
+    #     cart_stiff = 1e-2
+    #     cart_damp = 1e-2
+    #     pole_stiff = 1e-2
+    #     pole_damp = 1e-2
+
+    #     sig_f = self.cart_force_noise_scale
+    #     sig_tau = self.pole_torque_noise_scale
+
+    #     sin_q = jnp.sin(q)
+    #     cos_q = jnp.cos(q)
+
+    #     # Convention: l is COM distance from pivot.
+    #     # Physical rod length is 2*l.
+    #     a = l
+    #     J = (4.0 / 3.0) * mp * l**2
+
+    #     A = mc + mp
+    #     B = mp * a * cos_q
+
+    #     det = A * J - B**2
+    #     inv_det = 1.0 / det
+
+    #     rhs_s = u - cart_stiff * s - cart_damp * ds + mp * a * sin_q * dq**2
+
+    #     rhs_q = -mp * g * a * sin_q - pole_stiff * q - pole_damp * dq
+
+    #     dds = inv_det * (J * rhs_s - B * rhs_q)
+    #     ddq = inv_det * (A * rhs_q - B * rhs_s)
+
+    #     loc = obs + dt * jnp.array([ds, dq, dds, ddq])
+
+    #     # C = M^{-1} Gamma, where Gamma = diag(sig_f, sig_tau).
+    #     c00 = inv_det * J * sig_f
+    #     c01 = -inv_det * B * sig_tau
+    #     c10 = -inv_det * B * sig_f
+    #     c11 = inv_det * A * sig_tau
+
+    #     # S = C C^T.
+    #     S00 = c00**2 + c01**2
+    #     S01 = c00 * c10 + c01 * c11
+    #     S11 = c10**2 + c11**2
+
+    #     # Analytic Cholesky of S.
+    #     # This is exact up to the tiny regularization terms.
+    #     eps = self.jitter_scale**2
+
+    #     Ls00 = jnp.sqrt(S00 + eps)
+    #     Ls10 = S01 / Ls00
+    #     Ls11 = jnp.sqrt(jnp.maximum(S11 - Ls10**2, 0.0) + eps)
+
+    #     # Cholesky of the time covariance:
+    #     #
+    #     # [[dt^3 / 3, dt^2 / 2],
+    #     #  [dt^2 / 2, dt      ]]
+    #     Lt00 = dt * jnp.sqrt(dt / 3.0)
+    #     Lt10 = 0.5 * jnp.sqrt(3.0 * dt)
+    #     Lt11 = 0.5 * jnp.sqrt(dt)
+
+    #     # scale_tril = kron(L_t, L_s), with state ordering [s, q, ds, dq].
+    #     scale_tril = jnp.array(
+    #         [
+    #             [Lt00 * Ls00, 0.0, 0.0, 0.0],
+    #             [Lt00 * Ls10, Lt00 * Ls11, 0.0, 0.0],
+    #             [Lt10 * Ls00, 0.0, Lt11 * Ls00, 0.0],
+    #             [Lt10 * Ls10, Lt10 * Ls11, Lt11 * Ls10, Lt11 * Ls11],
+    #         ]
+    #     )
+
+    #     return loc, scale_tril
+
+    # def _dist(self, theta: Array, obs: Array, design: Array):
+    #     loc, scale_tril = self._loc_and_scale_tril(theta, obs, design)
+    #     return distrax.MultivariateNormalTri(
+    #         loc=loc,
+    #         scale_tri=scale_tril,
+    #         is_lower=True,
+    #     )
 
     def init(self, rng_key: Array) -> Array:
         return jnp.zeros(4)
@@ -108,19 +231,15 @@ _DEFAULT_LOG_PRIOR_MEAN = jnp.zeros(3)
 _DEFAULT_LOG_PRIOR_COV = jnp.diag(jnp.array([0.1, 0.1, 0.1]) ** 2)
 
 
-def create_cartpole_ssm(num_time_steps: int = 50):
+def create_cartpole_ssm():
     """Cartpole state-space model with the default log-normal prior.
 
     The parameters are positive-constrained; pair with the log-space
     rejuvenation kernel (``create_log_random_walk_kernel``).
 
-    Args:
-        num_time_steps: int
-            Episode horizon ``T``.
-
     Returns:
         SSM
-            Likelihood, prior, and horizon bundled for inference-only use.
+            Likelihood and prior bundled for inference-only use.
     """
     from rsed.envs.types import SSM
 
@@ -130,13 +249,11 @@ def create_cartpole_ssm(num_time_steps: int = 50):
             log_mean=_DEFAULT_LOG_PRIOR_MEAN,
             log_cov=_DEFAULT_LOG_PRIOR_COV,
         ),
-        num_time_steps=num_time_steps,
     )
 
 
 def create_cartpole_bamdp(
     kernel: Kernel,
-    num_time_steps: int = 50,
     num_particles: int = 128,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
@@ -149,8 +266,6 @@ def create_cartpole_bamdp(
     Args:
         kernel: Kernel
             Rejuvenation move kernel for the inner SMC belief.
-        num_time_steps: int
-            Episode horizon ``T``.
         num_particles: int
             Inner belief particles ``M``.
         ess_threshold: float
@@ -160,7 +275,7 @@ def create_cartpole_bamdp(
 
     Returns:
         BAMDP
-            Belief dynamics, robust info-gain reward, and horizon bundled
+            Belief dynamics and robust info-gain reward bundled
             for training.
     """
     from rsed.envs.dynamics import SMCBeliefDynamics
@@ -185,5 +300,4 @@ def create_cartpole_bamdp(
     return BAMDP(
         dynamics=dynamics,
         reward_fn=reward_fn,
-        num_time_steps=num_time_steps,
     )
