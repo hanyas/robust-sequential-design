@@ -299,9 +299,7 @@ class PooledTransitionEncoder(nnx.Module):
     Each history step contributes one triple ``(design, observation,
     next observation)`` — the sufficient inputs of one likelihood factor
     ``f(x_s | x_{s-1}, xi_{s-1}, theta)`` — encoded by a shared MLP and
-    masked sum-pooled into a fixed-size vector. Because a product of
-    per-transition likelihood factors is order-invariant, the pooled
-    representation loses nothing the tilted posterior uses.
+    masked sum-pooled into a fixed-size vector.
     """
 
     def __init__(
@@ -372,6 +370,32 @@ class PooledTransitionEncoder(nnx.Module):
         )
         per_triple = self.encoder(triple)
         return jnp.sum(per_triple * mask[..., None], axis=-2)
+
+    def prefix_pool(
+        self,
+        observations: Array,
+        designs: Array,
+    ) -> Array:
+        """Pooled encodings of every history prefix in one pass.
+
+        Args:
+            observations: Array
+                Full observation cache, shape ``(..., T + 1, obs_dim)``.
+            designs: Array
+                Full design cache, shape ``(..., T, design_dim)``.
+
+        Returns:
+            Array
+                Prefix encodings, shape ``(..., T, pooling_dim)``.
+        """
+        if self.normalizer is not None:
+            observations = self.normalizer(observations)
+        triple = jnp.concatenate(
+            [designs, observations[..., :-1, :], observations[..., 1:, :]],
+            axis=-1,
+        )
+        per_triple = self.encoder(triple)
+        return jnp.cumsum(per_triple, axis=-2)
 
     @property
     def dim(self) -> int:

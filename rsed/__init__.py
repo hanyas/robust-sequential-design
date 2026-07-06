@@ -1,3 +1,9 @@
+from rsed.arch import AttentionBeliefEncoder
+from rsed.arch import AttentionHistoryEncoder
+from rsed.arch import EntropyMult
+from rsed.arch import GruHistoryEncoder
+from rsed.arch import MomentsBeliefEncoder
+from rsed.arch import PooledHistoryEncoder
 from rsed.buffer import EpisodeBatch
 from rsed.buffer import EpisodeBuffer
 from rsed.buffer import PooledBatch
@@ -31,10 +37,12 @@ from rsed.envs import create_pendulum_mdp
 from rsed.envs import create_pendulum_ssm
 from rsed.envs import quadratic_reward
 from rsed.envs import robust_info_gain_reward
+from rsed.inference import HistoryFlowProposal
 from rsed.inference import HistoryGaussProposal
+from rsed.inference import HistoryProposal
 from rsed.inference import Kernel
-from rsed.inference import TrainableKernel
 from rsed.inference import PooledTransitionEncoder
+from rsed.inference import TrainableKernel
 from rsed.inference import alpha_expectation
 from rsed.inference import create_independence_kernel
 from rsed.inference import create_learned_independence_kernel
@@ -47,21 +55,20 @@ from rsed.inference import log_path_likelihood
 from rsed.inference import nominal_expectation
 from rsed.inference import nominal_log_weights_from_alpha
 from rsed.inference import prepend_tree
+from rsed.inference import pretrain_history_flow_proposal
+from rsed.inference import pretrain_history_gauss_proposal
+from rsed.inference import pretrain_history_proposal
 from rsed.inference import resample_smc_belief
+from rsed.inference import train_history_flow_proposal
 from rsed.inference import train_history_gauss_proposal
 from rsed.inference import train_history_gauss_step
+from rsed.inference import train_history_proposal
 from rsed.inference import update_kalman_belief
 from rsed.inference import update_smc_belief
-from rsed.arch import AttentionBeliefEncoder
-from rsed.arch import AttentionHistoryEncoder
 from rsed.policy import BeliefGaussPolicy
 from rsed.policy import BeliefUniformPolicy
-from rsed.arch import EntropyMult
 from rsed.policy import GaussDecoder
-from rsed.arch import GruHistoryEncoder
-from rsed.arch import MomentsBeliefEncoder
 from rsed.policy import MultiHeadGaussDecoder
-from rsed.arch import PooledHistoryEncoder
 from rsed.policy import PooledHistoryGaussPolicy
 from rsed.policy import PooledHistoryUniformPolicy
 from rsed.policy import RecurrentHistoryGaussPolicy
@@ -136,7 +143,9 @@ __all__ = [
     "PooledHistoryUniformPolicy",
     "RecurrentHistoryUniformPolicy",
     "Tanh",
+    "HistoryFlowProposal",
     "HistoryGaussProposal",
+    "HistoryProposal",
     "PooledTransitionEncoder",
     "alpha_expectation",
     "create_cartpole_bamdp",
@@ -160,12 +169,17 @@ __all__ = [
     "nominal_expectation",
     "nominal_log_weights_from_alpha",
     "prepend_tree",
+    "pretrain_history_flow_proposal",
+    "pretrain_history_gauss_proposal",
+    "pretrain_history_proposal",
     "quadratic_reward",
     "resample_smc_belief",
     "robust_info_gain_reward",
     "train_belief_gauss_policy",
+    "train_history_flow_proposal",
     "train_history_gauss_proposal",
     "train_history_gauss_step",
+    "train_history_proposal",
     "train_recurrent_history_gauss_policy",
     "train_pooled_history_gauss_policy",
     "update_kalman_belief",

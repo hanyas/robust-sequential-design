@@ -89,7 +89,7 @@ class SMCBeliefDynamics(NamedTuple):
 
     The kernel travels in the pytree *children* (see ``_smc_flatten``),
     not in the static aux data, so kernels carrying trainable parameter
-    state (:class:`rsed.inference.proposal.LearnedIndependenceKernel`)
+    state (:class:`rsed.inference.LearnedIndependenceKernel`)
     enter jitted sweeps as traced data rather than being baked into the
     compiled trace as stale constants. Every kernel class must therefore
     be registered as a pytree.

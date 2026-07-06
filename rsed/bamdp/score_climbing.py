@@ -16,10 +16,11 @@ import optax
 
 from rsed.bamdp._smc_core import backward_tracing
 from rsed.bamdp._smc_core import smc_for_bamdp
-from rsed.inference.proposal import LearnedIndependenceKernel
-from rsed.inference.proposal import LearnedRandomWalkKernel
-from rsed.inference.proposal import train_history_gauss_proposal
-from rsed.inference.proposal import train_history_gauss_step
+from rsed.inference import LearnedIndependenceKernel
+from rsed.inference import LearnedRandomWalkKernel
+from rsed.inference import train_history_gauss_proposal
+from rsed.inference import train_history_gauss_step
+from rsed.inference.types import TrainableKernel
 from rsed.inference.weights import systematic_resampling
 from rsed.policy import train_belief_gauss_policy
 from rsed.policy import train_pooled_history_gauss_policy
@@ -32,7 +33,6 @@ from rsed.types import BeliefDynamics
 from rsed.types import History
 from rsed.types import Particles
 from rsed.types import SMCBelief
-from rsed.inference.types import TrainableKernel
 from rsed.utils import batch_data
 
 
@@ -310,6 +310,7 @@ def score_climbing(
 
     kernel = getattr(dynamics, "kernel", None)
     train_kernel = isinstance(kernel, TrainableKernel)
+
     if train_kernel:
         kernel_optimizer = nnx.Optimizer(
             kernel.module,
@@ -327,8 +328,7 @@ def score_climbing(
             train_kernel_fn = train_history_gauss_proposal
         else:
             raise ValueError(
-                f"no training routine for kernel {kernel.name!r}; add a "
-                "train_... function and dispatch it here."
+                f"no training routine for kernel {kernel.name!r}; add a " "train_... function and dispatch it here."
             )
 
     if callback is not None:
