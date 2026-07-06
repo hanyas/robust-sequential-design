@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from functools import partial
 import math
-from typing import Any, TypeVar
+from pathlib import Path
+import pickle
+from typing import Any, Sequence, TypeVar
 
 import jax
 from jax import Array
@@ -126,3 +128,181 @@ def batch_data(
         num_batches = math.ceil(data_size / batch_size)
 
     return jnp.array_split(batch_idx, num_batches)
+
+
+def save_module_state(path: str | Path, module) -> None:
+    """Serialise a module's variable state to a pickle file.
+
+    Writes the pure-dict form of ``nnx.state(module)`` (host numpy
+    arrays), so the file is independent of device placement and of the
+    module object itself; only a structurally identical module can load
+    it back.
+
+    Args:
+        path: str | Path
+            Destination file path.
+        module:
+            NNX module whose state is saved.
+    """
+    from flax import nnx
+
+    state = jax.device_get(nnx.state(module).to_pure_dict())
+    with open(path, "wb") as f:
+        pickle.dump(state, f)
+
+
+def load_module_state(path: str | Path, module) -> None:
+    """Load a state saved by :func:`save_module_state` into ``module``.
+
+    The module is updated in place and must be structurally identical
+    to the one that was saved (same architecture and shapes).
+
+    Args:
+        path: str | Path
+            Source file path.
+        module:
+            NNX module receiving the state.
+    """
+    from flax import nnx
+
+    with open(path, "rb") as f:
+        pure_state = pickle.load(f)
+    state = nnx.state(module)
+    state.replace_by_pure_dict(pure_state)
+    nnx.update(module, state)
+
+
+def select_option(title: str, options: Sequence[str], default: int = 0) -> int:
+    """Single-choice terminal menu driven by the arrow keys.
+
+    Renders the options below ``title``, moves the cursor with the
+    up/down arrows, and confirms with Enter. When stdin is not a TTY
+    (piped, scripted, or CI runs) no prompt is shown and ``default`` is
+    returned, so non-interactive callers keep working unchanged.
+
+    Args:
+        title: str
+            Prompt printed above the options.
+        options: Sequence[str]
+            Choices to display, one per line.
+        default: int
+            Index returned without prompting when stdin is not a TTY;
+            also the initially highlighted option.
+
+    Returns:
+        int
+            Index of the chosen option.
+    """
+    import sys
+    import termios
+    import tty
+
+    if not sys.stdin.isatty():
+        return default
+
+    selected = default
+
+    def render(rewind: bool) -> None:
+        if rewind:
+            sys.stdout.write(f"\x1b[{len(options)}A")
+        for index, option in enumerate(options):
+            cursor = "> " if index == selected else "  "
+            sys.stdout.write(f"\x1b[2K{cursor}{option}\n")
+        sys.stdout.flush()
+
+    print(title)
+    render(rewind=False)
+
+    descriptor = sys.stdin.fileno()
+    saved_attributes = termios.tcgetattr(descriptor)
+    try:
+        tty.setcbreak(descriptor)
+        while True:
+            char = sys.stdin.read(1)
+            if char == "\x1b" and sys.stdin.read(1) == "[":
+                arrow = sys.stdin.read(1)
+                if arrow == "A":
+                    selected = (selected - 1) % len(options)
+                elif arrow == "B":
+                    selected = (selected + 1) % len(options)
+            elif char in ("\r", "\n"):
+                return selected
+            elif char == "\x03":
+                raise KeyboardInterrupt
+            render(rewind=True)
+    finally:
+        termios.tcsetattr(descriptor, termios.TCSADRAIN, saved_attributes)
+
+
+def select_checkpoint(
+    explicit: str | Path,
+    directory: str | Path,
+    pattern: str,
+    *,
+    title: str,
+    opt_out_label: str,
+    limit: int = 5,
+) -> Path | None:
+    """Resolve a checkpoint to load, optionally via an interactive menu.
+
+    A non-empty ``explicit`` path bypasses the menu and is returned when it
+    exists. Otherwise the ``limit`` newest files in ``directory`` matching
+    ``pattern`` are offered as a timestamped menu whose final entry
+    (``opt_out_label``) opts out, returning ``None``. On a non-TTY the menu
+    auto-picks the newest match (see :func:`select_option`), so scripted
+    runs stay silent.
+
+    Args:
+        explicit: str | Path
+            Explicit checkpoint path; empty falls back to the menu.
+        directory: str | Path
+            Directory scanned for candidate checkpoints.
+        pattern: str
+            Glob pattern for candidate files within ``directory``.
+        title: str
+            Prompt shown above the menu.
+        opt_out_label: str
+            Label of the final, opt-out menu entry.
+        limit: int
+            Maximum number of newest candidates to offer.
+
+    Returns:
+        Path | None
+            The chosen checkpoint path, or ``None`` if none was selected.
+    """
+    from datetime import datetime
+
+    if explicit:
+        path = Path(explicit)
+        return path if path.exists() else None
+
+    directory = Path(directory)
+    if not directory.is_dir():
+        return None
+    candidates = sorted(directory.glob(pattern), key=lambda f: f.stat().st_mtime, reverse=True)[:limit]
+    if not candidates:
+        return None
+
+    options = [f"{f.name}  ({datetime.fromtimestamp(f.stat().st_mtime):%Y-%m-%d %H:%M:%S})" for f in candidates]
+    options.append(opt_out_label)
+    choice = select_option(title, options)
+    return candidates[choice] if choice < len(candidates) else None
+
+
+def enable_compilation_cache(directory: str | Path = ".jax_cache", *, min_compile_time_secs: float = 0.0) -> None:
+    """Enable JAX's persistent on-disk compilation cache.
+
+    Compiled executables are written under ``directory`` and reused across
+    runs with matching shapes, so the (often multi-minute) first compile of
+    a large graph is paid once and later runs load it in seconds. Call
+    before the first jitted computation.
+
+    Args:
+        directory: str | Path
+            Directory for the on-disk cache.
+        min_compile_time_secs: float
+            Only cache compilations slower than this; ``0`` caches every
+            compilation regardless of how quick it was.
+    """
+    jax.config.update("jax_compilation_cache_dir", str(directory))
+    jax.config.update("jax_persistent_cache_min_compile_time_secs", min_compile_time_secs)
