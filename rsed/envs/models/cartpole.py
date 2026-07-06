@@ -219,7 +219,9 @@ class CartpoleLikelihood(NamedTuple):
         return self._dist(theta, obs, design).sample(seed=rng_key)
 
     @partial(jnp.vectorize, signature="(o),(p),(o),(d)->()", excluded={0})
-    def log_prob(self, next_obs: Array, theta: Array, obs: Array, design: Array) -> Array:
+    def log_prob(
+        self, next_obs: Array, theta: Array, obs: Array, design: Array
+    ) -> Array:
         return self._dist(theta, obs, design).log_prob(next_obs)
 
 

@@ -65,5 +65,7 @@ def test_log_random_walk_kernel_targets_log_normal_prior() -> None:
 
     # The kernel must keep the belief bookkeeping consistent with the
     # moved particles; cumulative_loglik stays zero without data.
-    assert jnp.allclose(moved.log_prior, jax.vmap(prior.log_prob)(moved.particles), atol=1e-4)
+    assert jnp.allclose(
+        moved.log_prior, jax.vmap(prior.log_prob)(moved.particles), atol=1e-4
+    )
     assert jnp.allclose(moved.cumulative_loglik, 0.0)

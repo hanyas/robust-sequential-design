@@ -154,7 +154,8 @@ def main():
             f"mean_R={float(jnp.mean(returns)):.3f} | "
             f"min_R={float(jnp.min(returns)):.3f} | "
             f"max_R={float(jnp.max(returns)):.3f} | "
-            f"base_H={float(base_entropy):.3f}"
+            f"base_H={float(base_entropy):.3f}",
+            flush=True,
         )
 
     rng_key, sub_key = random.split(rng_key)
@@ -183,7 +184,7 @@ def main():
         entropy_decay=args.entropy_decay,
         callback=callback,
     )
-    print("\nTraining complete.")
+    print("\nTraining complete.", flush=True)
 
 
 if __name__ == "__main__":

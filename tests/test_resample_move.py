@@ -23,14 +23,26 @@ class _FlatLikelihood(NamedTuple):
     design_dim: int = 1
     param_dim: int = 1
 
-    def log_prob(self, next_observation: Array, theta: Array, observation: Array, design: Array) -> Array:
+    def log_prob(
+        self, next_observation: Array, theta: Array, observation: Array, design: Array
+    ) -> Array:
         return jnp.asarray(0.0)
 
 
 class _RecordingKernel(NamedTuple):
     """Move kernel that reports the ESS fraction of the cloud it receives."""
 
-    def apply(self, rng_key, alpha, prior, likelihood, belief, observations, designs, time_index):
+    def apply(
+        self,
+        rng_key,
+        alpha,
+        prior,
+        likelihood,
+        belief,
+        observations,
+        designs,
+        time_index,
+    ):
         num_particles = belief.particles.shape[0]
         return belief, effective_sample_size(belief.log_weights) / num_particles
 

@@ -198,7 +198,9 @@ def test_smc_nominal_belief_deterministic_reweighting() -> None:
 
     for time_index in range(num_time_steps + 1):
         alpha_belief = jax.tree.map(lambda x: x[time_index], alpha_beliefs)
-        _, recovered_nominal_weights = nominal_log_weights_from_alpha(alpha_belief, alpha)
+        _, recovered_nominal_weights = nominal_log_weights_from_alpha(
+            alpha_belief, alpha
+        )
         direct_nominal_weights = _direct_nominal_weights(
             belief=alpha_belief,
             alpha=alpha,
@@ -221,5 +223,9 @@ def test_smc_nominal_belief_deterministic_reweighting() -> None:
         )
 
         assert jnp.allclose(recovered["mean"], direct["mean"], atol=1e-3, rtol=1e-3)
-        assert jnp.allclose(recovered["variance"], direct["variance"], atol=1e-3, rtol=1e-3)
-        assert jnp.allclose(recovered["quantiles"], direct["quantiles"], atol=1e-3, rtol=1e-3)
+        assert jnp.allclose(
+            recovered["variance"], direct["variance"], atol=1e-3, rtol=1e-3
+        )
+        assert jnp.allclose(
+            recovered["quantiles"], direct["quantiles"], atol=1e-3, rtol=1e-3
+        )

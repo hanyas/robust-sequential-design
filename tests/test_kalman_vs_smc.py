@@ -125,7 +125,9 @@ def _run_ibis(
         should_move = ess < ess_threshold * num_particles
 
         def true_fn(b):
-            b = resample_smc_belief(rng_key=resample_key, belief=b, resample_fn=systematic_resampling)
+            b = resample_smc_belief(
+                rng_key=resample_key, belief=b, resample_fn=systematic_resampling
+            )
             new_b, _ = kernel.apply(
                 rng_key=move_key,
                 alpha=alpha,
@@ -200,9 +202,9 @@ def test_ibis_matches_kalman_posterior() -> None:
         (ibis_history.particles - ibis_means[:, None, :]) ** 2,
     )
 
-    assert jnp.allclose(
-        ibis_means, kalman_means, atol=0.15
-    ), f"Posterior means differ:\n  IBIS:   {ibis_means[-1]}\n  Kalman: {kalman_means[-1]}"
-    assert jnp.allclose(
-        ibis_vars, kalman_vars, atol=0.05
-    ), f"Posterior variances differ:\n  IBIS:   {ibis_vars[-1]}\n  Kalman: {kalman_vars[-1]}"
+    assert jnp.allclose(ibis_means, kalman_means, atol=0.15), (
+        f"Posterior means differ:\n  IBIS:   {ibis_means[-1]}\n  Kalman: {kalman_means[-1]}"
+    )
+    assert jnp.allclose(ibis_vars, kalman_vars, atol=0.05), (
+        f"Posterior variances differ:\n  IBIS:   {ibis_vars[-1]}\n  Kalman: {kalman_vars[-1]}"
+    )

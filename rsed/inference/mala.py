@@ -77,7 +77,9 @@ class MALAKernel:
 
             log_q_forward = gaussian_log_prob(proposals, forward_drift, step_size)
             log_q_reverse = gaussian_log_prob(particles, reverse_drift, step_size)
-            log_accept = proposal_log_target + log_q_reverse - current_log_target - log_q_forward
+            log_accept = (
+                proposal_log_target + log_q_reverse - current_log_target - log_q_forward
+            )
 
             uniforms = random.uniform(random.fold_in(key, 11), (num_particles,))
             accept = jnp.log(uniforms) < log_accept

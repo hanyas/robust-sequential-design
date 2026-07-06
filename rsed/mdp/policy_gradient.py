@@ -92,14 +92,18 @@ def policy_gradient(
         )
 
         rng_key, sub_key = random.split(rng_key)
-        particles = backward_tracing(rng_key=sub_key, history=history, resample_fn=resample_fn)
+        particles = backward_tracing(
+            rng_key=sub_key, history=history, resample_fn=resample_fn
+        )
 
         # --- M-step: maximise policy log-prob on sampled data ---
         rng_key, sub_key = random.split(rng_key)
         batch_indices = batch_data(sub_key, num_particles, policy_batch_size)
         for batch_idx in batch_indices:
             designs = jax.tree.map(lambda x: x[:, batch_idx], particles.designs)
-            observations = jax.tree.map(lambda x: x[:, batch_idx], particles.observations)
+            observations = jax.tree.map(
+                lambda x: x[:, batch_idx], particles.observations
+            )
 
             train_gauss_recurrent_policy(
                 policy=policy,
