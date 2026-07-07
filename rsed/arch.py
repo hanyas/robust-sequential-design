@@ -20,6 +20,7 @@ import jax.numpy as jnp
 
 if TYPE_CHECKING:
     from rsed.envs.types import Normalizer
+    from rsed.types import Tokenizer
 
 
 class MLP(nnx.Module):
@@ -70,18 +71,7 @@ class MLP(nnx.Module):
         return self.head(x)
 
 
-class EntropyMult(nnx.Module):
-    """Learnable scalar SAC entropy multiplier, log-parameterised."""
-
-    def __init__(self, init_value: float = 1.0):
-        self.log_value = nnx.Param(jnp.asarray(jnp.log(init_value), dtype=jnp.float32))
-
-    @property
-    def value(self) -> Array:
-        return jnp.exp(self.log_value.value)
-
-
-class GruHistoryEncoder(nnx.Module):
+class RecurrentEncoder(nnx.Module):
     """Recurrent encoder over (observation, design) pairs."""
 
     def __init__(
@@ -205,197 +195,244 @@ class GruHistoryEncoder(nnx.Module):
         return self.cell_dim[-1]
 
 
-class PooledHistoryEncoder(nnx.Module):
-    """Permutation-invariant deep-set encoder over (design, observation) history pairs."""
+class PairTokenizer(nnx.Module):
+    """Unit = one ``(design, observation)`` history pair.
 
-    def __init__(
-        self,
-        obs_dim: int,
-        design_dim: int,
-        hidden_dim: Sequence[int],
-        pooling_dim: int,
-        *,
-        normalizer: Normalizer | None = None,
-        rngs: nnx.Rngs,
-    ):
-        """Build the per-pair MLP and optionally store an obs normaliser.
+    Consumes ``T`` observations already aligned to their designs (the caller
+    drops the initial observation), so token ``s`` is
+    ``(designs[..., s, :], observations[..., s, :])`` with log-weight
+    ``log(mask[..., s])``.
+    """
+
+    def __init__(self, obs_dim: int, design_dim: int, *, normalizer: Normalizer | None = None):
+        """Store the dimensions and an optional observation normaliser.
 
         Args:
             obs_dim: int
                 Observation dimensionality at each step.
             design_dim: int
                 Design dimensionality at each step.
-            hidden_dim: Sequence[int]
-                Widths of the per-pair MLP's hidden layers.
-            pooling_dim: int
-                Width of the per-pair output and the pooled history vector.
             normalizer: Normalizer | None
                 Constant per-dim affine layer applied to observations before
-                the per-pair MLP. ``None`` disables observation rescaling.
+                concatenation. ``None`` disables observation rescaling.
                 Designs are passed through unchanged (they already lie in
                 ``[-1, 1]^design_dim`` from the policy's Tanh squash).
-            rngs: nnx.Rngs
-                Parameter RNG keys.
         """
-        self.pooling_dim = int(pooling_dim)
+        self.obs_dim = int(obs_dim)
+        self.design_dim = int(design_dim)
         self.normalizer = normalizer
-        self.encoder = MLP(
-            input_dim=obs_dim + design_dim,
-            hidden_dim=hidden_dim,
-            output_dim=pooling_dim,
-            rngs=rngs,
-        )
 
-    def encode(self, observations: Array, designs: Array) -> Array:
-        """Per-pair encoding without pooling.
+    @property
+    def raw_dim(self) -> int:
+        return self.obs_dim + self.design_dim
+
+    def __call__(self, observations: Array, designs: Array, mask: Array) -> tuple[Array, Array]:
+        """Featurise each pair and read off its log-weight.
 
         Args:
             observations: Array
-                Per-pair observations, shape ``(..., obs_dim)``.
-            designs: Array
-                Per-pair designs, shape ``(..., design_dim)``.
-
-        Returns:
-            Array
-                Per-pair encodings, shape ``(..., pooling_dim)``.
-        """
-        if self.normalizer is not None:
-            observations = self.normalizer(observations)
-        pair = jnp.concatenate([designs, observations], axis=-1)
-        return self.encoder(pair)
-
-    def __call__(
-        self,
-        observations: Array,
-        designs: Array,
-        mask: Array,
-    ) -> Array:
-        """Encode and sum-pool a batch of variable-length history pairs.
-
-        Args:
-            observations: Array
-                Outcome observations, shape ``(..., T, obs_dim)``.
+                Per-pair observations, shape ``(..., T, obs_dim)``.
             designs: Array
                 Chosen designs, shape ``(..., T, design_dim)``.
             mask: Array
-                Per-pair validity mask, shape ``(..., T)``. 1.0 for valid
-                pairs, 0.0 for padded slots.
+                Per-pair validity mask, shape ``(..., T)``.
 
         Returns:
-            Array
-                Sum-pooled history encoding, shape ``(..., pooling_dim)``.
+            tuple[Array, Array]
+                Tokens ``(..., T, raw_dim)`` and log-weights ``(..., T)``.
         """
-        per_pair = self.encode(observations, designs)
-        return jnp.sum(per_pair * mask[..., None], axis=-2)
+        if self.normalizer is not None:
+            observations = self.normalizer(observations)
+        tokens = jnp.concatenate([designs, observations], axis=-1)
+        return tokens, jnp.log(mask)
+
+
+class TransitionTokenizer(nnx.Module):
+    """Unit = one ``(design, observation, next observation)`` transition triple.
+
+    Token ``s`` is ``(designs[..., s, :], observations[..., s, :],
+    observations[..., s + 1, :])`` — the sufficient inputs of one likelihood
+    factor ``f(x_{s+1} | x_s, xi_s, theta)`` — so it consumes the full
+    ``T + 1`` observation cache, slices both endpoints internally, and reads
+    its log-weight off ``mask``.
+    """
+
+    def __init__(self, obs_dim: int, design_dim: int, *, normalizer: Normalizer | None = None):
+        """Store the dimensions and an optional observation normaliser.
+
+        Args:
+            obs_dim: int
+                Observation dimensionality at each step.
+            design_dim: int
+                Design dimensionality at each step.
+            normalizer: Normalizer | None
+                Constant per-dim affine layer applied to observations before
+                concatenation. ``None`` disables observation rescaling.
+        """
+        self.obs_dim = int(obs_dim)
+        self.design_dim = int(design_dim)
+        self.normalizer = normalizer
 
     @property
-    def dim(self) -> int:
-        return self.pooling_dim
+    def raw_dim(self) -> int:
+        return self.design_dim + 2 * self.obs_dim
+
+    def __call__(self, observations: Array, designs: Array, mask: Array) -> tuple[Array, Array]:
+        """Featurise each transition and read off its log-weight.
+
+        Args:
+            observations: Array
+                Full observation cache, shape ``(..., T + 1, obs_dim)``.
+            designs: Array
+                Full design cache, shape ``(..., T, design_dim)``.
+            mask: Array
+                Per-triple validity mask, shape ``(..., T)``.
+
+        Returns:
+            tuple[Array, Array]
+                Tokens ``(..., T, raw_dim)`` and log-weights ``(..., T)``.
+        """
+        if self.normalizer is not None:
+            observations = self.normalizer(observations)
+        tokens = jnp.concatenate(
+            [designs, observations[..., :-1, :], observations[..., 1:, :]],
+            axis=-1,
+        )
+        return tokens, jnp.log(mask)
 
 
-class PooledTransitionEncoder(nnx.Module):
-    """Permutation-invariant deep-set encoder over transition triples.
+class BeliefTokenizer(nnx.Module):
+    """Unit = one standardised particle of a weighted belief cloud.
 
-    Each history step contributes one triple ``(design, observation,
-    next observation)`` — the sufficient inputs of one likelihood factor
-    ``f(x_s | x_{s-1}, xi_{s-1}, theta)`` — encoded by a shared MLP and
-    masked sum-pooled into a fixed-size vector.
+    Token ``i`` is the prior-standardised particle
+    ``(theta_i - prior_mean) / prior_std`` with log-weight
+    ``log(weights_i)`` — the importance weight of that particle. Feeds the
+    same reducers as the history tokenizers.
+    """
+
+    def __init__(self, particle_dim: int, prior_mean: Array, prior_std: Array):
+        """Store the particle dimension and the standardising prior moments.
+
+        Args:
+            particle_dim: int
+                Dimensionality of each particle (theta-dim).
+            prior_mean: Array
+                Per-dim location used to centre particles, shape
+                ``(particle_dim,)``.
+            prior_std: Array
+                Per-dim scale used to standardise particles, shape
+                ``(particle_dim,)``.
+        """
+        self.particle_dim = int(particle_dim)
+        self.prior_mean = nnx.data(jnp.asarray(prior_mean))
+        self.prior_std = nnx.data(jnp.asarray(prior_std))
+
+    @property
+    def raw_dim(self) -> int:
+        return self.particle_dim
+
+    def __call__(
+        self,
+        particles: Array,
+        weights: Array,
+        nominal_weights: Array | None = None,
+    ) -> tuple[Array, Array]:
+        """Standardise the particles and take the log of their weights.
+
+        Args:
+            particles: Array
+                Particles, shape ``(..., M, particle_dim)``.
+            weights: Array
+                Per-particle weights summing to one over ``M``, shape
+                ``(..., M)``. These drive the token log-weights.
+            nominal_weights: Array | None
+                Nominal (de-tilted) weights, accepted to mirror the belief
+                policy/critic call signature but currently unused — the hook
+                for a future second, nominal-weighted pooling head.
+
+        Returns:
+            tuple[Array, Array]
+                Tokens ``(..., M, particle_dim)`` and log-weights ``(..., M)``.
+        """
+        del nominal_weights
+        tokens = (particles - self.prior_mean) / self.prior_std
+        return tokens, jnp.log(weights + 1e-12)
+
+
+class PoolingEncoder(nnx.Module):
+    """Permutation-invariant deep-set reducer over a weighted token set.
+
+    A shared MLP encodes each token from ``tokenizer`` and the encodings are
+    weight-pooled — ``sum_i phi(token_i) * exp(log_weight_i)`` — into a
+    fixed-size vector. For a history tokenizer the weights are a ``{0, 1}``
+    validity mask (a masked sum); for a belief tokenizer they are the
+    particle weights (a weighted mean). The unit and its weighting are
+    entirely the tokenizer's concern.
     """
 
     def __init__(
         self,
-        obs_dim: int,
-        design_dim: int,
+        tokenizer: Tokenizer,
         hidden_dim: Sequence[int],
         pooling_dim: int,
         *,
-        normalizer: Normalizer | None = None,
         rngs: nnx.Rngs,
     ):
-        """Build the per-triple MLP and optionally store an obs normaliser.
+        """Build the per-token MLP.
 
         Args:
-            obs_dim: int
-                Observation dimensionality at each step.
-            design_dim: int
-                Design dimensionality at each step.
+            tokenizer: Tokenizer
+                Produces ``(tokens, log_weights)`` and its width ``raw_dim``.
             hidden_dim: Sequence[int]
-                Widths of the per-triple MLP's hidden layers.
+                Widths of the per-token MLP's hidden layers.
             pooling_dim: int
-                Width of the per-triple output and the pooled history vector.
-            normalizer: Normalizer | None
-                Constant per-dim affine layer applied to observations before
-                the per-triple MLP. ``None`` disables observation rescaling.
+                Width of the per-token output and the pooled vector.
             rngs: nnx.Rngs
                 Parameter RNG keys.
         """
+        self.tokenizer = tokenizer
         self.pooling_dim = int(pooling_dim)
-        self.normalizer = normalizer
         self.encoder = MLP(
-            input_dim=design_dim + 2 * obs_dim,
+            input_dim=tokenizer.raw_dim,
             hidden_dim=hidden_dim,
             output_dim=pooling_dim,
             rngs=rngs,
         )
 
-    def __call__(
-        self,
-        observations: Array,
-        designs: Array,
-        mask: Array,
-    ) -> Array:
-        """Encode and sum-pool a batch of variable-length transition histories.
-
-        Triple ``s`` is ``(designs[..., s, :], observations[..., s, :],
-        observations[..., s + 1, :])``.
+    def __call__(self, *raw: Array) -> Array:
+        """Encode and weight-pool a batch of token sets.
 
         Args:
-            observations: Array
-                Full observation cache, shape ``(..., T + 1, obs_dim)``.
-            designs: Array
-                Full design cache, shape ``(..., T, design_dim)``.
-            mask: Array
-                Per-triple validity mask, shape ``(..., T)``. 1.0 for valid
-                triples, 0.0 for padded slots.
+            *raw: Array
+                The tokenizer's raw inputs (``observations, designs, mask``
+                for history; ``particles, weights`` for belief).
 
         Returns:
             Array
-                Sum-pooled history encoding, shape ``(..., pooling_dim)``.
+                Weight-pooled encoding, shape ``(..., pooling_dim)``.
         """
-        if self.normalizer is not None:
-            observations = self.normalizer(observations)
-        triple = jnp.concatenate(
-            [designs, observations[..., :-1, :], observations[..., 1:, :]],
-            axis=-1,
-        )
-        per_triple = self.encoder(triple)
-        return jnp.sum(per_triple * mask[..., None], axis=-2)
+        tokens, log_weights = self.tokenizer(*raw)
+        return jnp.sum(self.encoder(tokens) * jnp.exp(log_weights)[..., None], axis=-2)
 
-    def prefix_pool(
-        self,
-        observations: Array,
-        designs: Array,
-    ) -> Array:
+    def prefix(self, observations: Array, designs: Array) -> Array:
         """Pooled encodings of every history prefix in one pass.
+
+        History-only: with all tokens treated as valid, the running sum over
+        the time axis is the pooled encoding of every prefix.
 
         Args:
             observations: Array
-                Full observation cache, shape ``(..., T + 1, obs_dim)``.
+                Observation cache; the shape follows the tokenizer.
             designs: Array
-                Full design cache, shape ``(..., T, design_dim)``.
+                Design cache, shape ``(..., T, design_dim)``.
 
         Returns:
             Array
                 Prefix encodings, shape ``(..., T, pooling_dim)``.
         """
-        if self.normalizer is not None:
-            observations = self.normalizer(observations)
-        triple = jnp.concatenate(
-            [designs, observations[..., :-1, :], observations[..., 1:, :]],
-            axis=-1,
-        )
-        per_triple = self.encoder(triple)
-        return jnp.cumsum(per_triple, axis=-2)
+        ones = jnp.ones(designs.shape[:-1], designs.dtype)
+        tokens, _ = self.tokenizer(observations, designs, ones)
+        return jnp.cumsum(self.encoder(tokens), axis=-2)
 
     @property
     def dim(self) -> int:
@@ -530,100 +567,84 @@ class WeightedPMA(nnx.Module):
         return out
 
 
-class AttentionHistoryEncoder(nnx.Module):
-    """Set-Transformer encoder over (design, observation) history pairs.
+class SetEncoder(nnx.Module):
+    """Set-Transformer reducer over a weighted token set.
 
-    Drop-in alternative to ``PooledHistoryEncoder`` with the same
-    ``(observations, designs, mask)`` call signature and a ``dim``
-    property. Replaces the per-pair MLP + masked sum-pool with an
-    input projection, a stack of self-attention blocks (with a
-    pair-validity attention mask), a final masked sum-pool, and an
-    output projection.
+    Projects each token from ``tokenizer`` into the attention space, refines
+    the set with a stack of self-attention blocks (attending only over tokens
+    with finite log-weight), and pools by multi-head attention with the
+    log-weights modulating the pool. A validity mask ``{0, -inf}`` from a
+    history tokenizer and continuous ``log`` particle weights from a belief
+    tokenizer are the same object here, so one encoder serves both. Inherits
+    the WeightedPMA pool's shape limit: at most one leading batch axis.
     """
 
     def __init__(
         self,
-        obs_dim: int,
-        design_dim: int,
+        tokenizer: Tokenizer,
         hidden_dim: int,
         num_heads: int,
         num_blocks: int,
         output_dim: int,
         *,
-        normalizer: Normalizer | None = None,
         rngs: nnx.Rngs,
     ):
-        """Build the input projection, SAB stack, final norm, and output projection.
+        """Build the input projection, SAB stack, PMA pool, and output projection.
 
         Args:
-            obs_dim: int
-                Observation dimensionality at each step.
-            design_dim: int
-                Design dimensionality at each step.
+            tokenizer: Tokenizer
+                Produces ``(tokens, log_weights)`` and its width ``raw_dim``.
             hidden_dim: int
-                Feature dimension of the attention blocks. Must be
-                divisible by ``num_heads``.
+                Feature dimension of the attention blocks. Must be divisible
+                by ``num_heads``.
             num_heads: int
-                Number of attention heads in each SAB.
+                Number of attention heads.
             num_blocks: int
-                Number of stacked self-attention blocks.
+                Number of stacked self-attention blocks before the pool.
             output_dim: int
-                Dimensionality of the pooled history encoding.
-            normalizer: Normalizer | None
-                Constant per-dim affine layer applied to observations
-                before the input projection. ``None`` disables it.
+                Dimensionality of the output encoding.
             rngs: nnx.Rngs
                 Parameter RNG keys.
         """
+        self.tokenizer = tokenizer
         self.output_dim = int(output_dim)
-        self.normalizer = normalizer
-        self.input_proj = nnx.Linear(obs_dim + design_dim, hidden_dim, rngs=rngs)
+        self.input_proj = nnx.Linear(tokenizer.raw_dim, hidden_dim, rngs=rngs)
         blocks = [SetAttentionBlock(hidden_dim=hidden_dim, num_heads=num_heads, rngs=rngs) for _ in range(num_blocks)]
         self.blocks = nnx.List(blocks)
         self.final_norm = nnx.LayerNorm(hidden_dim, rngs=rngs)
+        self.pma = WeightedPMA(hidden_dim=hidden_dim, num_heads=num_heads, rngs=rngs)
         self.output_proj = nnx.Linear(hidden_dim, output_dim, rngs=rngs)
 
-    def __call__(
-        self,
-        observations: Array,
-        designs: Array,
-        mask: Array,
-    ) -> Array:
-        """Encode and attention-pool a batch of variable-length history pairs.
+    def __call__(self, *raw: Array) -> Array:
+        """Encode and attention-pool a batch of token sets.
 
         Args:
-            observations: Array
-                Outcome observations, shape ``(..., T, obs_dim)``.
-            designs: Array
-                Chosen designs, shape ``(..., T, design_dim)``.
-            mask: Array
-                Per-pair validity mask, shape ``(..., T)``. 1.0 for
-                valid pairs, 0.0 for padded slots.
+            *raw: Array
+                The tokenizer's raw inputs (``observations, designs, mask``
+                for history; ``particles, weights`` for belief).
 
         Returns:
             Array
-                Pooled history encoding, shape ``(..., output_dim)``.
+                Pooled encoding, shape ``(..., output_dim)``.
         """
-        if self.normalizer is not None:
-            observations = self.normalizer(observations)
-        pair = jnp.concatenate([designs, observations], axis=-1)
-        x = self.input_proj(pair)
+        tokens, log_weights = self.tokenizer(*raw)
+        x = self.input_proj(tokens)
 
-        bool_mask = mask > 0
-        any_valid = bool_mask.any(axis=-1, keepdims=True)
-        # Attention mask broadcastable to (..., num_heads, q_len, kv_len):
-        # each query attends to valid keys. Rows with no valid keys at all
-        # fall back to attending everywhere to avoid NaN softmax — their
-        # outputs get zeroed at the final masked sum anyway.
-        key_mask = bool_mask[..., None, None, :]
-        fallback = jnp.ones_like(key_mask)
-        attn_mask = jnp.where(any_valid[..., None, None], key_mask, fallback)
+        valid = jnp.isfinite(log_weights)
+        any_valid = valid.any(axis=-1, keepdims=True)
+        # Each query attends to finite-weight (valid) tokens. A row with no
+        # valid token falls back to attending everywhere, and its pool
+        # weights fall back to uniform, so the softmax never sees an all
+        # -inf row (which would be NaN).
+        key_mask = valid[..., None, None, :]
+        attn_mask = jnp.where(any_valid[..., None, None], key_mask, jnp.ones_like(key_mask))
 
         for block in self.blocks:
             x = block(x, mask=attn_mask)
         x = self.final_norm(x)
 
-        pooled = jnp.sum(x * mask[..., None], axis=-2)
+        pool_log_weights = jnp.where(any_valid, log_weights, jnp.zeros_like(log_weights))
+        pooled = self.pma(x, pool_log_weights)
         return self.output_proj(pooled)
 
     @property
@@ -631,200 +652,88 @@ class AttentionHistoryEncoder(nnx.Module):
         return self.output_dim
 
 
-class AttentionBeliefEncoder(nnx.Module):
-    """Set-Transformer encoder for weighted SMC belief states."""
+class MomentsEncoder(nnx.Module):
+    r"""Closed-form moment reducer over a weighted token set.
+
+    Summarises the tokens from ``tokenizer`` by their weighted mean,
+    standard deviation, and a fixed grid of weighted quantiles (weights are
+    ``exp(log_weights)``), then projects the concatenated summary with an
+    MLP. Intended for belief clouds via ``BeliefTokenizer``, which already
+    standardises the particles, so the moments are prior-standardised.
+    """
 
     def __init__(
         self,
-        particle_dim: int,
-        hidden_dim: int,
-        num_heads: int,
-        num_blocks: int,
-        output_dim: int,
-        prior_mean: Array,
-        prior_std: Array,
-        *,
-        rngs: nnx.Rngs,
-    ):
-        """Build the input projection, SAB stack, two PMA heads, and output projection.
-
-        Args:
-            particle_dim: int
-                Dimensionality of each particle (theta-dim).
-            hidden_dim: int
-                Feature dimension of the attention blocks.
-            num_heads: int
-                Number of attention heads.
-            num_blocks: int
-                Number of stacked self-attention (SAB) blocks before the PMA pool.
-            output_dim: int
-                Dimensionality of the output encoding.
-            prior_mean: Array
-                Per-dim location used to centre particles before projection,
-                shape ``(particle_dim,)``.
-            prior_std: Array
-                Per-dim scale used to standardise particles before projection,
-                shape ``(particle_dim,)``.
-            rngs: nnx.Rngs
-                Parameter RNG keys.
-        """
-        self.particle_dim = particle_dim
-        self.hidden_dim = hidden_dim
-        self.output_dim = output_dim
-
-        self.prior_mean = nnx.data(jnp.asarray(prior_mean))
-        self.prior_std = nnx.data(jnp.asarray(prior_std))
-
-        self.input_proj = nnx.Linear(particle_dim, hidden_dim, rngs=rngs)
-
-        blocks = [
-            SetAttentionBlock(
-                hidden_dim=hidden_dim,
-                num_heads=num_heads,
-                rngs=rngs,
-            )
-            for _ in range(num_blocks)
-        ]
-        self.blocks = nnx.List(blocks)
-        self.final_norm = nnx.LayerNorm(hidden_dim, rngs=rngs)
-
-        self.alpha_pma = WeightedPMA(hidden_dim=hidden_dim, num_heads=num_heads, rngs=rngs)
-        self.nominal_pma = WeightedPMA(hidden_dim=hidden_dim, num_heads=num_heads, rngs=rngs)
-
-        self.output_proj = nnx.Linear(hidden_dim, output_dim, rngs=rngs)
-
-    def __call__(
-        self,
-        particles: Array,
-        alpha_weights: Array,
-        nominal_weights: Array,
-    ) -> Array:
-        r"""Encode a batch of weighted particle clouds into fixed-size vectors.
-
-        Args:
-            particles: Array
-                Particles, shape ``(B, M, particle_dim)``.
-            alpha_weights: Array
-                Alpha-tilted weights, shape ``(B, M)``. Treated as
-                $w_\alpha^{(i)} \in [0, 1]$ summing to one along the M axis.
-            nominal_weights: Array
-                Nominal weights, shape ``(B, M)``, same convention.
-
-        Returns:
-            Array
-                Encodings, shape ``(B, output_dim)``.
-        """
-        particles_n = (particles - self.prior_mean) / self.prior_std
-        x = self.input_proj(particles_n)
-        for block in self.blocks:
-            x = block(x)
-        x = self.final_norm(x)
-
-        log_w_alpha = jnp.log(alpha_weights + 1e-12)
-        alpha_pool = self.alpha_pma(x, log_w_alpha)
-        return self.output_proj(alpha_pool)
-
-    @property
-    def dim(self) -> int:
-        return self.output_dim
-
-
-class MomentsBeliefEncoder(nnx.Module):
-    r"""Closed-form summary encoder for weighted SMC belief states."""
-
-    def __init__(
-        self,
-        particle_dim: int,
+        tokenizer: Tokenizer,
         hidden_dim: Sequence[int],
         output_dim: int,
-        prior_mean: Array,
-        prior_std: Array,
         quantiles: Sequence[float] = (0.1, 0.25, 0.5, 0.75, 0.95),
         *,
         rngs: nnx.Rngs,
     ):
-        """Build the prior buffers, fix the quantile grid, and assemble the MLP.
+        """Fix the quantile grid and assemble the projection MLP.
 
         Args:
-            particle_dim: int
-                Dimensionality of each particle (theta-dim).
+            tokenizer: Tokenizer
+                Produces ``(tokens, log_weights)`` and its width ``raw_dim``.
             hidden_dim: Sequence[int]
                 Widths of the projection MLP's hidden layers.
             output_dim: int
                 Dimensionality of the output encoding.
-            prior_mean: Array
-                Per-dim location used to centre means and quantiles, shape
-                ``(particle_dim,)``.
-            prior_std: Array
-                Per-dim scale used to standardise means, stds, and quantiles,
-                shape ``(particle_dim,)``.
             quantiles: Sequence[float]
-                Quantile probabilities to extract per-dim from each posterior.
+                Quantile probabilities to extract per-dim from each cloud.
             rngs: nnx.Rngs
                 Parameter RNG keys.
         """
-        self.particle_dim = particle_dim
-        self.output_dim = output_dim
-
-        self.prior_mean = nnx.data(jnp.asarray(prior_mean))
-        self.prior_std = nnx.data(jnp.asarray(prior_std))
+        self.tokenizer = tokenizer
+        self.output_dim = int(output_dim)
         self.quantiles = nnx.data(jnp.asarray(quantiles))
 
         num_quantiles = self.quantiles.shape[0]
         self.proj = MLP(
-            input_dim=(2 + num_quantiles) * particle_dim,
+            input_dim=(2 + num_quantiles) * tokenizer.raw_dim,
             hidden_dim=hidden_dim,
             output_dim=output_dim,
             rngs=rngs,
         )
 
-    def _summarise(self, particles: Array, weights: Array) -> Array:
-        """Return per-belief features ``[mu, sd, quantiles]`` standardised by the prior.
+    def _summarise(self, tokens: Array, weights: Array) -> Array:
+        """Return per-cloud features ``[mu, sd, quantiles]`` of the tokens.
 
         Args:
-            particles: Array
-                Particles, shape ``(B, M, particle_dim)``.
+            tokens: Array
+                Standardised particles, shape ``(..., M, raw_dim)``.
             weights: Array
                 Per-particle weights summing to one over the ``M`` axis,
-                shape ``(B, M)``.
+                shape ``(..., M)``.
 
         Returns:
             Array
-                Features of shape ``(B, (2 + num_quantiles) * particle_dim)``.
+                Features of shape ``(..., (2 + num_quantiles) * raw_dim)``.
         """
         from rsed.inference.statistics import weighted_quantiles
 
-        particles_n = (particles - self.prior_mean) / self.prior_std
-
-        mu = jnp.einsum("...m,...md->...d", weights, particles_n)
-        var = jnp.einsum("...m,...md->...d", weights, (particles_n - mu[..., None, :]) ** 2)
+        mu = jnp.einsum("...m,...md->...d", weights, tokens)
+        var = jnp.einsum("...m,...md->...d", weights, (tokens - mu[..., None, :]) ** 2)
         sd = jnp.sqrt(var)
 
-        quants = weighted_quantiles(particles_n, weights, self.quantiles)
+        quants = weighted_quantiles(tokens, weights, self.quantiles)
         quants_flat = quants.reshape(quants.shape[:-2] + (-1,))
         return jnp.concatenate([mu, sd, quants_flat], axis=-1)
 
-    def __call__(
-        self,
-        particles: Array,
-        alpha_weights: Array,
-        nominal_weights: Array,
-    ) -> Array:
-        r"""Encode a batch of weighted particle clouds via summary statistics.
+    def __call__(self, *raw: Array) -> Array:
+        """Encode a batch of token sets via weighted summary statistics.
 
         Args:
-            particles: Array
-                Particles, shape ``(B, M, particle_dim)``.
-            alpha_weights: Array
-                Alpha-tilted weights, shape ``(B, M)``.
-            nominal_weights: Array
-                Nominal weights, shape ``(B, M)``.
+            *raw: Array
+                The tokenizer's raw inputs (``particles, weights`` for belief).
 
         Returns:
             Array
-                Encodings, shape ``(B, output_dim)``.
+                Encodings, shape ``(..., output_dim)``.
         """
-        feats = self._summarise(particles, alpha_weights)
+        tokens, log_weights = self.tokenizer(*raw)
+        feats = self._summarise(tokens, jnp.exp(log_weights))
         return self.proj(feats)
 
     @property

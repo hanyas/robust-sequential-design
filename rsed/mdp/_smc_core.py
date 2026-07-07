@@ -14,7 +14,7 @@ import jax.numpy as jnp
 from rsed.inference.weights import effective_sample_size
 from rsed.inference.weights import normalize_log_weights
 from rsed.inference.weights import systematic_resampling
-from rsed.policy import RecurrentHistoryGaussPolicy
+from rsed.policy import GaussRecurrentPolicy
 from rsed.types import Dynamics
 from rsed.types import History
 from rsed.types import MDPReward
@@ -71,7 +71,7 @@ def resample_history(
 def smc_step(
     rng_key: Array,
     history: History,
-    policy: RecurrentHistoryGaussPolicy,
+    policy: GaussRecurrentPolicy,
     dynamics: Dynamics,
     reward_fn: MDPReward,
     temperature: float,
@@ -86,7 +86,7 @@ def smc_step(
             Random key.
         history: History
             Current particle cloud.
-        policy: RecurrentHistoryGaussPolicy
+        policy: GaussRecurrentPolicy
             Recurrent policy.
         dynamics: Dynamics
             Sample-able transition.
@@ -155,7 +155,7 @@ def smc_step(
 
 def smc_for_mdp(
     rng_key: Array,
-    policy: RecurrentHistoryGaussPolicy,
+    policy: GaussRecurrentPolicy,
     dynamics: Dynamics,
     reward_fn: MDPReward,
     *,
@@ -171,7 +171,7 @@ def smc_for_mdp(
     Args:
         rng_key: Array
             Random key.
-        policy: RecurrentHistoryGaussPolicy
+        policy: GaussRecurrentPolicy
             Recurrent policy (frozen during the sweep).
         dynamics: Dynamics
             Sample-able transition.

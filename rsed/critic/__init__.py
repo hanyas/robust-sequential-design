@@ -1,19 +1,19 @@
-from rsed.critic.belief import BeliefCriticEnsemble
+from rsed.critic.belief import SetCriticEnsemble
+from rsed.critic.belief import create_set_critic_ensemble
 from rsed.critic.head import QHead
-from rsed.critic.belief import create_belief_critic_ensemble
-from rsed.critic.pooled import PooledHistoryCriticEnsemble
-from rsed.critic.pooled import create_pooled_history_critic_ensemble
-from rsed.critic.recurrent import RecurrentHistoryCriticEnsemble
-from rsed.critic.recurrent import create_recurrent_history_critic_ensemble
+from rsed.critic.pooling import PoolingCriticEnsemble
+from rsed.critic.pooling import create_pooling_critic_ensemble
+from rsed.critic.recurrent import RecurrentCriticEnsemble
+from rsed.critic.recurrent import create_recurrent_critic_ensemble
 
 __all__ = [
-    "BeliefCriticEnsemble",
+    "SetCriticEnsemble",
     "QHead",
-    "RecurrentHistoryCriticEnsemble",
-    "PooledHistoryCriticEnsemble",
-    "create_belief_critic_ensemble",
-    "create_recurrent_history_critic_ensemble",
-    "create_pooled_history_critic_ensemble",
+    "RecurrentCriticEnsemble",
+    "PoolingCriticEnsemble",
+    "create_set_critic_ensemble",
+    "create_recurrent_critic_ensemble",
+    "create_pooling_critic_ensemble",
 ]
 
-Critic = RecurrentHistoryCriticEnsemble | PooledHistoryCriticEnsemble | BeliefCriticEnsemble
+Critic = RecurrentCriticEnsemble | PoolingCriticEnsemble | SetCriticEnsemble

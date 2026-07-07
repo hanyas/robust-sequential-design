@@ -14,7 +14,16 @@ import jax.numpy as jnp
 from jax.scipy.special import logsumexp
 import optax
 
-from rsed.arch import EntropyMult
+
+class EntropyMult(nnx.Module):
+    """Learnable scalar SAC entropy multiplier, log-parameterised."""
+
+    def __init__(self, init_value: float = 1.0):
+        self.log_value = nnx.Param(jnp.asarray(jnp.log(init_value), dtype=jnp.float32))
+
+    @property
+    def value(self) -> Array:
+        return jnp.exp(self.log_value.value)
 
 
 def exp_transform(v: Array, risk_param: float) -> Array:
@@ -109,9 +118,7 @@ def init_entropy_state(
     """
     entropy_mult = EntropyMult(init_value=init_value)
     entropy_target = jnp.asarray(-design_dim, jnp.float32)
-    entropy_opt = (
-        nnx.Optimizer(entropy_mult, optax.adam(entropy_lr), wrt=nnx.Param) if entropy_lr is not None else None
-    )
+    entropy_opt = nnx.Optimizer(entropy_mult, optax.adam(entropy_lr), wrt=nnx.Param) if entropy_lr is not None else None
     return entropy_mult, entropy_target, entropy_opt
 
 

@@ -26,9 +26,9 @@ from rsed.bamdp._rsac_core import update_entropy
 from rsed.bamdp._rsac_core import update_target
 from rsed.buffer import PooledBatch
 from rsed.buffer import PooledBuffer
-from rsed.critic import PooledHistoryCriticEnsemble
+from rsed.critic import PoolingCriticEnsemble
 from rsed.inference import Cache
-from rsed.policy import PooledHistoryGaussPolicy
+from rsed.policy import GaussPoolingPolicy
 from rsed.types import BAMDPReward
 from rsed.types import Belief
 from rsed.types import BeliefDynamics
@@ -40,7 +40,7 @@ def step_policy(
     belief: Belief,
     *,
     alpha: float,
-    policy: PooledHistoryGaussPolicy,
+    policy: GaussPoolingPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     num_sim_envs: int,
@@ -66,7 +66,7 @@ def step_policy(
         alpha: float
             Sibson robustness parameter threaded into ``dynamics`` and
             ``reward_fn``.
-        policy: PooledHistoryGaussPolicy
+        policy: GaussPoolingPolicy
             Set-encoder Gaussian policy.
         dynamics: BeliefDynamics
             Belief-conditioned transition.
@@ -160,7 +160,7 @@ def step_policy(
 def rollout_policy(
     rng_key: Array,
     alpha: float,
-    policy: PooledHistoryGaussPolicy,
+    policy: GaussPoolingPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     num_time_steps: int,
@@ -176,7 +176,7 @@ def rollout_policy(
     Args:
         rng_key: Array
             Random key.
-        policy: PooledHistoryGaussPolicy
+        policy: GaussPoolingPolicy
             Set-encoder Gaussian policy.
         dynamics: BeliefDynamics
             Belief-conditioned transition.
@@ -241,7 +241,7 @@ def rollout_policy(
 
 def execute_policy(
     rng_key: Array,
-    policy: PooledHistoryGaussPolicy,
+    policy: GaussPoolingPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     *,
@@ -259,7 +259,7 @@ def execute_policy(
     Args:
         rng_key: Array
             Random key.
-        policy: PooledHistoryGaussPolicy
+        policy: GaussPoolingPolicy
             Set-encoder Gaussian policy.
         dynamics: BeliefDynamics
             Belief-conditioned transition.
@@ -305,8 +305,8 @@ def execute_policy(
 def compute_td_targets(
     rng_key: Array,
     batch: PooledBatch,
-    policy: PooledHistoryGaussPolicy,
-    targets: PooledHistoryCriticEnsemble,
+    policy: GaussPoolingPolicy,
+    targets: PoolingCriticEnsemble,
     *,
     discount: float,
     risk_param: float,
@@ -320,9 +320,9 @@ def compute_td_targets(
             Random key for sampling next designs.
         batch: PooledBatch
             Sampled transitions.
-        policy: PooledHistoryGaussPolicy
+        policy: GaussPoolingPolicy
             Current online policy. Used to sample next-state designs.
-        targets: PooledHistoryCriticEnsemble
+        targets: PoolingCriticEnsemble
             Target critic ensemble, evaluated at the next state.
         discount: float
             Reward discount.
@@ -364,7 +364,7 @@ def compute_td_targets(
 def critic_loss(
     values: Array,
     batch: PooledBatch,
-    critics: PooledHistoryCriticEnsemble,
+    critics: PoolingCriticEnsemble,
     risk_param: float,
 ) -> Array:
     """MSE in ``T_eta``-space between per-head Q and shared values.
@@ -374,7 +374,7 @@ def critic_loss(
             Pre-computed TD values in ``T_eta``-space, shape ``(B,)``.
         batch: PooledBatch
             Sampled transitions.
-        critics: PooledHistoryCriticEnsemble
+        critics: PoolingCriticEnsemble
             Online critic ensemble.
         risk_param: float
             Risk parameter.
@@ -393,8 +393,8 @@ def critic_loss(
 def policy_loss(
     rng_key: Array,
     batch: PooledBatch,
-    policy: PooledHistoryGaussPolicy,
-    critics: PooledHistoryCriticEnsemble,
+    policy: GaussPoolingPolicy,
+    critics: PoolingCriticEnsemble,
     *,
     risk_param: float,
     entropy_mult: Array,
@@ -407,9 +407,9 @@ def policy_loss(
             Random key for design sampling.
         batch: PooledBatch
             Sampled transitions.
-        policy: PooledHistoryGaussPolicy
+        policy: GaussPoolingPolicy
             Online policy whose parameters receive the gradient.
-        critics: PooledHistoryCriticEnsemble
+        critics: PoolingCriticEnsemble
             Online critic ensemble (post-update; treated as constant w.r.t.
             its own params via ``argnums=0`` in the calling
             ``value_and_grad``).
@@ -443,7 +443,7 @@ def policy_loss(
 def update_critic(
     values: Array,
     batch: PooledBatch,
-    critics: PooledHistoryCriticEnsemble,
+    critics: PoolingCriticEnsemble,
     critic_opt: nnx.Optimizer,
     *,
     risk_param: float,
@@ -461,7 +461,7 @@ def update_critic(
             Pre-computed TD values in ``T_eta``-space, shape ``(B,)``.
         batch: PooledBatch
             Sampled transitions.
-        critics: PooledHistoryCriticEnsemble
+        critics: PoolingCriticEnsemble
             Online critic ensemble, mutated in place.
         critic_opt: nnx.Optimizer
             Optimizer wrapping ``critics``.
@@ -488,9 +488,9 @@ def update_critic(
 def update_policy(
     rng_key: Array,
     batch: PooledBatch,
-    policy: PooledHistoryGaussPolicy,
+    policy: GaussPoolingPolicy,
     policy_opt: nnx.Optimizer,
-    critics: PooledHistoryCriticEnsemble,
+    critics: PoolingCriticEnsemble,
     *,
     risk_param: float,
     entropy_mult: Array,
@@ -514,11 +514,11 @@ def update_policy(
             Random key for design sampling.
         batch: PooledBatch
             Sampled transitions.
-        policy: PooledHistoryGaussPolicy
+        policy: GaussPoolingPolicy
             Online policy, mutated in place.
         policy_opt: nnx.Optimizer
             Optimizer wrapping ``policy``.
-        critics: PooledHistoryCriticEnsemble
+        critics: PoolingCriticEnsemble
             Online critic ensemble (held constant in this update).
         risk_param: float
             Risk parameter.
@@ -552,9 +552,9 @@ def update_policy(
 
 def actor_critic(
     rng_key: Array,
-    policy: PooledHistoryGaussPolicy,
-    critics: PooledHistoryCriticEnsemble,
-    targets: PooledHistoryCriticEnsemble,
+    policy: GaussPoolingPolicy,
+    critics: PoolingCriticEnsemble,
+    targets: PoolingCriticEnsemble,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     *,
@@ -577,7 +577,7 @@ def actor_critic(
     entropy_lr: float | None = 3e-4,
     entropy_decay: float = 0.0,
     callback: Callable | None = None,
-) -> PooledHistoryGaussPolicy:
+) -> GaussPoolingPolicy:
     """Risk-sensitive SAC training loop on the BA-MDP, pooled variant.
 
     - Warm-up: before the first epoch, run rollouts repeatedly until the
@@ -597,7 +597,7 @@ def actor_critic(
     documentation.
 
     Returns:
-        PooledHistoryGaussPolicy
+        GaussPoolingPolicy
             The trained online policy.
     """
     if window_length != 0 or burn_in_length != 0:

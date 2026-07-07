@@ -10,7 +10,7 @@ from rsed.types import SMCBelief
 
 
 @runtime_checkable
-class RecurrentHistoryPolicy(Protocol):
+class RecurrentPolicy(Protocol):
     r"""Recurrent design policy $\pi_\phi(\xi_t \mid x_t, \xi_{t-1}, h_{t-1})$."""
 
     dim: int
@@ -79,7 +79,7 @@ class RecurrentHistoryPolicy(Protocol):
 
 
 @runtime_checkable
-class PooledHistoryPolicy(Protocol):
+class PoolingPolicy(Protocol):
     r"""Permutation-invariant deep-set design policy"""
 
     dim: int
@@ -128,7 +128,7 @@ class PooledHistoryPolicy(Protocol):
 
 
 @runtime_checkable
-class BeliefPolicy(Protocol):
+class SetPolicy(Protocol):
     r"""Belief-conditioned design policy $\pi_\phi(\xi_t \mid b_t, x_t)$."""
 
     dim: int

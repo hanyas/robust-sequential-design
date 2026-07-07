@@ -16,8 +16,8 @@ import optax
 from rsed.inference.weights import systematic_resampling
 from rsed.mdp._smc_core import backward_tracing
 from rsed.mdp._smc_core import smc_for_mdp
-from rsed.policy import RecurrentHistoryGaussPolicy
-from rsed.policy import train_recurrent_history_gauss_policy
+from rsed.policy import GaussRecurrentPolicy
+from rsed.policy import train_gauss_recurrent_policy
 from rsed.types import Dynamics
 from rsed.types import MDPReward
 from rsed.utils import batch_data
@@ -25,7 +25,7 @@ from rsed.utils import batch_data
 
 def score_climbing(
     rng_key: Array,
-    policy: RecurrentHistoryGaussPolicy,
+    policy: GaussRecurrentPolicy,
     dynamics: Dynamics,
     reward_fn: MDPReward,
     *,
@@ -38,7 +38,7 @@ def score_climbing(
     policy_batch_size: int,
     policy_learning_rate: float = 3e-4,
     callback: Callable | None = None,
-) -> RecurrentHistoryGaussPolicy:
+) -> GaussRecurrentPolicy:
     """Score-climbing loop: alternate SMC (E) and policy gradient (M).
 
     The policy is mutated in place by the M-step updates; the same module is
@@ -47,7 +47,7 @@ def score_climbing(
     Args:
         rng_key: Array
             Random key.
-        policy: RecurrentHistoryGaussPolicy
+        policy: GaussRecurrentPolicy
             Recurrent policy, updated in place.
         dynamics: Dynamics
             Sample-able transition.
@@ -74,7 +74,7 @@ def score_climbing(
             once more after the final epoch.
 
     Returns:
-        RecurrentHistoryGaussPolicy
+        GaussRecurrentPolicy
             The updated policy module.
     """
     optimizer = nnx.Optimizer(policy, optax.adamw(policy_learning_rate), wrt=nnx.Param)
@@ -107,7 +107,7 @@ def score_climbing(
             designs = jax.tree.map(lambda x: x[:, batch_idx], particles.designs)
             observations = jax.tree.map(lambda x: x[:, batch_idx], particles.observations)
 
-            train_recurrent_history_gauss_policy(
+            train_gauss_recurrent_policy(
                 policy=policy,
                 optimizer=optimizer,
                 observations=observations,

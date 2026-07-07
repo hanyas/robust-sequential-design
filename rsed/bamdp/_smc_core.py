@@ -17,9 +17,9 @@ import jax.numpy as jnp
 from rsed.inference.weights import effective_sample_size
 from rsed.inference.weights import normalize_log_weights
 from rsed.inference.weights import systematic_resampling
-from rsed.policy.belief import BeliefGaussPolicy
-from rsed.policy.pooled import PooledHistoryGaussPolicy
-from rsed.policy.types import RecurrentHistoryPolicy
+from rsed.policy.belief import GaussSetPolicy
+from rsed.policy.pooling import GaussPoolingPolicy
+from rsed.policy.types import RecurrentPolicy
 from rsed.types import BAMDPReward
 from rsed.types import Belief
 from rsed.types import BeliefDynamics
@@ -88,7 +88,7 @@ def smc_step(
     belief: SMCBelief,
     cache: Cache,
     alpha: float,
-    policy: RecurrentHistoryPolicy,
+    policy: RecurrentPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     slew_rate: float,
@@ -119,7 +119,7 @@ def smc_step(
             Robustness parameter in (0, 1). The per-step log-potential
             is ``log Psi_t = risk_param * g_t^alpha`` with
             ``risk_param = (alpha - 1) / alpha``.
-        policy: RecurrentHistoryPolicy
+        policy: RecurrentPolicy
             Recurrent design policy.
         dynamics: BeliefDynamics
             Belief-conditioned transition; ``dynamics.sample`` advances the
@@ -168,13 +168,13 @@ def smc_step(
     )
 
     rng_key, sub_key = random.split(rng_key)
-    if isinstance(policy, BeliefGaussPolicy):
+    if isinstance(policy, GaussSetPolicy):
         next_carry, design_sample, log_probs, design_mean = policy.sample_and_log_prob(
             rng_key=sub_key,
             belief=belief,
             observation=particles.observations,
         )
-    elif isinstance(policy, PooledHistoryGaussPolicy):
+    elif isinstance(policy, GaussPoolingPolicy):
         mask = (jnp.arange(cache.designs.shape[-2]) < (time_index - 1)).astype(cache.designs.dtype)
         next_carry, design_sample, log_probs, design_mean = policy.sample_and_log_prob(
             rng_key=sub_key,
@@ -258,7 +258,7 @@ def smc_step(
 )
 def smc_for_bamdp(
     rng_key: Array,
-    policy: RecurrentHistoryPolicy,
+    policy: RecurrentPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     *,
@@ -283,7 +283,7 @@ def smc_for_bamdp(
     Args:
         rng_key: Array
             Random key.
-        policy: RecurrentHistoryPolicy
+        policy: RecurrentPolicy
             Recurrent design policy (frozen during the sweep).
         dynamics: BeliefDynamics
             Belief-conditioned transition object (``sample`` /

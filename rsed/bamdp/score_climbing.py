@@ -18,16 +18,16 @@ from rsed.bamdp._smc_core import backward_tracing
 from rsed.bamdp._smc_core import smc_for_bamdp
 from rsed.inference import LearnedIndependenceKernel
 from rsed.inference import LearnedRandomWalkKernel
-from rsed.inference import train_history_gauss_proposal
-from rsed.inference import train_history_gauss_step
+from rsed.inference import train_gauss_pooling_proposal
+from rsed.inference import train_gauss_pooling_step
 from rsed.inference.types import TrainableKernel
 from rsed.inference.weights import systematic_resampling
-from rsed.policy import train_belief_gauss_policy
-from rsed.policy import train_pooled_history_gauss_policy
-from rsed.policy import train_recurrent_history_gauss_policy
-from rsed.policy.belief import BeliefGaussPolicy
-from rsed.policy.pooled import PooledHistoryGaussPolicy
-from rsed.policy.types import RecurrentHistoryPolicy
+from rsed.policy import train_gauss_pooling_policy
+from rsed.policy import train_gauss_recurrent_policy
+from rsed.policy import train_gauss_set_policy
+from rsed.policy.belief import GaussSetPolicy
+from rsed.policy.pooling import GaussPoolingPolicy
+from rsed.policy.types import RecurrentPolicy
 from rsed.types import BAMDPReward
 from rsed.types import BeliefDynamics
 from rsed.types import History
@@ -208,7 +208,7 @@ def flatten_kernel_rows(
 
 def score_climbing(
     rng_key: Array,
-    policy: RecurrentHistoryPolicy,
+    policy: RecurrentPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     *,
@@ -226,7 +226,7 @@ def score_climbing(
     proposal_batch_size: int | None = None,
     max_gradient_norm: float = 10.0,
     callback: Callable | None = None,
-) -> RecurrentHistoryPolicy:
+) -> RecurrentPolicy:
     r"""Score-climbing loop for the BA-MDP: alternate nested SMC (E) and policy gradient (M).
 
     The policy is mutated in place by the M-step updates; the same module is
@@ -246,7 +246,7 @@ def score_climbing(
     Args:
         rng_key: Array
             Random key.
-        policy: RecurrentHistoryPolicy
+        policy: RecurrentPolicy
             Recurrent policy, updated in place.
         dynamics: BeliefDynamics
             Belief-conditioned transition object.
@@ -287,7 +287,7 @@ def score_climbing(
             Optional fn(epoch, diagnostics) called each epoch.
 
     Returns:
-        RecurrentHistoryPolicy
+        RecurrentPolicy
             The updated policy module.
     """
     if alpha == 1.0:
@@ -323,9 +323,9 @@ def score_climbing(
         if proposal_batch_size is None:
             proposal_batch_size = policy_batch_size
         if isinstance(kernel, LearnedRandomWalkKernel):
-            train_kernel_fn = train_history_gauss_step
+            train_kernel_fn = train_gauss_pooling_step
         elif isinstance(kernel, LearnedIndependenceKernel):
-            train_kernel_fn = train_history_gauss_proposal
+            train_kernel_fn = train_gauss_pooling_proposal
         else:
             raise ValueError(
                 f"no training routine for kernel {kernel.name!r}; add a " "train_... function and dispatch it here."
@@ -376,7 +376,7 @@ def score_climbing(
         losses: list[Array] = []
         grad_norms: list[Array] = []
 
-        if isinstance(policy, BeliefGaussPolicy):
+        if isinstance(policy, GaussSetPolicy):
             (
                 flat_designs,
                 flat_observations,
@@ -393,7 +393,7 @@ def score_climbing(
                 beliefs = jax.tree.map(lambda x: x[batch_idx, ...], flat_beliefs)
                 designs = jax.tree.map(lambda x: x[batch_idx, ...], flat_designs)
                 observations = jax.tree.map(lambda x: x[batch_idx, ...], flat_observations)
-                loss, grad_norm = train_belief_gauss_policy(
+                loss, grad_norm = train_gauss_set_policy(
                     policy=policy,
                     optimizer=optimizer,
                     designs=designs,
@@ -403,7 +403,7 @@ def score_climbing(
                 )
                 losses.append(loss)
                 grad_norms.append(grad_norm)
-        elif isinstance(policy, PooledHistoryGaussPolicy):
+        elif isinstance(policy, GaussPoolingPolicy):
             flat_obs, flat_designs, flat_time, flat_targets = flatten_pooled_triples(
                 traced_particles=traced_particles,
             )
@@ -413,7 +413,7 @@ def score_climbing(
             rng_key, sub_key = random.split(rng_key)
             batch_indices = batch_data(sub_key, num_triples, policy_batch_size)
             for batch_idx in batch_indices:
-                loss, grad_norm = train_pooled_history_gauss_policy(
+                loss, grad_norm = train_gauss_pooling_policy(
                     policy=policy,
                     optimizer=optimizer,
                     observations=flat_obs[batch_idx],
@@ -430,7 +430,7 @@ def score_climbing(
             for batch_idx in batch_indices:
                 designs = jax.tree.map(lambda x: x[:, batch_idx], traced_particles.designs)
                 observations = jax.tree.map(lambda x: x[:, batch_idx], traced_particles.observations)
-                loss, grad_norm = train_recurrent_history_gauss_policy(
+                loss, grad_norm = train_gauss_recurrent_policy(
                     policy=policy,
                     optimizer=optimizer,
                     observations=observations,

@@ -1,15 +1,16 @@
-from rsed.arch import PooledTransitionEncoder
-from rsed.proposals import HistoryFlowProposal
-from rsed.proposals import HistoryGaussProposal
+from rsed.arch import PoolingEncoder
+from rsed.arch import TransitionTokenizer
+from rsed.proposals import FlowPoolingProposal
+from rsed.proposals import GaussPoolingProposal
 from rsed.proposals import HistoryProposal
 from rsed.proposals import make_cov_proposal
 from rsed.proposals import make_iso_proposal
-from rsed.proposals import pretrain_history_flow_proposal
-from rsed.proposals import pretrain_history_gauss_proposal
+from rsed.proposals import pretrain_flow_pooling_proposal
+from rsed.proposals import pretrain_gauss_pooling_proposal
 from rsed.proposals import pretrain_history_proposal
-from rsed.proposals import train_history_flow_proposal
-from rsed.proposals import train_history_gauss_proposal
-from rsed.proposals import train_history_gauss_step
+from rsed.proposals import train_flow_pooling_proposal
+from rsed.proposals import train_gauss_pooling_proposal
+from rsed.proposals import train_gauss_pooling_step
 from rsed.proposals import train_history_proposal
 from rsed.types import BeliefInfo
 from rsed.types import Cache
@@ -51,14 +52,15 @@ __all__ = [
     "BeliefInfo",
     "HistoryInfo",
     "Cache",
-    "HistoryFlowProposal",
-    "HistoryGaussProposal",
+    "FlowPoolingProposal",
+    "GaussPoolingProposal",
     "HistoryProposal",
     "Kernel",
     "LearnedIndependenceKernel",
     "LearnedRandomWalkKernel",
     "TrainableKernel",
-    "PooledTransitionEncoder",
+    "PoolingEncoder",
+    "TransitionTokenizer",
     "alpha_expectation",
     "append_tree",
     "create_independence_kernel",
@@ -80,15 +82,15 @@ __all__ = [
     "nominal_kalman_belief",
     "nominal_log_weights_from_alpha",
     "normalize_log_weights",
-    "pretrain_history_flow_proposal",
-    "pretrain_history_gauss_proposal",
+    "pretrain_flow_pooling_proposal",
+    "pretrain_gauss_pooling_proposal",
     "pretrain_history_proposal",
     "prepend_tree",
     "resample_smc_belief",
     "systematic_resampling",
-    "train_history_flow_proposal",
-    "train_history_gauss_proposal",
-    "train_history_gauss_step",
+    "train_flow_pooling_proposal",
+    "train_gauss_pooling_proposal",
+    "train_gauss_pooling_step",
     "train_history_proposal",
     "update_kalman_belief",
     "update_smc_belief",

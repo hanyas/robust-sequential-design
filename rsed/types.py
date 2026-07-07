@@ -162,6 +162,25 @@ class BeliefDynamics(Protocol):
     ) -> tuple["SMCBelief | KalmanBelief", "BeliefInfo"]: ...
 
 
+@runtime_checkable
+class Tokenizer(Protocol):
+    """Turns raw inputs into a weighted set of per-element tokens.
+
+    A tokenizer owns everything that distinguishes one input modality from
+    another: how each element is featurised (a ``(design, observation)``
+    pair, a transition triple, a standardised particle) plus its per-element
+    ``log_weights`` — a validity mask in ``{0, -inf}`` for padded history, or
+    ``log`` importance weights for a particle cloud. Every reducer (pooling,
+    set-attention, moments) consumes the same ``(tokens, log_weights)`` pair,
+    so a tokenizer plugs into any of them. ``raw_dim`` is the per-token width.
+    """
+
+    @property
+    def raw_dim(self) -> int: ...
+
+    def __call__(self, *raw: Array) -> tuple[Array, Array]: ...
+
+
 class SMCBelief(NamedTuple):
     """Particle approximation of an alpha-tilted posterior belief.
 

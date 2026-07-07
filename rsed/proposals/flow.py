@@ -11,7 +11,7 @@ import jax
 from jax import Array
 import jax.numpy as jnp
 
-from rsed.arch import PooledTransitionEncoder
+from rsed.arch import PoolingEncoder
 
 
 class _CouplingConditioner(nnx.Module):
@@ -79,12 +79,12 @@ class _ConditionalCoupling(nnx.Module):
         return x, log_det
 
 
-class HistoryFlowProposal(nnx.Module):
+class FlowPoolingProposal(nnx.Module):
     """History-conditioned normalizing-flow proposal over theta."""
 
     def __init__(
         self,
-        encoder: PooledTransitionEncoder,
+        encoder: PoolingEncoder,
         hidden_dim: Sequence[int],
         param_dim: int,
         loc: Array,
@@ -100,7 +100,7 @@ class HistoryFlowProposal(nnx.Module):
         """Create a normalizing-flow head on top of a transition-history encoder.
 
         Args:
-            encoder: PooledTransitionEncoder
+            encoder: PoolingEncoder
                 Transition-history encoder.
             hidden_dim: Sequence[int]
                 Hidden layer widths after the encoder.
@@ -169,7 +169,7 @@ class HistoryFlowProposal(nnx.Module):
         return self._features_from_pool(self.encoder(observations, designs, mask))
 
     def _prefix_features(self, observations: Array, designs: Array) -> Array:
-        return self._features_from_pool(self.encoder.prefix_pool(observations, designs))
+        return self._features_from_pool(self.encoder.prefix(observations, designs))
 
     def _base(self) -> MultivariateNormalDiag:
         return MultivariateNormalDiag(

@@ -12,22 +12,22 @@ import jax.numpy as jnp
 
 from rsed.critic.head import QHead
 from rsed.inference.tilting import nominal_log_weights_from_alpha
-from rsed.arch import AttentionBeliefEncoder
+from rsed.arch import SetEncoder
 from rsed.types import SMCBelief
 
 
-class BeliefCriticEnsemble(nnx.Module):
-    """Shared ``AttentionBeliefEncoder`` with an ensemble-axis ``QHead``.
+class SetCriticEnsemble(nnx.Module):
+    """Shared ``SetEncoder`` with an ensemble-axis ``QHead``.
 
     At each step the encoder summarises the particle cloud, and the
     summary is concatenated with the current observation to form the
-    hidden state. ``alpha`` mirrors ``BeliefGaussPolicy.alpha`` so the
+    hidden state. ``alpha`` mirrors ``GaussSetPolicy.alpha`` so the
     encoder sees the same risk-tilted weights as the policy.
     """
 
     def __init__(
         self,
-        encoder: AttentionBeliefEncoder,
+        encoder: SetEncoder,
         heads: QHead,
         num_heads: int,
         alpha: float,
@@ -35,7 +35,7 @@ class BeliefCriticEnsemble(nnx.Module):
         """Store the shared encoder, the ensemble-axis head, and the risk parameter.
 
         Args:
-            encoder: AttentionBeliefEncoder
+            encoder: SetEncoder
                 Set-transformer encoder over the particle cloud, shared by
                 every head.
             heads: QHead
@@ -105,18 +105,18 @@ class BeliefCriticEnsemble(nnx.Module):
         return _evaluate(self.heads, hidden, designs)
 
 
-def create_belief_critic_ensemble(
-    encoder_factory: Callable[[nnx.Rngs], AttentionBeliefEncoder],
+def create_set_critic_ensemble(
+    encoder_factory: Callable[[nnx.Rngs], SetEncoder],
     head_factory: Callable[[nnx.Rngs], QHead],
     num_heads: int,
     alpha: float,
     *,
     rngs: nnx.Rngs,
-) -> BeliefCriticEnsemble:
+) -> SetCriticEnsemble:
     """Build a shared-encoder belief-critic ensemble.
 
     Args:
-        encoder_factory: Callable[[nnx.Rngs], AttentionBeliefEncoder]
+        encoder_factory: Callable[[nnx.Rngs], SetEncoder]
             Builds the shared belief encoder.
         head_factory: Callable[[nnx.Rngs], QHead]
             Builds one Q-head. Called under ``nnx.vmap`` so the resulting
@@ -129,7 +129,7 @@ def create_belief_critic_ensemble(
             Parameter RNG keys.
 
     Returns:
-        BeliefCriticEnsemble
+        SetCriticEnsemble
             Shared-encoder ensemble with an ensemble-axis head.
     """
     encoder = encoder_factory(rngs)
@@ -140,7 +140,7 @@ def create_belief_critic_ensemble(
         return head_factory(rngs)
 
     heads = _make_heads(rngs)
-    return BeliefCriticEnsemble(
+    return SetCriticEnsemble(
         encoder=encoder,
         heads=heads,
         num_heads=num_heads,

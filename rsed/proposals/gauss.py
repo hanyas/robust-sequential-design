@@ -12,15 +12,15 @@ from flax import nnx
 from jax import Array
 import jax.numpy as jnp
 
-from rsed.arch import PooledTransitionEncoder
+from rsed.arch import PoolingEncoder
 
 
-class HistoryGaussProposal(nnx.Module):
+class GaussPoolingProposal(nnx.Module):
     """History-conditioned Gaussian proposal over theta."""
 
     def __init__(
         self,
-        encoder: PooledTransitionEncoder,
+        encoder: PoolingEncoder,
         hidden_dim: Sequence[int],
         param_dim: int,
         loc: Array,
@@ -36,7 +36,7 @@ class HistoryGaussProposal(nnx.Module):
         """Create a Gaussian head on top of a transition-history encoder.
 
         Args:
-            encoder: PooledTransitionEncoder
+            encoder: PoolingEncoder
                 Transition-history encoder.
             hidden_dim: Sequence[int]
                 Hidden layer widths after the encoder.
@@ -161,7 +161,7 @@ class HistoryGaussProposal(nnx.Module):
             Array
                 Prefix log-probabilities, shape ``(..., T)``.
         """
-        dist = self._dist_from_features(self.encoder.prefix_pool(observations, designs))
+        dist = self._dist_from_features(self.encoder.prefix(observations, designs))
         return dist.log_prob(theta)
 
     def log_prob(

@@ -63,7 +63,7 @@ def train_history_proposal(
     return loss, grad_norm
 
 
-def train_history_gauss_proposal(
+def train_gauss_pooling_proposal(
     proposal: HistoryProposal,
     optimizer: nnx.Optimizer,
     particles: Array,
@@ -105,7 +105,7 @@ def train_history_gauss_proposal(
     )
 
 
-def train_history_flow_proposal(
+def train_flow_pooling_proposal(
     proposal: HistoryProposal,
     optimizer: nnx.Optimizer,
     particles: Array,
@@ -147,7 +147,7 @@ def train_history_flow_proposal(
     )
 
 
-def train_history_gauss_step(
+def train_gauss_pooling_step(
     proposal: HistoryProposal,
     optimizer: nnx.Optimizer,
     particles: Array,
@@ -182,7 +182,7 @@ def train_history_gauss_step(
     differences = particles - jnp.roll(particles, shift, axis=1)
     pair_weights = weights * jnp.roll(weights, shift, axis=1)
     pair_weights = pair_weights / jnp.maximum(jnp.sum(pair_weights, axis=1, keepdims=True), 1e-12)
-    return train_history_gauss_proposal(
+    return train_gauss_pooling_proposal(
         proposal=proposal,
         optimizer=optimizer,
         particles=differences,
@@ -193,7 +193,7 @@ def train_history_gauss_step(
     )
 
 
-def pretrain_history_gauss_proposal(
+def pretrain_gauss_pooling_proposal(
     rng_key: Array,
     proposal: HistoryProposal,
     prior: Prior,
@@ -260,7 +260,7 @@ def pretrain_history_gauss_proposal(
     )
 
 
-def pretrain_history_flow_proposal(
+def pretrain_flow_pooling_proposal(
     rng_key: Array,
     proposal: HistoryProposal,
     prior: Prior,

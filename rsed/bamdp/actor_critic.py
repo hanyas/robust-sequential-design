@@ -26,14 +26,14 @@ from jax import Array
 from rsed.bamdp import _rsac_belief
 from rsed.bamdp import _rsac_pooled
 from rsed.bamdp import _rsac_recurrent
-from rsed.critic import BeliefCriticEnsemble
 from rsed.critic import Critic
-from rsed.critic import PooledHistoryCriticEnsemble
-from rsed.critic import RecurrentHistoryCriticEnsemble
-from rsed.policy import BeliefGaussPolicy
+from rsed.critic import PoolingCriticEnsemble
+from rsed.critic import RecurrentCriticEnsemble
+from rsed.critic import SetCriticEnsemble
+from rsed.policy import GaussPoolingPolicy
+from rsed.policy import GaussRecurrentPolicy
+from rsed.policy import GaussSetPolicy
 from rsed.policy import Policy
-from rsed.policy import PooledHistoryGaussPolicy
-from rsed.policy import RecurrentHistoryGaussPolicy
 from rsed.types import BAMDPReward
 from rsed.types import BeliefDynamics
 
@@ -55,26 +55,23 @@ def _route(policy, critics):
         module
             The implementation module of the selected variant.
     """
-    if isinstance(policy, BeliefGaussPolicy):
-        if critics is not None and not isinstance(critics, BeliefCriticEnsemble):
-            raise TypeError("BeliefGaussPolicy requires a BeliefCriticEnsemble; " f"got {type(critics).__name__}.")
+    if isinstance(policy, GaussSetPolicy):
+        if critics is not None and not isinstance(critics, SetCriticEnsemble):
+            raise TypeError("GaussSetPolicy requires a SetCriticEnsemble; " f"got {type(critics).__name__}.")
         return _rsac_belief
-    if isinstance(policy, PooledHistoryGaussPolicy):
-        if critics is not None and not isinstance(critics, PooledHistoryCriticEnsemble):
-            raise TypeError(
-                "PooledHistoryGaussPolicy requires a PooledHistoryCriticEnsemble; " f"got {type(critics).__name__}."
-            )
+    if isinstance(policy, GaussPoolingPolicy):
+        if critics is not None and not isinstance(critics, PoolingCriticEnsemble):
+            raise TypeError("GaussPoolingPolicy requires a PoolingCriticEnsemble; " f"got {type(critics).__name__}.")
         return _rsac_pooled
-    if isinstance(policy, RecurrentHistoryGaussPolicy):
-        if critics is not None and not isinstance(critics, RecurrentHistoryCriticEnsemble):
+    if isinstance(policy, GaussRecurrentPolicy):
+        if critics is not None and not isinstance(critics, RecurrentCriticEnsemble):
             raise TypeError(
-                "RecurrentHistoryGaussPolicy requires a RecurrentHistoryCriticEnsemble; "
-                f"got {type(critics).__name__}."
+                "GaussRecurrentPolicy requires a RecurrentCriticEnsemble; " f"got {type(critics).__name__}."
             )
         return _rsac_recurrent
     raise TypeError(
         f"unsupported policy type {type(policy).__name__}; expected one of "
-        "BeliefGaussPolicy, PooledHistoryGaussPolicy, RecurrentHistoryGaussPolicy."
+        "GaussSetPolicy, GaussPoolingPolicy, GaussRecurrentPolicy."
     )
 
 
@@ -123,8 +120,8 @@ def actor_critic(
             Random key.
         policy: Policy
             Online policy, mutated in place. Its concrete type
-            (``BeliefGaussPolicy`` / ``PooledHistoryGaussPolicy`` /
-            ``RecurrentHistoryGaussPolicy``) selects the variant.
+            (``GaussSetPolicy`` / ``GaussPoolingPolicy`` /
+            ``GaussRecurrentPolicy``) selects the variant.
         critics: Critic
             Online critic ensemble, mutated in place. Must be the
             ensemble matching the policy's variant.

@@ -14,7 +14,7 @@ import jax.numpy as jnp
 
 from rsed.bamdp._smc_core import smc_for_bamdp
 from rsed.inference.weights import systematic_resampling
-from rsed.policy.types import RecurrentHistoryPolicy
+from rsed.policy.types import RecurrentPolicy
 from rsed.types import BAMDPReward
 from rsed.types import BeliefDynamics
 
@@ -54,7 +54,7 @@ def relative_variance_gap(log_evidences: Array) -> Array:
 
 def estimate_inference_gap(
     rng_key: Array,
-    policy: RecurrentHistoryPolicy,
+    policy: RecurrentPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     *,
@@ -79,7 +79,7 @@ def estimate_inference_gap(
     Args:
         rng_key: Array
             Random key, split across replicates.
-        policy: RecurrentHistoryPolicy
+        policy: RecurrentPolicy
             Design policy (frozen during the sweeps).
         dynamics: BeliefDynamics
             Belief-conditioned transition object.

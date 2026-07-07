@@ -13,13 +13,13 @@ from jax import random
 import jax.numpy as jnp
 import optax
 
-from rsed.arch import AttentionBeliefEncoder
+from rsed.arch import SetEncoder
 from rsed.inference.tilting import nominal_log_weights_from_alpha
 from rsed.policy.decoder import GaussDecoder
 from rsed.types import SMCBelief
 
 
-class BeliefGaussPolicy(nnx.Module):
+class GaussSetPolicy(nnx.Module):
     """Belief- and observation-conditioned Gaussian policy.
 
     The belief encodes the posterior over $\\theta$ up to $x_t$. The policy
@@ -30,7 +30,7 @@ class BeliefGaussPolicy(nnx.Module):
 
     def __init__(
         self,
-        encoder: AttentionBeliefEncoder,
+        encoder: SetEncoder,
         decoder: GaussDecoder,
         bijector: Bijector,
         alpha: float,
@@ -38,7 +38,7 @@ class BeliefGaussPolicy(nnx.Module):
         """Store the encoder, Gaussian decoder, output bijector, and alpha.
 
         Args:
-            encoder: AttentionBeliefEncoder
+            encoder: SetEncoder
                 Set-transformer encoder over the particle cloud.
             decoder: GaussDecoder
                 Maps the concatenation of the belief encoding and the current
@@ -205,11 +205,11 @@ class BeliefGaussPolicy(nnx.Module):
         return base.entropy()
 
 
-class BeliefUniformPolicy(nnx.Module):
+class UniformSetPolicy(nnx.Module):
     """Paramless uniform sampler over ``[low, high]`` for warm-start collection.
 
     Exposes the same ``reset`` / ``sample`` signatures as
-    ``BeliefGaussPolicy`` so the collector can consume either. Holds no
+    ``GaussSetPolicy`` so the collector can consume either. Holds no
     Variables.
     """
 
@@ -276,8 +276,8 @@ class BeliefUniformPolicy(nnx.Module):
 
 
 @nnx.jit
-def train_belief_gauss_policy(
-    policy: BeliefGaussPolicy,
+def train_gauss_set_policy(
+    policy: GaussSetPolicy,
     optimizer: nnx.Optimizer,
     designs: Array,
     beliefs: SMCBelief,
@@ -289,7 +289,7 @@ def train_belief_gauss_policy(
     The policy and optimizer state are mutated in place.
 
     Args:
-        policy: BeliefGaussPolicy
+        policy: GaussSetPolicy
             Policy whose parameters will be updated.
         optimizer: nnx.Optimizer
             Optimiser wrapping ``policy``.
@@ -309,7 +309,7 @@ def train_belief_gauss_policy(
             optimizer update (``optax.global_norm``).
     """
 
-    def loss_fn(p: BeliefGaussPolicy) -> Array:
+    def loss_fn(p: GaussSetPolicy) -> Array:
         log_probs = p.log_prob(designs, beliefs, observations)
         return -1.0 * sign * jnp.mean(log_probs)
 

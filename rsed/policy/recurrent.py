@@ -14,23 +14,23 @@ from jax import random
 import jax.numpy as jnp
 import optax
 
-from rsed.arch import GruHistoryEncoder
+from rsed.arch import RecurrentEncoder
 from rsed.policy.decoder import GaussDecoder
 
 
-class RecurrentHistoryGaussPolicy(nnx.Module):
+class GaussRecurrentPolicy(nnx.Module):
     """Recurrent Gaussian policy: encoder -> (mean, log_std) -> bijector."""
 
     def __init__(
         self,
-        encoder: GruHistoryEncoder,
+        encoder: RecurrentEncoder,
         decoder: GaussDecoder,
         bijector: Bijector,
     ):
         """Store the encoder, Gaussian decoder, and output bijector.
 
         Args:
-            encoder: GruHistoryEncoder
+            encoder: RecurrentEncoder
                 Recurrent encoder over (observation, design) pairs.
             decoder: GaussDecoder
                 Maps hidden state to (mean, log_std) of the base Gaussian.
@@ -309,11 +309,11 @@ class RecurrentHistoryGaussPolicy(nnx.Module):
         return jnp.sum(log_probs, axis=0)
 
 
-class RecurrentHistoryUniformPolicy(nnx.Module):
+class UniformRecurrentPolicy(nnx.Module):
     """Paramless uniform sampler over ``[low, high]`` for warm-start collection.
 
     Exposes the same ``reset`` / ``sample`` signatures as
-    ``RecurrentHistoryGaussPolicy`` so the collector can consume either. Holds no
+    ``GaussRecurrentPolicy`` so the collector can consume either. Holds no
     Variables.
     """
 
@@ -371,7 +371,7 @@ class RecurrentHistoryUniformPolicy(nnx.Module):
             tuple[None, Array, Array]
                 (None, sampled_design, sampled_design). The last entry
                 mirrors the "deterministic design" slot of
-                ``RecurrentHistoryGaussPolicy.sample``.
+                ``GaussRecurrentPolicy.sample``.
         """
         batch_shape = observation.shape[:-1]
         shape = (*batch_shape, self._dim)
@@ -385,8 +385,8 @@ class RecurrentHistoryUniformPolicy(nnx.Module):
 
 
 @nnx.jit
-def train_recurrent_history_gauss_policy(
-    policy: RecurrentHistoryGaussPolicy,
+def train_gauss_recurrent_policy(
+    policy: GaussRecurrentPolicy,
     optimizer: nnx.Optimizer,
     observations: Array,
     designs: Array,
@@ -397,7 +397,7 @@ def train_recurrent_history_gauss_policy(
     The policy and optimizer state are mutated in place.
 
     Args:
-        policy: RecurrentHistoryGaussPolicy
+        policy: GaussRecurrentPolicy
             Policy whose parameters will be updated.
         optimizer: nnx.Optimizer
             Optimiser wrapping ``policy``.
@@ -416,7 +416,7 @@ def train_recurrent_history_gauss_policy(
             optimizer update.
     """
 
-    def loss_fn(p: RecurrentHistoryGaussPolicy) -> Array:
+    def loss_fn(p: GaussRecurrentPolicy) -> Array:
         log_probs = p.pathwise_log_prob(observations, designs)
         return -1.0 * sign * jnp.mean(log_probs)
 
