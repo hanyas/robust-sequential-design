@@ -25,7 +25,7 @@ from jax.scipy.special import log_ndtr
 
 from rsed.envs.dynamics import SMCBeliefDynamics
 from rsed.envs.rewards import robust_info_gain_reward
-from rsed.envs.types import BAMDP, Normalizer, SSM
+from rsed.envs.types import BAMDP, SSM, Normalizer
 from rsed.inference.weights import systematic_resampling
 from rsed.types import Kernel
 
@@ -56,8 +56,13 @@ class CESPrior(NamedTuple):
     u_log_loc: float = 1.0
     u_log_scale: float = 3.0
 
-    def _rho_dist(self) -> distrax.Beta:
-        return distrax.Beta(self.rho_concentration[0], self.rho_concentration[1])
+    def _rho_dist(self) -> Transformed:
+        return Transformed(
+            distribution=distrax.Beta(
+                self.rho_concentration[0], self.rho_concentration[1]
+            ),
+            bijector=ScalarAffine(shift=0.01, scale=0.99),
+        )
 
     def _alpha_dist(self) -> distrax.Dirichlet:
         return distrax.Dirichlet(self.alpha_concentration)
