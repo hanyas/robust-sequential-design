@@ -35,23 +35,24 @@ import pytest
 
 from rsed.envs import SMCBeliefDynamics
 from rsed.envs import create_pendulum_ssm
-from rsed.inference import HistoryGaussProposal
-from rsed.inference import HistoryFlowProposal
-from rsed.inference import PooledTransitionEncoder
+from rsed.inference import GaussPoolingProposal
+from rsed.inference import FlowPoolingProposal
+from rsed.inference import PoolingEncoder
+from rsed.inference import TransitionTokenizer
 from rsed.inference import create_learned_independence_kernel
 from rsed.inference import create_learned_random_walk_kernel
 from rsed.inference import create_random_walk_kernel
 from rsed.inference import initialize_smc_belief
 from rsed.inference import log_path_likelihood
 from rsed.inference import make_cov_proposal
-from rsed.inference import pretrain_history_flow_proposal
-from rsed.inference import pretrain_history_gauss_proposal
-from rsed.inference import train_history_flow_proposal
+from rsed.inference import pretrain_flow_pooling_proposal
+from rsed.inference import pretrain_gauss_pooling_proposal
+from rsed.inference import train_flow_pooling_proposal
 from rsed.inference import systematic_resampling
-from rsed.inference import train_history_gauss_proposal
-from rsed.inference import train_history_gauss_step
+from rsed.inference import train_gauss_pooling_proposal
+from rsed.inference import train_gauss_pooling_step
 from rsed.inference.types import TrainableKernel
-from rsed.policy import RecurrentHistoryUniformPolicy
+from rsed.policy import UniformRecurrentPolicy
 from rsed.types import Likelihood
 from rsed.types import Prior
 from rsed.utils import load_module_state
@@ -68,17 +69,16 @@ def _make_proposal(
     full_covariance: bool = False,
     step_model: bool = False,
     bijector=None,
-) -> HistoryGaussProposal:
+) -> GaussPoolingProposal:
     rngs = nnx.Rngs(seed)
-    encoder = PooledTransitionEncoder(
-        obs_dim=likelihood.obs_dim,
-        design_dim=likelihood.design_dim,
+    encoder = PoolingEncoder(
+        tokenizer=TransitionTokenizer(obs_dim=likelihood.obs_dim, design_dim=likelihood.design_dim),
         hidden_dim=(32,),
         pooling_dim=16,
         rngs=rngs,
     )
     loc = jnp.zeros(likelihood.param_dim) if step_model else prior.mean
-    return HistoryGaussProposal(
+    return GaussPoolingProposal(
         encoder=encoder,
         hidden_dim=(32,),
         param_dim=likelihood.param_dim,
@@ -95,16 +95,15 @@ def _make_flow_proposal(
     prior: Prior,
     seed: int = 0,
     bijector=None,
-) -> HistoryFlowProposal:
+) -> FlowPoolingProposal:
     rngs = nnx.Rngs(seed)
-    encoder = PooledTransitionEncoder(
-        obs_dim=likelihood.obs_dim,
-        design_dim=likelihood.design_dim,
+    encoder = PoolingEncoder(
+        tokenizer=TransitionTokenizer(obs_dim=likelihood.obs_dim, design_dim=likelihood.design_dim),
         hidden_dim=(32,),
         pooling_dim=16,
         rngs=rngs,
     )
-    return HistoryFlowProposal(
+    return FlowPoolingProposal(
         encoder=encoder,
         hidden_dim=(32,),
         param_dim=likelihood.param_dim,
@@ -123,7 +122,7 @@ def test_learned_kernel_preserves_tilted_target(full_covariance: bool) -> None:
     num_time_steps = 10
 
     ssm = create_pendulum_ssm()
-    policy = RecurrentHistoryUniformPolicy(
+    policy = UniformRecurrentPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )
@@ -176,7 +175,7 @@ def test_flow_learned_kernel_preserves_tilted_target() -> None:
     num_time_steps = 10
 
     ssm = create_pendulum_ssm()
-    policy = RecurrentHistoryUniformPolicy(
+    policy = UniformRecurrentPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )
@@ -216,7 +215,7 @@ def test_learned_kernel_maintains_detilting_bookkeeping() -> None:
     num_particles = 256
 
     ssm = create_pendulum_ssm()
-    policy = RecurrentHistoryUniformPolicy(
+    policy = UniformRecurrentPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )
@@ -304,7 +303,7 @@ def test_learned_random_walk_kernel_preserves_tilted_target() -> None:
     num_time_steps = 10
 
     ssm = create_pendulum_ssm()
-    policy = RecurrentHistoryUniformPolicy(
+    policy = UniformRecurrentPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )
@@ -379,7 +378,7 @@ def test_random_walk_pair_training_decreases_nll() -> None:
 
     losses = []
     for _ in range(50):
-        loss, grad_norm = train_history_gauss_step(
+        loss, grad_norm = train_gauss_pooling_step(
             proposal=kernel.module,
             optimizer=optimizer,
             particles=particles,
@@ -471,7 +470,7 @@ def test_weighted_mle_training_decreases_nll(full_covariance: bool) -> None:
 
     losses = []
     for _ in range(50):
-        loss, grad_norm = train_history_gauss_proposal(
+        loss, grad_norm = train_gauss_pooling_proposal(
             proposal=proposal,
             optimizer=optimizer,
             particles=particles,
@@ -518,7 +517,7 @@ def test_flow_weighted_mle_training_decreases_nll() -> None:
 
     losses = []
     for _ in range(50):
-        loss, grad_norm = train_history_flow_proposal(
+        loss, grad_norm = train_flow_pooling_proposal(
             proposal=proposal,
             optimizer=optimizer,
             particles=particles,
@@ -539,7 +538,7 @@ def test_pretraining_amortizes_the_posterior() -> None:
     ssm = create_pendulum_ssm()
     proposal = _make_proposal(ssm.likelihood, ssm.prior, seed=3)
 
-    losses = pretrain_history_gauss_proposal(
+    losses = pretrain_gauss_pooling_proposal(
         rng_key=random.PRNGKey(7),
         proposal=proposal,
         prior=ssm.prior,
@@ -552,7 +551,7 @@ def test_pretraining_amortizes_the_posterior() -> None:
     )
     assert losses[-1] < losses[0]
 
-    policy = RecurrentHistoryUniformPolicy(
+    policy = UniformRecurrentPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )
@@ -593,7 +592,7 @@ def test_flow_pretraining_runs_on_prefix_objective() -> None:
     ssm = create_pendulum_ssm()
     proposal = _make_flow_proposal(ssm.likelihood, ssm.prior, seed=23)
 
-    losses = pretrain_history_flow_proposal(
+    losses = pretrain_flow_pooling_proposal(
         rng_key=random.PRNGKey(27),
         proposal=proposal,
         prior=ssm.prior,

@@ -27,7 +27,7 @@ from rsed.inference import resample_smc_belief
 from rsed.inference import systematic_resampling
 from rsed.inference import update_kalman_belief
 from rsed.inference import update_smc_belief
-from rsed.policy import RecurrentHistoryUniformPolicy
+from rsed.policy import UniformRecurrentPolicy
 from rsed.types import KalmanBelief
 from rsed.inference.types import Kernel
 from rsed.types import Likelihood
@@ -39,7 +39,7 @@ def _generate_trajectory(
     rng_key: Array,
     prior: Prior,
     likelihood: Likelihood,
-    policy: RecurrentHistoryUniformPolicy,
+    policy: UniformRecurrentPolicy,
     init_obs: Array,
     num_time_steps: int,
 ) -> tuple[Array, Array, Array]:
@@ -162,7 +162,7 @@ def test_independence_kernel_matches_kalman_posterior(alpha: float) -> None:
     num_time_steps = 10
 
     ssm = create_pendulum_ssm()
-    policy = RecurrentHistoryUniformPolicy(
+    policy = UniformRecurrentPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )

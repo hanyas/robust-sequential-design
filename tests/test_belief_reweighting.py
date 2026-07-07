@@ -18,7 +18,7 @@ from rsed.inference import weighted_mean
 from rsed.inference import weighted_quantiles
 from rsed.inference import weighted_variance
 from rsed.inference.rwmh import create_random_walk_kernel
-from rsed.policy import RecurrentHistoryUniformPolicy
+from rsed.policy import UniformRecurrentPolicy
 from rsed.inference.types import Kernel
 from rsed.types import Likelihood
 from rsed.types import Prior
@@ -29,7 +29,7 @@ def _generate_trajectory(
     rng_key: Array,
     prior: Prior,
     likelihood: Likelihood,
-    policy: RecurrentHistoryUniformPolicy,
+    policy: UniformRecurrentPolicy,
     init_obs: Array,
     num_time_steps: int,
 ) -> tuple[Array, Array, Array]:
@@ -159,7 +159,7 @@ def test_smc_nominal_belief_deterministic_reweighting() -> None:
     num_time_steps = 5
     ssm = create_pendulum_ssm()
 
-    policy = RecurrentHistoryUniformPolicy(
+    policy = UniformRecurrentPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )

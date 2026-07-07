@@ -29,8 +29,8 @@ from rsed.inference import create_random_walk_kernel
 from rsed.inference import log_path_likelihood
 from rsed.inference import make_cov_proposal
 from rsed.policy import GaussDecoder
-from rsed.policy import GruHistoryEncoder
-from rsed.policy import RecurrentHistoryGaussPolicy
+from rsed.policy import RecurrentEncoder
+from rsed.policy import GaussRecurrentPolicy
 from rsed.policy import Tanh
 
 
@@ -47,8 +47,8 @@ def test_kernel_rows_match_belief_cumulative_loglik() -> None:
     likelihood = env.dynamics.likelihood
 
     rngs = nnx.Rngs(0)
-    policy = RecurrentHistoryGaussPolicy(
-        encoder=GruHistoryEncoder(
+    policy = GaussRecurrentPolicy(
+        encoder=RecurrentEncoder(
             obs_dim=env.obs_dim,
             design_dim=env.design_dim,
             hidden_dim=(16,),
