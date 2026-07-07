@@ -303,11 +303,11 @@ class LearnedRandomWalkKernel:
             key = random.fold_in(rng_key, move_idx)
             prop_key, unif_key = random.split(key)
             steps, log_r_forward = proposal.sample_and_log_prob(
-                prop_key,
-                num_particles,
-                observations,
-                designs,
-                mask,
+                rng_key=prop_key,
+                num_samples=num_particles,
+                observations=observations,
+                designs=designs,
+                mask=mask,
             )
             proposals = particles + steps
             log_r_reverse = proposal.log_prob(-steps, observations, designs, mask)
