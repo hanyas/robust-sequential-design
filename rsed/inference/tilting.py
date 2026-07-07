@@ -42,27 +42,11 @@ def log_path_likelihood(
             Scalar accumulated log-likelihood.
     """
     num_steps = designs.shape[0]
-
-    def body(acc, args) -> tuple[Array, None]:
-        t, next_obs, prev_obs, design = args
-
-        def active_fn(_):
-            return acc + likelihood.log_prob(next_obs, theta, prev_obs, design)
-
-        next_acc = jax.lax.cond(t < time_index, active_fn, lambda _: acc, None)
-        return next_acc, None
-
-    acc_log_lik, _ = jax.lax.scan(
-        f=body,
-        init=jnp.array(0.0),
-        xs=(
-            jnp.arange(num_steps),
-            observations[1:],
-            observations[:-1],
-            designs,
-        ),
+    per_step = jax.vmap(likelihood.log_prob, in_axes=(0, None, 0, 0))(
+        observations[1:], theta, observations[:-1], designs
     )
-    return acc_log_lik
+    mask = jnp.arange(num_steps) < time_index
+    return jnp.sum(jnp.where(mask, per_step, 0.0))
 
 
 def log_alpha_target(
