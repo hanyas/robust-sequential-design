@@ -1,10 +1,4 @@
-"""
-Score-climbing history-based policy for the location-finding BA-MDP. The
-belief rejuvenation kernel is selectable: the handcrafted covariance-
-preconditioned random walk, or a learned proposal (amortized
-independence-MH or preconditioned random walk) trained alongside the
-design policy.
-"""
+"""Score-climbing history-based policy for the location-finding BA-MDP."""
 
 import argparse
 
@@ -19,16 +13,17 @@ from rsed.bamdp import score_climbing
 from rsed.bamdp import smc_for_bamdp
 from rsed.envs import create_location_bamdp
 from rsed.envs import create_location_ssm
-from rsed.inference import HistoryGaussProposal
-from rsed.inference import PooledTransitionEncoder
+from rsed.inference import GaussPoolingProposal
+from rsed.inference import PoolingEncoder
+from rsed.inference import TransitionTokenizer
 from rsed.inference import create_learned_independence_kernel
 from rsed.inference import create_learned_random_walk_kernel
 from rsed.inference import make_cov_proposal
 from rsed.inference.rwmh import create_random_walk_kernel
 from rsed.policy import GaussDecoder
-from rsed.policy import GruHistoryEncoder
+from rsed.policy import GaussRecurrentPolicy
 from rsed.policy import MultiHeadGaussDecoder
-from rsed.policy import RecurrentHistoryGaussPolicy
+from rsed.policy import RecurrentEncoder
 from rsed.policy import Tanh
 
 # jax.config.update("jax_enable_x64", True)
@@ -89,18 +84,18 @@ def main():
             num_moves=args.num_mcmc_moves,
         )
     else:
-        # The independence proposal models theta itself; the random-walk
-        # proposal models the step increment, hence the zero location.
         if args.proposal_type == "learned-imh":
             proposal_loc = ssm.prior.mean
             create_kernel = create_learned_independence_kernel
         else:
             proposal_loc = jnp.zeros(ssm.param_dim)
             create_kernel = create_learned_random_walk_kernel
-        proposal = HistoryGaussProposal(
-            encoder=PooledTransitionEncoder(
-                obs_dim=ssm.obs_dim,
-                design_dim=ssm.design_dim,
+        proposal = GaussPoolingProposal(
+            encoder=PoolingEncoder(
+                tokenizer=TransitionTokenizer(
+                    obs_dim=ssm.obs_dim,
+                    design_dim=ssm.design_dim,
+                ),
                 hidden_dim=args.proposal_encoder_hidden,
                 pooling_dim=args.proposal_encoder_pooling,
                 rngs=rngs,
@@ -121,7 +116,7 @@ def main():
         ess_threshold=args.ess_threshold,
     )
 
-    encoder = GruHistoryEncoder(
+    encoder = RecurrentEncoder(
         obs_dim=env.obs_dim,
         design_dim=env.design_dim,
         hidden_dim=args.policy_encoder_hidden,
@@ -146,7 +141,7 @@ def main():
         max_log_std=args.policy_max_log_std,
         rngs=rngs,
     )
-    policy = RecurrentHistoryGaussPolicy(
+    policy = GaussRecurrentPolicy(
         encoder=encoder,
         decoder=decoder,
         bijector=Block(Tanh(), ndims=1),
@@ -174,14 +169,12 @@ def main():
         returns = jnp.sum(history.rewards, axis=0)
         base_entropy = policy.entropy()
 
-        if diagnostics is None or diagnostics["kernel_losses"].size == 0:
-            kernel_loss = float("nan")
-        else:
+        kernel_loss = float("nan")
+        move_acceptance = float("nan")
+        if diagnostics is not None:
             kernel_loss = float(jnp.mean(diagnostics["kernel_losses"]))
-        if diagnostics is None:
-            move_acceptance = float("nan")
-        else:
             move_acceptance = float(jnp.nanmean(diagnostics["belief_info"].move_acceptance))
+
         print(
             f"Epoch {epoch:3d} | J_alpha={float(J_alpha):.4f} | "
             f"mean_R={float(jnp.mean(returns)):.3f} | "

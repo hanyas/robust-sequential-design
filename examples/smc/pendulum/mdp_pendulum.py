@@ -1,6 +1,4 @@
-"""
-Score-climbing control of the linear MDP.
-"""
+"""Score-climbing control of the linear MDP."""
 
 import argparse
 
@@ -14,9 +12,9 @@ from rsed.envs import create_pendulum_mdp
 from rsed.mdp import score_climbing
 from rsed.mdp import smc_for_mdp
 from rsed.policy import GaussDecoder
-from rsed.policy import GruHistoryEncoder
+from rsed.policy import GaussRecurrentPolicy
 from rsed.policy import MultiHeadGaussDecoder
-from rsed.policy import RecurrentHistoryGaussPolicy
+from rsed.policy import RecurrentEncoder
 from rsed.policy import Tanh
 
 
@@ -75,7 +73,7 @@ def main():
 
     rngs = nnx.Rngs(args.seed)
 
-    encoder = GruHistoryEncoder(
+    encoder = RecurrentEncoder(
         obs_dim=mdp.obs_dim,
         design_dim=mdp.design_dim,
         hidden_dim=args.policy_encoder_hidden,
@@ -100,7 +98,7 @@ def main():
         max_log_std=args.policy_max_log_std,
         rngs=rngs,
     )
-    policy = RecurrentHistoryGaussPolicy(
+    policy = GaussRecurrentPolicy(
         encoder=encoder,
         decoder=decoder,
         bijector=Block(Tanh(), ndims=1),

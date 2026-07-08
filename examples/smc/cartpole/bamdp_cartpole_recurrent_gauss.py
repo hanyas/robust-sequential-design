@@ -1,8 +1,4 @@
-"""
-Score-climbing history-based policy for the cartpole BA-MDP using a learned
-amortized independence-MH Gaussian proposal. The Gaussian proposal is warm-started
-from a pre-trained checkpoint.
-"""
+"""Score-climbing history-based policy for the cartpole BA-MDP."""
 
 import argparse
 
@@ -17,15 +13,16 @@ from rsed.bamdp import score_climbing
 from rsed.bamdp import smc_for_bamdp
 from rsed.envs import create_cartpole_bamdp
 from rsed.envs import create_cartpole_ssm
-from rsed.inference import HistoryGaussProposal
-from rsed.inference import PooledTransitionEncoder
+from rsed.inference import GaussPoolingProposal
+from rsed.inference import PoolingEncoder
+from rsed.inference import TransitionTokenizer
 from rsed.inference import create_learned_independence_kernel
 from rsed.inference import make_cov_proposal
 from rsed.inference.rwmh import create_log_random_walk_kernel
 from rsed.policy import GaussDecoder
-from rsed.policy import GruHistoryEncoder
+from rsed.policy import GaussRecurrentPolicy
 from rsed.policy import MultiHeadGaussDecoder
-from rsed.policy import RecurrentHistoryGaussPolicy
+from rsed.policy import RecurrentEncoder
 from rsed.policy import Tanh
 from rsed.utils import enable_compilation_cache
 from rsed.utils import load_module_state
@@ -70,7 +67,7 @@ def main():
     p.add_argument("--proposal-min-log-std", type=float, default=-5.0)
     p.add_argument("--proposal-max-log-std", type=float, default=3.0)
 
-    p.add_argument("--num-epochs", type=int, default=25)
+    p.add_argument("--num-epochs", type=int, default=100)
     p.add_argument("--max-gradient-norm", type=float, default=10.0)
 
     p.add_argument("--policy-batch-size", type=int, default=64)
@@ -81,8 +78,8 @@ def main():
     p.add_argument("--proposal-learning-rate", type=float, default=3e-4)
     p.add_argument("--proposal-batch-size", type=int, default=64)
 
-    p.add_argument("--num-eval-history-particles", type=int, default=4096)
-    p.add_argument("--num-eval-belief-particles", type=int, default=1024)
+    p.add_argument("--num-eval-history-particles", type=int, default=1024)
+    p.add_argument("--num-eval-belief-particles", type=int, default=256)
     p.add_argument("--no-plot", action="store_true")
 
     args = p.parse_args()
@@ -98,10 +95,12 @@ def main():
             num_moves=args.num_mcmc_moves,
         )
     else:
-        proposal = HistoryGaussProposal(
-            encoder=PooledTransitionEncoder(
-                obs_dim=ssm.obs_dim,
-                design_dim=ssm.design_dim,
+        proposal = GaussPoolingProposal(
+            encoder=PoolingEncoder(
+                tokenizer=TransitionTokenizer(
+                    obs_dim=ssm.obs_dim,
+                    design_dim=ssm.design_dim,
+                ),
                 hidden_dim=args.proposal_encoder_hidden,
                 pooling_dim=args.proposal_encoder_pooling,
                 rngs=rngs,
@@ -152,23 +151,14 @@ def main():
         ess_threshold=args.ess_threshold,
     )
 
-    encoder = GruHistoryEncoder(
+    encoder = RecurrentEncoder(
         obs_dim=train_env.obs_dim,
         design_dim=train_env.design_dim,
         hidden_dim=args.policy_encoder_hidden,
         cell_dim=args.policy_encoder_cells,
         rngs=rngs,
     )
-    # decoder = GaussDecoder(
-    #     input_dim=args.policy_encoder_cells[-1],
-    #     hidden_dim=args.policy_head_hidden,
-    #     output_dim=train_env.design_dim,
-    #     init_log_std=args.policy_init_log_std,
-    #     min_log_std=args.policy_min_log_std,
-    #     max_log_std=args.policy_max_log_std,
-    #     rngs=rngs,
-    # )
-    decoder = MultiHeadGaussDecoder(
+    decoder = GaussDecoder(
         input_dim=args.policy_encoder_cells[-1],
         hidden_dim=args.policy_head_hidden,
         output_dim=train_env.design_dim,
@@ -177,7 +167,16 @@ def main():
         max_log_std=args.policy_max_log_std,
         rngs=rngs,
     )
-    policy = RecurrentHistoryGaussPolicy(
+    # decoder = MultiHeadGaussDecoder(
+    #     input_dim=args.policy_encoder_cells[-1],
+    #     hidden_dim=args.policy_head_hidden,
+    #     output_dim=train_env.design_dim,
+    #     init_log_std=args.policy_init_log_std,
+    #     min_log_std=args.policy_min_log_std,
+    #     max_log_std=args.policy_max_log_std,
+    #     rngs=rngs,
+    # )
+    policy = GaussRecurrentPolicy(
         encoder=encoder,
         decoder=decoder,
         bijector=Block(Tanh(), ndims=1),

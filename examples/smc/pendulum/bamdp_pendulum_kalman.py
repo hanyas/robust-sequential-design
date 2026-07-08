@@ -1,7 +1,4 @@
-"""
-Score-climbing history-based policy for the linear BA-MDP with closed-form
-Kalman belief updates.
-"""
+"""Score-climbing history-based policy for the linear BA-MDP with closed-form Kalman belief updates."""
 
 import argparse
 
@@ -15,9 +12,9 @@ from rsed.bamdp import score_climbing
 from rsed.bamdp import smc_for_bamdp
 from rsed.envs import create_pendulum_kalman_bamdp
 from rsed.policy import GaussDecoder
-from rsed.policy import GruHistoryEncoder
+from rsed.policy import GaussRecurrentPolicy
 from rsed.policy import MultiHeadGaussDecoder
-from rsed.policy import RecurrentHistoryGaussPolicy
+from rsed.policy import RecurrentEncoder
 from rsed.policy import Tanh
 from rsed.utils import enable_compilation_cache
 
@@ -58,7 +55,7 @@ def main():
     env = create_pendulum_kalman_bamdp()
 
     rngs = nnx.Rngs(args.seed)
-    encoder = GruHistoryEncoder(
+    encoder = RecurrentEncoder(
         obs_dim=env.obs_dim,
         design_dim=env.design_dim,
         hidden_dim=args.policy_encoder_hidden,
@@ -83,7 +80,7 @@ def main():
         max_log_std=args.policy_max_log_std,
         rngs=rngs,
     )
-    policy = RecurrentHistoryGaussPolicy(
+    policy = GaussRecurrentPolicy(
         encoder=encoder,
         decoder=decoder,
         bijector=Block(Tanh(), ndims=1),

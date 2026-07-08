@@ -1,9 +1,4 @@
-"""
-Prior-predictive pre-training of the learned independence-MH flow proposal
-for the cartpole BA-MDP, separated from the policy optimization. Fits the
-history-conditioned normalizing-flow proposal to exact posterior draws from
-the generative model and writes a timestamped checkpoint.
-"""
+"""Prior-predictive pre-training of the learned independence-MH flow proposal for the cartpole BA-MDP."""
 
 import argparse
 from pathlib import Path
@@ -16,9 +11,10 @@ from jax import random
 import jax.numpy as jnp
 
 from rsed.envs import create_cartpole_ssm
-from rsed.inference import HistoryFlowProposal
-from rsed.inference import PooledTransitionEncoder
-from rsed.inference import pretrain_history_flow_proposal
+from rsed.inference import FlowPoolingProposal
+from rsed.inference import PoolingEncoder
+from rsed.inference import TransitionTokenizer
+from rsed.inference import pretrain_flow_pooling_proposal
 from rsed.utils import enable_compilation_cache
 from rsed.utils import load_module_state
 from rsed.utils import save_module_state
@@ -55,10 +51,9 @@ def main():
     rngs = nnx.Rngs(args.seed)
     rng_key = random.PRNGKey(args.seed)
 
-    proposal = HistoryFlowProposal(
-        encoder=PooledTransitionEncoder(
-            obs_dim=ssm.obs_dim,
-            design_dim=ssm.design_dim,
+    proposal = FlowPoolingProposal(
+        encoder=PoolingEncoder(
+            tokenizer=TransitionTokenizer(obs_dim=ssm.obs_dim, design_dim=ssm.design_dim),
             hidden_dim=args.proposal_encoder_hidden,
             pooling_dim=args.proposal_encoder_pooling,
             rngs=rngs,
@@ -100,7 +95,7 @@ def main():
         print(f"Pre-train {epoch:3d}/{args.proposal_pretrain_epochs} | loss={float(loss):.3f}")
         save_module_state(output, proposal)
 
-    pretrain_history_flow_proposal(
+    pretrain_flow_pooling_proposal(
         rng_key=rng_key,
         proposal=proposal,
         prior=ssm.prior,

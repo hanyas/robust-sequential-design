@@ -1,9 +1,4 @@
-"""
-Score-climbing history-based policy for the pendulum BA-MDP using a learned
-amortized normalizing-flow proposal (independence-MH or preconditioned
-random walk), trained alongside the design policy. The handcrafted
-covariance-preconditioned random walk remains selectable.
-"""
+"""Score-climbing history-based policy for the pendulum BA-MDP."""
 
 import argparse
 
@@ -17,15 +12,16 @@ from rsed.bamdp import score_climbing
 from rsed.bamdp import smc_for_bamdp
 from rsed.envs import create_pendulum_bamdp
 from rsed.envs import create_pendulum_ssm
-from rsed.inference import HistoryFlowProposal
-from rsed.inference import PooledTransitionEncoder
+from rsed.inference import FlowPoolingProposal
+from rsed.inference import PoolingEncoder
+from rsed.inference import TransitionTokenizer
 from rsed.inference import create_learned_independence_kernel
 from rsed.inference import create_learned_random_walk_kernel
 from rsed.inference import create_random_walk_kernel
 from rsed.inference import make_cov_proposal
-from rsed.policy import GruHistoryEncoder
+from rsed.policy import GaussRecurrentPolicy
 from rsed.policy import MultiHeadGaussDecoder
-from rsed.policy import RecurrentHistoryGaussPolicy
+from rsed.policy import RecurrentEncoder
 from rsed.policy import Tanh
 from rsed.utils import enable_compilation_cache
 
@@ -59,7 +55,7 @@ def main():
         default="learned-imh",
         choices=("custom-rwmh", "learned-rwmh", "learned-imh"),
     )
-    p.add_argument("--custom-rwmh-scale", type=float, default=1.0)
+    p.add_argument("--custom-rwmh-scale", type=float, default=1.25)
 
     p.add_argument("--proposal-encoder-hidden", type=int, nargs="+", default=(128, 128))
     p.add_argument("--proposal-encoder-pooling", type=int, default=64)
@@ -100,10 +96,12 @@ def main():
         else:
             proposal_loc = jnp.zeros(ssm.param_dim)
             create_kernel = create_learned_random_walk_kernel
-        proposal = HistoryFlowProposal(
-            encoder=PooledTransitionEncoder(
-                obs_dim=ssm.obs_dim,
-                design_dim=ssm.design_dim,
+        proposal = FlowPoolingProposal(
+            encoder=PoolingEncoder(
+                tokenizer=TransitionTokenizer(
+                    obs_dim=ssm.obs_dim,
+                    design_dim=ssm.design_dim,
+                ),
                 hidden_dim=args.proposal_encoder_hidden,
                 pooling_dim=args.proposal_encoder_pooling,
                 rngs=rngs,
@@ -138,7 +136,7 @@ def main():
         ess_threshold=args.ess_threshold,
     )
 
-    encoder = GruHistoryEncoder(
+    encoder = RecurrentEncoder(
         obs_dim=train_env.obs_dim,
         design_dim=train_env.design_dim,
         hidden_dim=args.policy_encoder_hidden,
@@ -154,7 +152,7 @@ def main():
         max_log_std=args.policy_max_log_std,
         rngs=rngs,
     )
-    policy = RecurrentHistoryGaussPolicy(
+    policy = GaussRecurrentPolicy(
         encoder=encoder,
         decoder=decoder,
         bijector=Block(Tanh(), ndims=1),

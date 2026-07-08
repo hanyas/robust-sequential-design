@@ -1,9 +1,4 @@
-"""
-Score-climbing belief-conditioned policy for the pendulum BA-MDP using a
-learned amortized normalizing-flow proposal (independence-MH or
-preconditioned random walk), trained alongside the design policy. The
-handcrafted covariance-preconditioned random walk remains selectable.
-"""
+"""Score-climbing belief-conditioned policy for the pendulum BA-MDP."""
 
 import argparse
 
@@ -17,16 +12,18 @@ from rsed.bamdp import score_climbing
 from rsed.bamdp import smc_for_bamdp
 from rsed.envs import create_pendulum_bamdp
 from rsed.envs import create_pendulum_ssm
-from rsed.inference import HistoryFlowProposal
-from rsed.inference import PooledTransitionEncoder
+from rsed.inference import FlowPoolingProposal
+from rsed.inference import PoolingEncoder
+from rsed.inference import TransitionTokenizer
 from rsed.inference import create_learned_independence_kernel
 from rsed.inference import create_learned_random_walk_kernel
+from rsed.inference import create_random_walk_kernel
 from rsed.inference import make_cov_proposal
-from rsed.inference.rwmh import create_random_walk_kernel
-from rsed.policy import AttentionBeliefEncoder
-from rsed.policy import BeliefGaussPolicy
+from rsed.policy import BeliefTokenizer
 from rsed.policy import GaussDecoder
+from rsed.policy import GaussSetPolicy
 from rsed.policy import MultiHeadGaussDecoder
+from rsed.policy import SetEncoder
 from rsed.policy import Tanh
 from rsed.utils import enable_compilation_cache
 
@@ -35,11 +32,11 @@ from rsed.utils import enable_compilation_cache
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--seed", type=int, default=42)
 
     p.add_argument("--num-time-steps", type=int, default=50)
     p.add_argument("--num-history-particles", type=int, default=256)
-    p.add_argument("--num-belief-particles", type=int, default=128)
+    p.add_argument("--num-belief-particles", type=int, default=64)
 
     p.add_argument("--alpha", type=float, default=1.65)
     p.add_argument("--slew-rate", type=float, default=0.01)
@@ -48,7 +45,7 @@ def main():
     p.add_argument("--num-mcmc-moves", type=int, default=3)
 
     p.add_argument("--policy-encoder-hidden", type=int, default=128)
-    p.add_argument("--policy-encoder-num-heads", type=int, default=16)
+    p.add_argument("--policy-encoder-num-heads", type=int, default=4)
     p.add_argument("--policy-encoder-num-blocks", type=int, default=1)
     p.add_argument("--policy-head-hidden", type=int, nargs="+", default=(256, 256))
     p.add_argument("--policy-init-log-std", type=float, default=0.0)
@@ -61,13 +58,13 @@ def main():
         default="learned-imh",
         choices=("custom-rwmh", "learned-rwmh", "learned-imh"),
     )
-    p.add_argument("--custom-rwmh-scale", type=float, default=1.0)
+    p.add_argument("--custom-rwmh-scale", type=float, default=1.25)
 
-    p.add_argument("--proposal-encoder-hidden", type=int, nargs="+", default=(128, 128))
+    p.add_argument("--proposal-encoder-hidden", type=int, nargs="+", default=(256, 256))
     p.add_argument("--proposal-encoder-pooling", type=int, default=64)
-    p.add_argument("--proposal-context-hidden", type=int, nargs="+", default=(128,))
+    p.add_argument("--proposal-context-hidden", type=int, nargs="+", default=(256,))
     p.add_argument("--proposal-flow-layers", type=int, default=4)
-    p.add_argument("--proposal-flow-conditioner-hidden", type=int, nargs="+", default=(128, 128))
+    p.add_argument("--proposal-flow-conditioner-hidden", type=int, nargs="+", default=(256, 256))
     p.add_argument("--proposal-flow-init-log-scale", type=float, default=0.0)
     p.add_argument("--proposal-flow-log-scale-clip", type=float, default=3.0)
 
@@ -75,12 +72,12 @@ def main():
     p.add_argument("--max-gradient-norm", type=float, default=10.0)
 
     p.add_argument("--policy-batch-size", type=int, default=256)
-    p.add_argument("--policy-learning-rate", type=float, default=3e-4)
+    p.add_argument("--policy-learning-rate", type=float, default=1e-4)
     p.add_argument("--proposal-learning-rate", type=float, default=1e-4)
     p.add_argument("--proposal-batch-size", type=int, default=256)
 
     p.add_argument("--num-eval-history-particles", type=int, default=1024)
-    p.add_argument("--num-eval-belief-particles", type=int, default=512)
+    p.add_argument("--num-eval-belief-particles", type=int, default=256)
     p.add_argument("--no-plot", action="store_true")
 
     args = p.parse_args()
@@ -102,10 +99,12 @@ def main():
         else:
             proposal_loc = jnp.zeros(ssm.param_dim)
             create_kernel = create_learned_random_walk_kernel
-        proposal = HistoryFlowProposal(
-            encoder=PooledTransitionEncoder(
-                obs_dim=ssm.obs_dim,
-                design_dim=ssm.design_dim,
+        proposal = FlowPoolingProposal(
+            encoder=PoolingEncoder(
+                tokenizer=TransitionTokenizer(
+                    obs_dim=ssm.obs_dim,
+                    design_dim=ssm.design_dim,
+                ),
                 hidden_dim=args.proposal_encoder_hidden,
                 pooling_dim=args.proposal_encoder_pooling,
                 rngs=rngs,
@@ -143,26 +142,20 @@ def main():
     prior_mean = train_env.dynamics.prior.mean
     prior_std = jnp.sqrt(jnp.diag(train_env.dynamics.prior.cov))
 
-    encoder = AttentionBeliefEncoder(
-        particle_dim=train_env.param_dim,
+    encoder = SetEncoder(
+        tokenizer=BeliefTokenizer(
+            particle_dim=train_env.param_dim,
+            prior_mean=prior_mean,
+            prior_std=prior_std,
+            use_nominal=True,
+        ),
         hidden_dim=args.policy_encoder_hidden,
         num_heads=args.policy_encoder_num_heads,
         num_blocks=args.policy_encoder_num_blocks,
         output_dim=args.policy_encoder_hidden,
-        prior_mean=prior_mean,
-        prior_std=prior_std,
         rngs=rngs,
     )
-    # decoder = GaussDecoder(
-    #     input_dim=args.policy_encoder_hidden + train_env.obs_dim,
-    #     hidden_dim=args.policy_head_hidden,
-    #     output_dim=train_env.design_dim,
-    #     init_log_std=args.policy_init_log_std,
-    #     min_log_std=args.policy_min_log_std,
-    #     max_log_std=args.policy_max_log_std,
-    #     rngs=rngs,
-    # )
-    decoder = MultiHeadGaussDecoder(
+    decoder = GaussDecoder(
         input_dim=args.policy_encoder_hidden + train_env.obs_dim,
         hidden_dim=args.policy_head_hidden,
         output_dim=train_env.design_dim,
@@ -171,7 +164,16 @@ def main():
         max_log_std=args.policy_max_log_std,
         rngs=rngs,
     )
-    policy = BeliefGaussPolicy(
+    # decoder = MultiHeadGaussDecoder(
+    #     input_dim=args.policy_encoder_hidden + train_env.obs_dim,
+    #     hidden_dim=args.policy_head_hidden,
+    #     output_dim=train_env.design_dim,
+    #     init_log_std=args.policy_init_log_std,
+    #     min_log_std=args.policy_min_log_std,
+    #     max_log_std=args.policy_max_log_std,
+    #     rngs=rngs,
+    # )
+    policy = GaussSetPolicy(
         encoder=encoder,
         decoder=decoder,
         bijector=Block(Tanh(), ndims=1),

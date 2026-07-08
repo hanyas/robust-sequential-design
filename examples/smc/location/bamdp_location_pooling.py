@@ -1,33 +1,32 @@
-"""
-Score-climbing belief-conditioned policy for the location-finding BA-MDP.
-The belief rejuvenation kernel is selectable: the handcrafted covariance-
-preconditioned random walk, or a learned proposal (amortized
-independence-MH or preconditioned random walk) trained alongside the
-design policy.
-"""
+"""Score-climbing deep-set history policy for the location-finding BA-MDP."""
 
 import argparse
 
 from distrax import Block
 from flax import nnx
+import jax
 from jax import random
 import jax.numpy as jnp
+import matplotlib.pyplot as plt
 
 from rsed.bamdp import score_climbing
 from rsed.bamdp import smc_for_bamdp
 from rsed.envs import create_location_bamdp
 from rsed.envs import create_location_ssm
-from rsed.inference import HistoryGaussProposal
-from rsed.inference import PooledTransitionEncoder
+from rsed.inference import GaussPoolingProposal
+from rsed.inference import PoolingEncoder
+from rsed.inference import TransitionTokenizer
 from rsed.inference import create_learned_independence_kernel
 from rsed.inference import create_learned_random_walk_kernel
 from rsed.inference import make_cov_proposal
 from rsed.inference.rwmh import create_random_walk_kernel
-from rsed.policy import AttentionBeliefEncoder
-from rsed.policy import BeliefGaussPolicy
 from rsed.policy import GaussDecoder
+from rsed.policy import GaussPoolingPolicy
 from rsed.policy import MultiHeadGaussDecoder
+from rsed.policy import PairTokenizer
 from rsed.policy import Tanh
+
+# jax.config.update("jax_enable_x64", True)
 
 
 def main():
@@ -55,9 +54,8 @@ def main():
     p.add_argument("--ess-threshold", type=float, default=0.75)
     p.add_argument("--num-mcmc-moves", type=int, default=3)
 
-    p.add_argument("--policy-encoder-hidden", type=int, default=256)
-    p.add_argument("--policy-encoder-num-heads", type=int, default=16)
-    p.add_argument("--policy-encoder-num-blocks", type=int, default=1)
+    p.add_argument("--policy-encoder-pooling", type=int, default=256)
+    p.add_argument("--policy-encoder-hidden", type=int, nargs="+", default=(256, 256))
     p.add_argument("--policy-head-hidden", type=int, nargs="+", default=(256, 256))
     p.add_argument("--policy-init-log-std", type=float, default=0.0)
     p.add_argument("--policy-min-log-std", type=float, default=-5.0)
@@ -92,10 +90,12 @@ def main():
         else:
             proposal_loc = jnp.zeros(ssm.param_dim)
             create_kernel = create_learned_random_walk_kernel
-        proposal = HistoryGaussProposal(
-            encoder=PooledTransitionEncoder(
-                obs_dim=ssm.obs_dim,
-                design_dim=ssm.design_dim,
+        proposal = GaussPoolingProposal(
+            encoder=PoolingEncoder(
+                tokenizer=TransitionTokenizer(
+                    obs_dim=ssm.obs_dim,
+                    design_dim=ssm.design_dim,
+                ),
                 hidden_dim=args.proposal_encoder_hidden,
                 pooling_dim=args.proposal_encoder_pooling,
                 rngs=rngs,
@@ -116,21 +116,18 @@ def main():
         ess_threshold=args.ess_threshold,
     )
 
-    prior_mean = env.dynamics.prior.mean
-    prior_std = jnp.sqrt(jnp.diag(env.dynamics.prior.cov))
-
-    encoder = AttentionBeliefEncoder(
-        particle_dim=env.param_dim,
+    encoder = PoolingEncoder(
+        tokenizer=PairTokenizer(
+            obs_dim=env.obs_dim,
+            design_dim=env.design_dim,
+            normalizer=env.normalizer,
+        ),
         hidden_dim=args.policy_encoder_hidden,
-        num_heads=args.policy_encoder_num_heads,
-        num_blocks=args.policy_encoder_num_blocks,
-        output_dim=args.policy_encoder_hidden,
-        prior_mean=prior_mean,
-        prior_std=prior_std,
+        pooling_dim=args.policy_encoder_pooling,
         rngs=rngs,
     )
     # decoder = GaussDecoder(
-    #     input_dim=args.policy_encoder_hidden + env.obs_dim,
+    #     input_dim=args.policy_encoder_pooling + env.obs_dim + env.design_dim,
     #     hidden_dim=args.policy_head_hidden,
     #     output_dim=env.design_dim,
     #     init_log_std=args.policy_init_log_std,
@@ -139,7 +136,7 @@ def main():
     #     rngs=rngs,
     # )
     decoder = MultiHeadGaussDecoder(
-        input_dim=args.policy_encoder_hidden + env.obs_dim,
+        input_dim=args.policy_encoder_pooling + env.obs_dim + env.design_dim,
         hidden_dim=args.policy_head_hidden,
         output_dim=env.design_dim,
         init_log_std=args.policy_init_log_std,
@@ -147,11 +144,10 @@ def main():
         max_log_std=args.policy_max_log_std,
         rngs=rngs,
     )
-    policy = BeliefGaussPolicy(
+    policy = GaussPoolingPolicy(
         encoder=encoder,
         decoder=decoder,
         bijector=Block(Tanh(), ndims=1),
-        alpha=args.alpha,
     )
 
     rng_key = random.PRNGKey(args.seed)
@@ -176,14 +172,12 @@ def main():
         returns = jnp.sum(history.rewards, axis=0)
         base_entropy = policy.entropy()
 
-        if diagnostics is None or diagnostics["kernel_losses"].size == 0:
-            kernel_loss = float("nan")
-        else:
+        kernel_loss = float("nan")
+        move_acceptance = float("nan")
+        if diagnostics is not None:
             kernel_loss = float(jnp.mean(diagnostics["kernel_losses"]))
-        if diagnostics is None:
-            move_acceptance = float("nan")
-        else:
             move_acceptance = float(jnp.nanmean(diagnostics["belief_info"].move_acceptance))
+
         print(
             f"Epoch {epoch:3d} | J_alpha={float(J_alpha):.4f} | "
             f"mean_R={float(jnp.mean(returns)):.3f} | "
