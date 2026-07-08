@@ -16,10 +16,10 @@ from rsed.types import Prior
 from rsed.types import SMCBelief
 
 
-class IndependenceKernel:
-    """Moment-matched Gaussian independence-MH rejuvenation kernel."""
+class IndependentKernel:
+    """Moment-matched Gaussian independent-MH rejuvenation kernel."""
 
-    name = "independence_mh"
+    name = "independent_mh"
 
     def __init__(self, scale: float, jitter: float, num_moves: int):
         self.scale = float(scale)
@@ -102,10 +102,10 @@ class IndependenceKernel:
         return new_belief, move_acceptance
 
 
-class LogIndependenceKernel:
-    """Moment-matched independence MH on ``u = log theta`` for positive parameters."""
+class LogIndependentKernel:
+    """Moment-matched independent MH on ``u = log theta`` for positive parameters."""
 
-    name = "log_independence_mh"
+    name = "log_independent_mh"
 
     def __init__(self, scale: float, jitter: float, num_moves: int):
         self.scale = float(scale)
@@ -190,12 +190,12 @@ class LogIndependenceKernel:
         return new_belief, move_acceptance
 
 
-def create_independence_kernel(
+def create_independent_kernel(
     scale: float = 1.0,
     jitter: float = 1e-6,
     num_moves: int = 4,
 ) -> Kernel:
-    """Build a moment-matched Gaussian independence-MH kernel.
+    """Build a moment-matched Gaussian independent-MH kernel.
 
     Args:
         scale: float
@@ -210,15 +210,15 @@ def create_independence_kernel(
         Kernel
             The move kernel consumed by ``SMCBeliefDynamics``.
     """
-    return IndependenceKernel(scale=scale, jitter=jitter, num_moves=num_moves)
+    return IndependentKernel(scale=scale, jitter=jitter, num_moves=num_moves)
 
 
-def create_log_independence_kernel(
+def create_log_independent_kernel(
     scale: float = 1.0,
     jitter: float = 1e-6,
     num_moves: int = 4,
 ) -> Kernel:
-    """Build the log-space independence-MH kernel for positive parameters.
+    """Build the log-space independent-MH kernel for positive parameters.
 
     Args:
         scale: float
@@ -232,35 +232,35 @@ def create_log_independence_kernel(
         Kernel
             The move kernel consumed by ``SMCBeliefDynamics``.
     """
-    return LogIndependenceKernel(scale=scale, jitter=jitter, num_moves=num_moves)
+    return LogIndependentKernel(scale=scale, jitter=jitter, num_moves=num_moves)
 
 
-def _independence_flatten(kernel: IndependenceKernel):
+def _independent_flatten(kernel: IndependentKernel):
     return (), (kernel.scale, kernel.jitter, kernel.num_moves)
 
 
-def _independence_unflatten(aux, children):
+def _independent_unflatten(aux, children):
     scale, jitter, num_moves = aux
-    return IndependenceKernel(scale=scale, jitter=jitter, num_moves=num_moves)
+    return IndependentKernel(scale=scale, jitter=jitter, num_moves=num_moves)
 
 
-def _log_independence_flatten(kernel: LogIndependenceKernel):
+def _log_independent_flatten(kernel: LogIndependentKernel):
     return (), (kernel.scale, kernel.jitter, kernel.num_moves)
 
 
-def _log_independence_unflatten(aux, children):
+def _log_independent_unflatten(aux, children):
     scale, jitter, num_moves = aux
-    return LogIndependenceKernel(scale=scale, jitter=jitter, num_moves=num_moves)
+    return LogIndependentKernel(scale=scale, jitter=jitter, num_moves=num_moves)
 
 
-jax.tree_util.register_pytree_node(IndependenceKernel, _independence_flatten, _independence_unflatten)
-jax.tree_util.register_pytree_node(LogIndependenceKernel, _log_independence_flatten, _log_independence_unflatten)
+jax.tree_util.register_pytree_node(IndependentKernel, _independent_flatten, _independent_unflatten)
+jax.tree_util.register_pytree_node(LogIndependentKernel, _log_independent_flatten, _log_independent_unflatten)
 
 
-class LearnedIndependenceKernel:
-    """Independence-MH kernel using a history-conditioned proposal."""
+class LearnedIndependentKernel:
+    """Independent-MH kernel using a history-conditioned proposal."""
 
-    name = "learned_independence_mh"
+    name = "learned_independent_mh"
 
     def __init__(
         self,
@@ -363,11 +363,11 @@ class LearnedIndependenceKernel:
         return new_belief, move_acceptance
 
 
-def create_learned_independence_kernel(
+def create_learned_independent_kernel(
     proposal: ParameterProposal,
     num_moves: int = 4,
 ) -> Kernel:
-    """Create a trainable learned independence-MH kernel.
+    """Create a trainable learned independent-MH kernel.
 
     Args:
         proposal: ParameterProposal
@@ -379,17 +379,17 @@ def create_learned_independence_kernel(
         Kernel
             Trainable SMC rejuvenation kernel.
     """
-    return LearnedIndependenceKernel(proposal=proposal, num_moves=num_moves)
+    return LearnedIndependentKernel(proposal=proposal, num_moves=num_moves)
 
 
-def _learned_independence_flatten(kernel: LearnedIndependenceKernel):
+def _learned_independent_flatten(kernel: LearnedIndependentKernel):
     return (kernel._current_state(),), (kernel.graphdef, kernel.num_moves)
 
 
-def _learned_independence_unflatten(aux, children):
+def _learned_independent_unflatten(aux, children):
     graphdef, num_moves = aux
     (state,) = children
-    return LearnedIndependenceKernel(
+    return LearnedIndependentKernel(
         proposal=None,
         num_moves=num_moves,
         graphdef=graphdef,
@@ -398,7 +398,7 @@ def _learned_independence_unflatten(aux, children):
 
 
 jax.tree_util.register_pytree_node(
-    LearnedIndependenceKernel,
-    _learned_independence_flatten,
-    _learned_independence_unflatten,
+    LearnedIndependentKernel,
+    _learned_independent_flatten,
+    _learned_independent_unflatten,
 )

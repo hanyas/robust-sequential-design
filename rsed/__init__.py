@@ -35,16 +35,17 @@ from rsed.envs import create_pendulum_mdp
 from rsed.envs import create_pendulum_ssm
 from rsed.envs import quadratic_reward
 from rsed.envs import robust_info_gain_reward
-from rsed.inference import FlowPoolingProposal
-from rsed.inference import GaussPoolingProposal
+from rsed.inference import FlowProposalHead
+from rsed.inference import GaussProposalHead
+from rsed.inference import PoolingProposal
 from rsed.inference import Kernel
 from rsed.inference import ParameterProposal
 from rsed.inference import TrainableKernel
 from rsed.inference import alpha_expectation
-from rsed.inference import create_independence_kernel
-from rsed.inference import create_learned_independence_kernel
+from rsed.inference import create_independent_kernel
+from rsed.inference import create_learned_independent_kernel
 from rsed.inference import create_learned_random_walk_kernel
-from rsed.inference import create_log_independence_kernel
+from rsed.inference import create_log_independent_kernel
 from rsed.inference import initialize_kalman_belief
 from rsed.inference import initialize_smc_belief
 from rsed.inference import log_alpha_target
@@ -52,18 +53,16 @@ from rsed.inference import log_path_likelihood
 from rsed.inference import nominal_expectation
 from rsed.inference import nominal_log_weights_from_alpha
 from rsed.inference import prepend_tree
-from rsed.inference import pretrain_flow_pooling_proposal
-from rsed.inference import pretrain_gauss_pooling_proposal
 from rsed.inference import pretrain_parameter_proposal
 from rsed.inference import resample_smc_belief
-from rsed.inference import train_flow_pooling_proposal
-from rsed.inference import train_gauss_pooling_proposal
-from rsed.inference import train_gauss_pooling_step
-from rsed.inference import train_parameter_proposal
+from rsed.inference import train_independent_parameter_proposal
+from rsed.inference import train_random_walk_parameter_proposal
 from rsed.inference import update_kalman_belief
 from rsed.inference import update_smc_belief
 from rsed.policy import GaussDecoder
+from rsed.policy import GaussPolicyHead
 from rsed.policy import GaussPoolingPolicy
+from rsed.policy import UniformPolicyHead
 from rsed.policy import GaussRecurrentPolicy
 from rsed.policy import GaussSetPolicy
 from rsed.policy import MultiHeadGaussDecoder
@@ -132,6 +131,8 @@ __all__ = [
     "PoolingBuffer",
     "Prior",
     "CriticHead",
+    "GaussPolicyHead",
+    "UniformPolicyHead",
     "RecurrentCritic",
     "RecurrentCriticEnsemble",
     "GaussRecurrentPolicy",
@@ -144,8 +145,9 @@ __all__ = [
     "UniformPoolingPolicy",
     "UniformRecurrentPolicy",
     "Tanh",
-    "FlowPoolingProposal",
-    "GaussPoolingProposal",
+    "FlowProposalHead",
+    "GaussProposalHead",
+    "PoolingProposal",
     "ParameterProposal",
     "Tokenizer",
     "TransitionTokenizer",
@@ -153,10 +155,10 @@ __all__ = [
     "create_cartpole_bamdp",
     "create_cartpole_ssm",
     "create_set_critic_ensemble",
-    "create_independence_kernel",
-    "create_learned_independence_kernel",
+    "create_independent_kernel",
+    "create_learned_independent_kernel",
     "create_learned_random_walk_kernel",
-    "create_log_independence_kernel",
+    "create_log_independent_kernel",
     "create_pooling_critic_ensemble",
     "create_recurrent_critic_ensemble",
     "create_pendulum_bamdp",
@@ -171,17 +173,13 @@ __all__ = [
     "nominal_expectation",
     "nominal_log_weights_from_alpha",
     "prepend_tree",
-    "pretrain_flow_pooling_proposal",
-    "pretrain_gauss_pooling_proposal",
     "pretrain_parameter_proposal",
     "quadratic_reward",
     "resample_smc_belief",
     "robust_info_gain_reward",
     "train_gauss_set_policy",
-    "train_flow_pooling_proposal",
-    "train_gauss_pooling_proposal",
-    "train_gauss_pooling_step",
-    "train_parameter_proposal",
+    "train_independent_parameter_proposal",
+    "train_random_walk_parameter_proposal",
     "train_gauss_recurrent_policy",
     "train_gauss_pooling_policy",
     "update_kalman_belief",

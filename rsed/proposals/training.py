@@ -18,7 +18,7 @@ from rsed.utils import batch_data
 
 
 @nnx.jit
-def train_parameter_proposal(
+def train_independent_parameter_proposal(
     proposal: ParameterProposal,
     optimizer: nnx.Optimizer,
     particles: Array,
@@ -63,91 +63,7 @@ def train_parameter_proposal(
     return loss, grad_norm
 
 
-def train_gauss_pooling_proposal(
-    proposal: ParameterProposal,
-    optimizer: nnx.Optimizer,
-    particles: Array,
-    weights: Array,
-    observations: Array,
-    designs: Array,
-    masks: Array,
-) -> tuple[Array, Array]:
-    """Backward-compatible alias for :func:`train_parameter_proposal`.
-
-    Args:
-        proposal: ParameterProposal
-            Proposal module to update.
-        optimizer: nnx.Optimizer
-            Optimizer for ``proposal``.
-        particles: Array
-            Particle clouds, shape ``(B, M, param_dim)``.
-        weights: Array
-            Normalized particle weights, shape ``(B, M)``.
-        observations: Array
-            Observation caches, shape ``(B, T + 1, obs_dim)``.
-        designs: Array
-            Design caches, shape ``(B, T, design_dim)``.
-        masks: Array
-            Valid-transition masks, shape ``(B, T)``.
-
-    Returns:
-        tuple[Array, Array]
-            Loss and gradient norm.
-    """
-    return train_parameter_proposal(
-        proposal=proposal,
-        optimizer=optimizer,
-        particles=particles,
-        weights=weights,
-        observations=observations,
-        designs=designs,
-        masks=masks,
-    )
-
-
-def train_flow_pooling_proposal(
-    proposal: ParameterProposal,
-    optimizer: nnx.Optimizer,
-    particles: Array,
-    weights: Array,
-    observations: Array,
-    designs: Array,
-    masks: Array,
-) -> tuple[Array, Array]:
-    """Alias for training flow proposals with the generic proposal objective.
-
-    Args:
-        proposal: ParameterProposal
-            Flow proposal module to update.
-        optimizer: nnx.Optimizer
-            Optimizer for ``proposal``.
-        particles: Array
-            Particle clouds, shape ``(B, M, param_dim)``.
-        weights: Array
-            Normalized particle weights, shape ``(B, M)``.
-        observations: Array
-            Observation caches, shape ``(B, T + 1, obs_dim)``.
-        designs: Array
-            Design caches, shape ``(B, T, design_dim)``.
-        masks: Array
-            Valid-transition masks, shape ``(B, T)``.
-
-    Returns:
-        tuple[Array, Array]
-            Loss and gradient norm.
-    """
-    return train_parameter_proposal(
-        proposal=proposal,
-        optimizer=optimizer,
-        particles=particles,
-        weights=weights,
-        observations=observations,
-        designs=designs,
-        masks=masks,
-    )
-
-
-def train_gauss_pooling_step(
+def train_random_walk_parameter_proposal(
     proposal: ParameterProposal,
     optimizer: nnx.Optimizer,
     particles: Array,
@@ -182,7 +98,7 @@ def train_gauss_pooling_step(
     differences = particles - jnp.roll(particles, shift, axis=1)
     pair_weights = weights * jnp.roll(weights, shift, axis=1)
     pair_weights = pair_weights / jnp.maximum(jnp.sum(pair_weights, axis=1, keepdims=True), 1e-12)
-    return train_gauss_pooling_proposal(
+    return train_independent_parameter_proposal(
         proposal=proposal,
         optimizer=optimizer,
         particles=differences,
@@ -190,140 +106,6 @@ def train_gauss_pooling_step(
         observations=observations,
         designs=designs,
         masks=masks,
-    )
-
-
-def pretrain_gauss_pooling_proposal(
-    rng_key: Array,
-    proposal: ParameterProposal,
-    prior: Prior,
-    likelihood: Likelihood,
-    *,
-    num_time_steps: int,
-    num_trajectories: int,
-    num_epochs: int,
-    batch_size: int,
-    learning_rate: float = 3e-4,
-    max_gradient_norm: float = 10.0,
-    design_low: float = -1.0,
-    design_high: float = 1.0,
-    callback: Callable | None = None,
-) -> Array:
-    """Backward-compatible alias for :func:`pretrain_parameter_proposal`.
-
-    Args:
-        rng_key: Array
-            Random key.
-        proposal: ParameterProposal
-            Proposal module to update.
-        prior: Prior
-            Prior over theta.
-        likelihood: Likelihood
-            Generative likelihood.
-        num_time_steps: int
-            Simulated horizon.
-        num_trajectories: int
-            Number of simulated trajectories.
-        num_epochs: int
-            Number of training epochs.
-        batch_size: int
-            Trajectories per batch.
-        learning_rate: float
-            Adam learning rate.
-        max_gradient_norm: float
-            Gradient clipping norm.
-        design_low: float
-            Lower uniform-design bound.
-        design_high: float
-            Upper uniform-design bound.
-        callback: Callable | None
-            Optional ``callback(epoch, loss)``.
-
-    Returns:
-        Array
-            Per-epoch losses.
-    """
-    return pretrain_parameter_proposal(
-        rng_key=rng_key,
-        proposal=proposal,
-        prior=prior,
-        likelihood=likelihood,
-        num_time_steps=num_time_steps,
-        num_trajectories=num_trajectories,
-        num_epochs=num_epochs,
-        batch_size=batch_size,
-        learning_rate=learning_rate,
-        max_gradient_norm=max_gradient_norm,
-        design_low=design_low,
-        design_high=design_high,
-        callback=callback,
-    )
-
-
-def pretrain_flow_pooling_proposal(
-    rng_key: Array,
-    proposal: ParameterProposal,
-    prior: Prior,
-    likelihood: Likelihood,
-    *,
-    num_time_steps: int,
-    num_trajectories: int,
-    num_epochs: int,
-    batch_size: int,
-    learning_rate: float = 3e-4,
-    max_gradient_norm: float = 10.0,
-    design_low: float = -1.0,
-    design_high: float = 1.0,
-    callback: Callable | None = None,
-) -> Array:
-    """Alias for pretraining flow proposals with the generic objective.
-
-    Args:
-        rng_key: Array
-            Random key.
-        proposal: ParameterProposal
-            Flow proposal module to update.
-        prior: Prior
-            Prior over theta.
-        likelihood: Likelihood
-            Generative likelihood.
-        num_time_steps: int
-            Simulated horizon.
-        num_trajectories: int
-            Number of simulated trajectories.
-        num_epochs: int
-            Number of training epochs.
-        batch_size: int
-            Trajectories per batch.
-        learning_rate: float
-            Adam learning rate.
-        max_gradient_norm: float
-            Gradient clipping norm.
-        design_low: float
-            Lower uniform-design bound.
-        design_high: float
-            Upper uniform-design bound.
-        callback: Callable | None
-            Optional ``callback(epoch, loss)``.
-
-    Returns:
-        Array
-            Per-epoch losses.
-    """
-    return pretrain_parameter_proposal(
-        rng_key=rng_key,
-        proposal=proposal,
-        prior=prior,
-        likelihood=likelihood,
-        num_time_steps=num_time_steps,
-        num_trajectories=num_trajectories,
-        num_epochs=num_epochs,
-        batch_size=batch_size,
-        learning_rate=learning_rate,
-        max_gradient_norm=max_gradient_norm,
-        design_low=design_low,
-        design_high=design_high,
-        callback=callback,
     )
 
 
@@ -423,11 +205,11 @@ def pretrain_parameter_proposal(
         batch_indices = batch_data(random.fold_in(batch_key, epoch), num_trajectories, batch_size)
         for batch_idx in batch_indices:
             loss = _pretrain_step(
-                proposal,
-                optimizer,
-                thetas[batch_idx],
-                observations[batch_idx],
-                designs[batch_idx],
+                proposal=proposal,
+                optimizer=optimizer,
+                thetas=thetas[batch_idx],
+                observations=observations[batch_idx],
+                designs=designs[batch_idx],
             )
             losses.append(loss)
         epoch_losses.append(jnp.mean(jnp.stack(losses)))

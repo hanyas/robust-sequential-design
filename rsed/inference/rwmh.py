@@ -349,7 +349,7 @@ def create_learned_random_walk_kernel(
         Kernel
             Trainable SMC rejuvenation kernel.
     """
-    if proposal.bijector is not None:
+    if proposal.head.bijector is not None:
         raise ValueError(
             "the learned random-walk kernel adds steps in theta-space; "
             "construct its step proposal without a bijector and handle "

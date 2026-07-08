@@ -1,4 +1,4 @@
-"""Moment-matched independence MH against the conjugate Kalman posterior."""
+"""Moment-matched independent MH against the conjugate Kalman posterior."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import pytest
 
 from rsed.envs import create_pendulum_ssm
 from rsed.envs.types import SSM
-from rsed.inference import create_independence_kernel
+from rsed.inference import create_independent_kernel
 from rsed.inference import effective_sample_size
 from rsed.inference import initialize_kalman_belief
 from rsed.inference import initialize_smc_belief
@@ -149,7 +149,7 @@ def _run_ibis(
 
 
 @pytest.mark.parametrize("alpha", [1.0, 0.5])
-def test_independence_kernel_matches_kalman_posterior(alpha: float) -> None:
+def test_independent_kernel_matches_kalman_posterior(alpha: float) -> None:
     num_time_steps = 10
 
     ssm = create_pendulum_ssm()
@@ -157,7 +157,7 @@ def test_independence_kernel_matches_kalman_posterior(alpha: float) -> None:
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )
-    kernel = create_independence_kernel(num_moves=5)
+    kernel = create_independent_kernel(num_moves=5)
 
     _, observations, designs = _generate_trajectory(
         rng_key=random.PRNGKey(0),

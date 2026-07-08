@@ -13,10 +13,10 @@ import optax
 
 from rsed.bamdp._smc_core import backward_tracing
 from rsed.bamdp._smc_core import smc_for_bamdp
-from rsed.inference import LearnedIndependenceKernel
+from rsed.inference import LearnedIndependentKernel
 from rsed.inference import LearnedRandomWalkKernel
-from rsed.inference import train_gauss_pooling_proposal
-from rsed.inference import train_gauss_pooling_step
+from rsed.inference import train_independent_parameter_proposal
+from rsed.inference import train_random_walk_parameter_proposal
 from rsed.inference.types import TrainableKernel
 from rsed.inference.weights import systematic_resampling
 from rsed.policy import train_gauss_pooling_policy
@@ -260,9 +260,9 @@ def policy_gradient(
         if proposal_batch_size is None:
             proposal_batch_size = policy_batch_size
         if isinstance(kernel, LearnedRandomWalkKernel):
-            train_kernel_fn = train_gauss_pooling_step
-        elif isinstance(kernel, LearnedIndependenceKernel):
-            train_kernel_fn = train_gauss_pooling_proposal
+            train_kernel_fn = train_random_walk_parameter_proposal
+        elif isinstance(kernel, LearnedIndependentKernel):
+            train_kernel_fn = train_independent_parameter_proposal
         else:
             raise ValueError(
                 f"no training routine for kernel {kernel.name!r}; add a " "train_... function and dispatch it here."

@@ -1,4 +1,4 @@
-"""Learned independence-MH proposal: invariance, threading, and training."""
+"""Learned independent-MH proposal: invariance, threading, and training."""
 
 from __future__ import annotations
 
@@ -13,31 +13,30 @@ import pytest
 
 from rsed.envs import SMCBeliefDynamics
 from rsed.envs import create_pendulum_ssm
-from rsed.inference import GaussPoolingProposal
-from rsed.inference import FlowPoolingProposal
+from rsed.inference import FlowProposalHead
+from rsed.inference import GaussProposalHead
+from rsed.inference import PoolingProposal
 from rsed.inference import PoolingEncoder
 from rsed.inference import TransitionTokenizer
-from rsed.inference import create_learned_independence_kernel
+from rsed.inference import create_learned_independent_kernel
 from rsed.inference import create_learned_random_walk_kernel
 from rsed.inference import create_random_walk_kernel
 from rsed.inference import initialize_smc_belief
 from rsed.inference import log_path_likelihood
 from rsed.inference import make_cov_proposal
-from rsed.inference import pretrain_flow_pooling_proposal
-from rsed.inference import pretrain_gauss_pooling_proposal
-from rsed.inference import train_flow_pooling_proposal
+from rsed.inference import pretrain_parameter_proposal
 from rsed.inference import systematic_resampling
-from rsed.inference import train_gauss_pooling_proposal
-from rsed.inference import train_gauss_pooling_step
+from rsed.inference import train_independent_parameter_proposal
+from rsed.inference import train_random_walk_parameter_proposal
 from rsed.inference.types import TrainableKernel
 from rsed.policy import UniformRecurrentPolicy
 from rsed.types import Likelihood
 from rsed.types import Prior
 from rsed.utils import load_module_state
 from rsed.utils import save_module_state
-from tests.test_independence_kernel import _generate_trajectory
-from tests.test_independence_kernel import _run_ibis
-from tests.test_independence_kernel import _run_kalman
+from tests.test_independent_kernel import _generate_trajectory
+from tests.test_independent_kernel import _run_ibis
+from tests.test_independent_kernel import _run_kalman
 
 
 def _make_proposal(
@@ -47,7 +46,7 @@ def _make_proposal(
     full_covariance: bool = False,
     step_model: bool = False,
     bijector=None,
-) -> GaussPoolingProposal:
+) -> PoolingProposal:
     rngs = nnx.Rngs(seed)
     encoder = PoolingEncoder(
         tokenizer=TransitionTokenizer(obs_dim=likelihood.obs_dim, design_dim=likelihood.design_dim),
@@ -56,8 +55,8 @@ def _make_proposal(
         rngs=rngs,
     )
     loc = jnp.zeros(likelihood.param_dim) if step_model else prior.mean
-    return GaussPoolingProposal(
-        encoder=encoder,
+    head = GaussProposalHead(
+        in_dim=encoder.dim,
         hidden_dim=(32,),
         param_dim=likelihood.param_dim,
         loc=loc,
@@ -66,6 +65,7 @@ def _make_proposal(
         full_covariance=full_covariance,
         rngs=rngs,
     )
+    return PoolingProposal(encoder=encoder, head=head)
 
 
 def _make_flow_proposal(
@@ -73,7 +73,7 @@ def _make_flow_proposal(
     prior: Prior,
     seed: int = 0,
     bijector=None,
-) -> FlowPoolingProposal:
+) -> PoolingProposal:
     rngs = nnx.Rngs(seed)
     encoder = PoolingEncoder(
         tokenizer=TransitionTokenizer(obs_dim=likelihood.obs_dim, design_dim=likelihood.design_dim),
@@ -81,8 +81,8 @@ def _make_flow_proposal(
         pooling_dim=16,
         rngs=rngs,
     )
-    return FlowPoolingProposal(
-        encoder=encoder,
+    head = FlowProposalHead(
+        in_dim=encoder.dim,
         hidden_dim=(32,),
         param_dim=likelihood.param_dim,
         loc=prior.mean,
@@ -92,6 +92,7 @@ def _make_flow_proposal(
         bijector=bijector,
         rngs=rngs,
     )
+    return PoolingProposal(encoder=encoder, head=head)
 
 
 @pytest.mark.parametrize("full_covariance", [False, True])
@@ -109,7 +110,7 @@ def test_learned_kernel_preserves_tilted_target(full_covariance: bool) -> None:
         ssm.prior,
         full_covariance=full_covariance,
     )
-    kernel = create_learned_independence_kernel(proposal, num_moves=5)
+    kernel = create_learned_independent_kernel(proposal, num_moves=5)
 
     _, observations, designs = _generate_trajectory(
         rng_key=random.PRNGKey(0),
@@ -158,7 +159,7 @@ def test_flow_learned_kernel_preserves_tilted_target() -> None:
         high=jnp.array([1.0]),
     )
     proposal = _make_flow_proposal(ssm.likelihood, ssm.prior)
-    kernel = create_learned_independence_kernel(proposal, num_moves=5)
+    kernel = create_learned_independent_kernel(proposal, num_moves=5)
 
     _, observations, designs = _generate_trajectory(
         rng_key=random.PRNGKey(0),
@@ -198,7 +199,7 @@ def test_learned_kernel_maintains_detilting_bookkeeping() -> None:
         high=jnp.array([1.0]),
     )
     proposal = _make_proposal(ssm.likelihood, ssm.prior)
-    kernel = create_learned_independence_kernel(proposal, num_moves=3)
+    kernel = create_learned_independent_kernel(proposal, num_moves=3)
 
     _, observations, designs = _generate_trajectory(
         rng_key=random.PRNGKey(2),
@@ -250,8 +251,8 @@ def test_kernel_satisfies_trainable_protocol() -> None:
     proposal = _make_proposal(ssm.likelihood, ssm.prior)
     flow_proposal = _make_flow_proposal(ssm.likelihood, ssm.prior)
     step_proposal = _make_proposal(ssm.likelihood, ssm.prior, step_model=True)
-    learned = create_learned_independence_kernel(proposal, num_moves=1)
-    learned_flow = create_learned_independence_kernel(flow_proposal, num_moves=1)
+    learned = create_learned_independent_kernel(proposal, num_moves=1)
+    learned_flow = create_learned_independent_kernel(flow_proposal, num_moves=1)
     learned_rw = create_learned_random_walk_kernel(step_proposal, num_moves=1)
     static = create_random_walk_kernel(proposal_fn=make_cov_proposal(), num_moves=1)
 
@@ -356,7 +357,7 @@ def test_random_walk_pair_training_decreases_nll() -> None:
 
     losses = []
     for _ in range(50):
-        loss, grad_norm = train_gauss_pooling_step(
+        loss, grad_norm = train_random_walk_parameter_proposal(
             proposal=kernel.module,
             optimizer=optimizer,
             particles=particles,
@@ -379,7 +380,7 @@ def test_parameter_updates_reach_jitted_sweep_without_retrace() -> None:
     dynamics = SMCBeliefDynamics(
         prior=ssm.prior,
         likelihood=ssm.likelihood,
-        kernel=create_learned_independence_kernel(proposal, num_moves=1),
+        kernel=create_learned_independent_kernel(proposal, num_moves=1),
         ess_threshold=0.75,
         resample_fn=systematic_resampling,
         num_particles=32,
@@ -448,7 +449,7 @@ def test_weighted_mle_training_decreases_nll(full_covariance: bool) -> None:
 
     losses = []
     for _ in range(50):
-        loss, grad_norm = train_gauss_pooling_proposal(
+        loss, grad_norm = train_independent_parameter_proposal(
             proposal=proposal,
             optimizer=optimizer,
             particles=particles,
@@ -495,7 +496,7 @@ def test_flow_weighted_mle_training_decreases_nll() -> None:
 
     losses = []
     for _ in range(50):
-        loss, grad_norm = train_flow_pooling_proposal(
+        loss, grad_norm = train_independent_parameter_proposal(
             proposal=proposal,
             optimizer=optimizer,
             particles=particles,
@@ -516,7 +517,7 @@ def test_pretraining_amortizes_the_posterior() -> None:
     ssm = create_pendulum_ssm()
     proposal = _make_proposal(ssm.likelihood, ssm.prior, seed=3)
 
-    losses = pretrain_gauss_pooling_proposal(
+    losses = pretrain_parameter_proposal(
         rng_key=random.PRNGKey(7),
         proposal=proposal,
         prior=ssm.prior,
@@ -547,11 +548,12 @@ def test_pretraining_amortizes_the_posterior() -> None:
             num_time_steps=num_time_steps,
         )
         kalman_mean = _run_kalman(ssm, observations, designs, alpha=1.0).mean[-1]
-        predicted_mean = proposal.dist(
+        pooled = proposal.encoder(
             jnp.vstack([init_obs[None], observations]),
             designs,
             mask,
-        ).mean()
+        )
+        predicted_mean = proposal.head.dist(pooled).mean()
         pretrained_errors.append(jnp.sum((predicted_mean - kalman_mean) ** 2))
         prior_errors.append(jnp.sum((ssm.prior.mean - kalman_mean) ** 2))
 
@@ -570,7 +572,7 @@ def test_flow_pretraining_runs_on_prefix_objective() -> None:
     ssm = create_pendulum_ssm()
     proposal = _make_flow_proposal(ssm.likelihood, ssm.prior, seed=23)
 
-    losses = pretrain_flow_pooling_proposal(
+    losses = pretrain_parameter_proposal(
         rng_key=random.PRNGKey(27),
         proposal=proposal,
         prior=ssm.prior,

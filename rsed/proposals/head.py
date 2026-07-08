@@ -1,4 +1,4 @@
-"""History-conditioned flow proposals."""
+"""Proposal density heads mapping pooled history features to a theta distribution."""
 
 from __future__ import annotations
 
@@ -6,12 +6,163 @@ from typing import Sequence
 
 from distrax import Bijector
 from distrax import MultivariateNormalDiag
+from distrax import MultivariateNormalTri
+from distrax import Transformed
 from flax import nnx
 import jax
 from jax import Array
 import jax.numpy as jnp
 
-from rsed.arch import PoolingEncoder
+
+class GaussProposalHead(nnx.Module):
+    """Gaussian proposal density over theta given pooled history features."""
+
+    def __init__(
+        self,
+        in_dim: int,
+        hidden_dim: Sequence[int],
+        param_dim: int,
+        loc: Array,
+        scale: Array,
+        *,
+        bijector: Bijector | None = None,
+        full_covariance: bool = True,
+        init_log_std: float = 0.0,
+        min_log_std: float = -5.0,
+        max_log_std: float = 2.0,
+        rngs: nnx.Rngs,
+    ):
+        """Build the feature trunk and the Gaussian output heads.
+
+        Args:
+            in_dim: int
+                Width of the pooled encoder features fed to the head.
+            hidden_dim: Sequence[int]
+                Hidden layer widths of the feature trunk.
+            param_dim: int
+                Parameter dimension.
+            loc: Array
+                Location used to standardise the Gaussian head.
+            scale: Array
+                Scale used to standardise the Gaussian head.
+            bijector: Bijector | None
+                Optional map from unconstrained parameters to theta.
+            full_covariance: bool
+                Whether to use a full Cholesky covariance.
+            init_log_std: float
+                Initial log-standard-deviation head bias.
+            min_log_std: float
+                Lower log-standard-deviation clamp.
+            max_log_std: float
+                Upper log-standard-deviation clamp.
+            rngs: nnx.Rngs
+                Parameter RNG keys.
+        """
+        hidden = []
+        d = in_dim
+        for h in hidden_dim:
+            hidden.append(nnx.Linear(d, h, rngs=rngs))
+            d = h
+
+        self.hidden = nnx.List(hidden)
+        self.head_mean = nnx.Linear(d, param_dim, rngs=rngs)
+        self.head_log_std = nnx.Linear(
+            in_features=d,
+            out_features=param_dim,
+            bias_init=nnx.initializers.constant(float(init_log_std)),
+            rngs=rngs,
+        )
+        if full_covariance:
+            self.head_tril = nnx.Linear(d, param_dim * (param_dim - 1) // 2, rngs=rngs)
+        else:
+            self.head_tril = None
+
+        self.loc = nnx.data(jnp.asarray(loc))
+        self.scale = nnx.data(jnp.asarray(scale))
+        self.bijector = nnx.data(bijector)
+
+        self.min_log_std = min_log_std
+        self.max_log_std = max_log_std
+        self.param_dim = int(param_dim)
+
+    @property
+    def dim(self) -> int:
+        return self.param_dim
+
+    def dist(self, pooled: Array):
+        """Return the proposal distribution for pooled history features.
+
+        Args:
+            pooled: Array
+                Pooled encoder features, shape ``(..., in_dim)``.
+
+        Returns:
+            distrax.Distribution
+                Proposal distribution over theta.
+        """
+        x = pooled
+        for layer in self.hidden:
+            x = nnx.relu(layer(x))
+
+        batch_shape = x.shape[:-1]
+        dim = self.param_dim
+        mean = self.loc + self.scale * self.head_mean(x)
+        log_std = jnp.clip(
+            self.head_log_std(x),
+            self.min_log_std,
+            self.max_log_std,
+        )
+        std = jnp.exp(log_std)
+
+        if self.head_tril is None:
+            base = MultivariateNormalDiag(loc=mean, scale_diag=self.scale * std)
+        else:
+            rows, cols = jnp.tril_indices(dim, k=-1)
+            tril = jnp.zeros((*batch_shape, dim, dim))
+            tril = tril.at[..., rows, cols].set(self.head_tril(x))
+            tril = tril.at[..., jnp.arange(dim), jnp.arange(dim)].set(std)
+            base = MultivariateNormalTri(loc=mean, scale_tri=self.scale[:, None] * tril)
+
+        if self.bijector is None:
+            return base
+        return Transformed(distribution=base, bijector=self.bijector)
+
+    def log_prob(self, theta: Array, pooled: Array) -> Array:
+        """Score theta under the proposal at pooled features.
+
+        Args:
+            theta: Array
+                Parameter values, shape ``(..., param_dim)``.
+            pooled: Array
+                Pooled encoder features, shape ``(..., in_dim)``.
+
+        Returns:
+            Array
+                Proposal log-probabilities.
+        """
+        return self.dist(pooled).log_prob(theta)
+
+    def sample_and_log_prob(
+        self,
+        rng_key: Array,
+        num_samples: int,
+        pooled: Array,
+    ) -> tuple[Array, Array]:
+        """Sample from the proposal at pooled features and return log-probs.
+
+        Args:
+            rng_key: Array
+                Random key.
+            num_samples: int
+                Number of samples.
+            pooled: Array
+                Pooled encoder features, shape ``(..., in_dim)``.
+
+        Returns:
+            tuple[Array, Array]
+                Samples and their proposal log-probabilities.
+        """
+        return self.dist(pooled).sample_and_log_prob(seed=rng_key, sample_shape=(num_samples,))
 
 
 class _CouplingConditioner(nnx.Module):
@@ -73,12 +224,12 @@ class _ConditionalCoupling(nnx.Module):
         return x, log_det
 
 
-class FlowPoolingProposal(nnx.Module):
-    """History-conditioned normalizing-flow proposal over theta."""
+class FlowProposalHead(nnx.Module):
+    """Normalizing-flow proposal density over theta given pooled history features."""
 
     def __init__(
         self,
-        encoder: PoolingEncoder,
+        in_dim: int,
         hidden_dim: Sequence[int],
         param_dim: int,
         loc: Array,
@@ -91,13 +242,13 @@ class FlowPoolingProposal(nnx.Module):
         log_scale_clip: float = 3.0,
         rngs: nnx.Rngs,
     ):
-        """Create a normalizing-flow head on top of a transition-history encoder.
+        """Build the feature trunk and the affine-coupling flow.
 
         Args:
-            encoder: PoolingEncoder
-                Transition-history encoder.
+            in_dim: int
+                Width of the pooled encoder features fed to the head.
             hidden_dim: Sequence[int]
-                Hidden layer widths after the encoder.
+                Hidden layer widths of the feature trunk.
             param_dim: int
                 Parameter dimension.
             loc: Array
@@ -118,12 +269,11 @@ class FlowPoolingProposal(nnx.Module):
                 Parameter RNG keys.
         """
         hidden = []
-        d = encoder.dim
+        d = in_dim
         for h in hidden_dim:
             hidden.append(nnx.Linear(d, h, rngs=rngs))
             d = h
 
-        self.encoder = encoder
         self.hidden = nnx.List(hidden)
         self.param_dim = int(param_dim)
         self.context_dim = int(d)
@@ -154,16 +304,11 @@ class FlowPoolingProposal(nnx.Module):
     def dim(self) -> int:
         return self.param_dim
 
-    def _features_from_pool(self, x: Array) -> Array:
+    def _features(self, pooled: Array) -> Array:
+        x = pooled
         for layer in self.hidden:
             x = jax.nn.silu(layer(x))
         return x
-
-    def _features(self, observations: Array, designs: Array, mask: Array) -> Array:
-        return self._features_from_pool(self.encoder(observations, designs, mask))
-
-    def _prefix_features(self, observations: Array, designs: Array) -> Array:
-        return self._features_from_pool(self.encoder.prefix(observations, designs))
 
     def _base(self) -> MultivariateNormalDiag:
         return MultivariateNormalDiag(
@@ -206,7 +351,20 @@ class FlowPoolingProposal(nnx.Module):
         theta, bijector_log_det = self.bijector.forward_and_log_det(unconstrained)
         return theta, scale_log_det + bijector_log_det
 
-    def _log_prob_from_features(self, theta: Array, features: Array) -> Array:
+    def log_prob(self, theta: Array, pooled: Array) -> Array:
+        """Score theta under the proposal at pooled features.
+
+        Args:
+            theta: Array
+                Parameter values, shape ``(..., param_dim)``.
+            pooled: Array
+                Pooled encoder features, shape ``(..., in_dim)``.
+
+        Returns:
+            Array
+                Proposal log-probabilities.
+        """
+        features = self._features(pooled)
         x, standardize_log_det = self._standardize(theta)
         batch_shape = jnp.broadcast_shapes(x.shape[:-1], features.shape[:-1])
         x = jnp.broadcast_to(x, batch_shape + (self.param_dim,))
@@ -215,80 +373,27 @@ class FlowPoolingProposal(nnx.Module):
         z, inverse_log_det = self._inverse_and_log_det(x, features)
         return self._base().log_prob(z) + inverse_log_det + standardize_log_det
 
-    def prefix_log_prob(
-        self,
-        theta: Array,
-        observations: Array,
-        designs: Array,
-    ) -> Array:
-        """Score theta under every prefix proposal.
-
-        Args:
-            theta: Array
-                Parameter value, shape ``(..., param_dim)``.
-            observations: Array
-                Observation cache, shape ``(..., T + 1, obs_dim)``.
-            designs: Array
-                Design cache, shape ``(..., T, design_dim)``.
-
-        Returns:
-            Array
-                Prefix log-probabilities, shape ``(..., T)``.
-        """
-        return self._log_prob_from_features(theta, self._prefix_features(observations, designs))
-
-    def log_prob(
-        self,
-        theta: Array,
-        observations: Array,
-        designs: Array,
-        mask: Array,
-    ) -> Array:
-        """Score theta under one masked-history proposal.
-
-        Args:
-            theta: Array
-                Parameter values, shape ``(..., param_dim)``.
-            observations: Array
-                Observation cache, shape ``(..., T + 1, obs_dim)``.
-            designs: Array
-                Design cache, shape ``(..., T, design_dim)``.
-            mask: Array
-                Valid-transition mask, shape ``(..., T)``.
-
-        Returns:
-            Array
-                Proposal log-probabilities.
-        """
-        return self._log_prob_from_features(theta, self._features(observations, designs, mask))
-
     def sample_and_log_prob(
         self,
         rng_key: Array,
         num_samples: int,
-        observations: Array,
-        designs: Array,
-        mask: Array,
+        pooled: Array,
     ) -> tuple[Array, Array]:
-        """Sample from one masked-history proposal and return log-probs.
+        """Sample from the proposal at pooled features and return log-probs.
 
         Args:
             rng_key: Array
                 Random key.
             num_samples: int
                 Number of samples.
-            observations: Array
-                Observation cache, shape ``(..., T + 1, obs_dim)``.
-            designs: Array
-                Design cache, shape ``(..., T, design_dim)``.
-            mask: Array
-                Valid-transition mask, shape ``(..., T)``.
+            pooled: Array
+                Pooled encoder features, shape ``(..., in_dim)``.
 
         Returns:
             tuple[Array, Array]
                 Samples and their proposal log-probabilities.
         """
-        features = self._features(observations, designs, mask)
+        features = self._features(pooled)
         z, base_log_prob = self._base().sample_and_log_prob(
             seed=rng_key,
             sample_shape=(num_samples,),

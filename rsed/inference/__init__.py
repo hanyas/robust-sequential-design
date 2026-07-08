@@ -1,17 +1,14 @@
 from rsed.arch import PoolingEncoder
 from rsed.tokenizer import TransitionTokenizer
-from rsed.proposals import FlowPoolingProposal
-from rsed.proposals import GaussPoolingProposal
+from rsed.proposals import FlowProposalHead
+from rsed.proposals import GaussProposalHead
 from rsed.proposals import ParameterProposal
+from rsed.proposals import PoolingProposal
 from rsed.proposals import make_cov_proposal
 from rsed.proposals import make_iso_proposal
-from rsed.proposals import pretrain_flow_pooling_proposal
-from rsed.proposals import pretrain_gauss_pooling_proposal
 from rsed.proposals import pretrain_parameter_proposal
-from rsed.proposals import train_flow_pooling_proposal
-from rsed.proposals import train_gauss_pooling_proposal
-from rsed.proposals import train_gauss_pooling_step
-from rsed.proposals import train_parameter_proposal
+from rsed.proposals import train_independent_parameter_proposal
+from rsed.proposals import train_random_walk_parameter_proposal
 from rsed.types import BeliefInfo
 from rsed.types import Cache
 from rsed.types import HistoryInfo
@@ -21,10 +18,10 @@ from rsed.utils import prepend_tree
 from .ibis import initialize_smc_belief
 from .ibis import resample_smc_belief
 from .ibis import update_smc_belief
-from .imh import LearnedIndependenceKernel
-from .imh import create_independence_kernel
-from .imh import create_learned_independence_kernel
-from .imh import create_log_independence_kernel
+from .imh import LearnedIndependentKernel
+from .imh import create_independent_kernel
+from .imh import create_learned_independent_kernel
+from .imh import create_log_independent_kernel
 from .kalman import initialize_kalman_belief
 from .kalman import nominal_kalman_belief
 from .kalman import update_kalman_belief
@@ -52,21 +49,22 @@ __all__ = [
     "BeliefInfo",
     "HistoryInfo",
     "Cache",
-    "FlowPoolingProposal",
-    "GaussPoolingProposal",
+    "FlowProposalHead",
+    "GaussProposalHead",
+    "PoolingProposal",
     "ParameterProposal",
     "Kernel",
-    "LearnedIndependenceKernel",
+    "LearnedIndependentKernel",
     "LearnedRandomWalkKernel",
     "TrainableKernel",
     "PoolingEncoder",
     "TransitionTokenizer",
     "alpha_expectation",
     "append_tree",
-    "create_independence_kernel",
-    "create_learned_independence_kernel",
+    "create_independent_kernel",
+    "create_learned_independent_kernel",
     "create_learned_random_walk_kernel",
-    "create_log_independence_kernel",
+    "create_log_independent_kernel",
     "create_log_random_walk_kernel",
     "create_mala_kernel",
     "create_random_walk_kernel",
@@ -82,16 +80,12 @@ __all__ = [
     "nominal_kalman_belief",
     "nominal_log_weights_from_alpha",
     "normalize_log_weights",
-    "pretrain_flow_pooling_proposal",
-    "pretrain_gauss_pooling_proposal",
     "pretrain_parameter_proposal",
     "prepend_tree",
     "resample_smc_belief",
     "systematic_resampling",
-    "train_flow_pooling_proposal",
-    "train_gauss_pooling_proposal",
-    "train_gauss_pooling_step",
-    "train_parameter_proposal",
+    "train_independent_parameter_proposal",
+    "train_random_walk_parameter_proposal",
     "update_kalman_belief",
     "update_smc_belief",
     "weighted_mean",
