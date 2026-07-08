@@ -13,19 +13,19 @@ class RecurrentCritic(Protocol):
 
     num_heads: int
 
-    def pathwise_hidden(
+    def encode_pathwise(
         self,
         observations: Array,
         designs: Array,
     ) -> Array: ...
 
-    def evaluate_ensemble(
+    def evaluate(
         self,
         hidden: Array,
         design: Array,
     ) -> Array: ...
 
-    def evaluate_ensemble_batched(
+    def evaluate_batched(
         self,
         hidden: Array,
         designs: Array,
@@ -38,13 +38,13 @@ class PoolingCritic(Protocol):
 
     num_heads: int
 
-    def evaluate_ensemble(
+    def evaluate(
         self,
         hidden: Array,
         design: Array,
     ) -> Array: ...
 
-    def evaluate_ensemble_batched(
+    def evaluate_batched(
         self,
         hidden: Array,
         designs: Array,
@@ -57,13 +57,13 @@ class SetCritic(Protocol):
 
     num_heads: int
 
-    def evaluate_ensemble(
+    def evaluate(
         self,
         hidden: Array,
         design: Array,
     ) -> Array: ...
 
-    def evaluate_ensemble_batched(
+    def evaluate_batched(
         self,
         hidden: Array,
         designs: Array,

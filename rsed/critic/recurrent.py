@@ -10,19 +10,19 @@ from jax import Array
 import jax.numpy as jnp
 
 from rsed.arch import RecurrentEncoder
-from rsed.critic.head import QHead
+from rsed.critic.head import CriticHead
 
 
 class RecurrentCriticEnsemble(nnx.Module):
-    """Shared ``RecurrentEncoder`` with an ensemble-axis ``QHead``."""
+    """Shared ``RecurrentEncoder`` with an ensemble-axis ``CriticHead``."""
 
-    def __init__(self, encoder: RecurrentEncoder, heads: QHead, num_heads: int):
+    def __init__(self, encoder: RecurrentEncoder, heads: CriticHead, num_heads: int):
         """Store the shared encoder and the ensemble-axis head.
 
         Args:
             encoder: RecurrentEncoder
                 Recurrent encoder shared by every head in the ensemble.
-            heads: QHead
+            heads: CriticHead
                 Ensemble-axis head whose Params have a leading axis of
                 size ``num_heads``.
             num_heads: int
@@ -32,7 +32,7 @@ class RecurrentCriticEnsemble(nnx.Module):
         self.heads = heads
         self.num_heads = num_heads
 
-    def pathwise_hidden(
+    def encode_pathwise(
         self,
         observations: Array,
         designs: Array,
@@ -51,7 +51,7 @@ class RecurrentCriticEnsemble(nnx.Module):
         """
         return self.encoder.pathwise(observations, designs)
 
-    def evaluate_ensemble(self, hidden: Array, design: Array) -> Array:
+    def evaluate(self, hidden: Array, design: Array) -> Array:
         """Evaluate every head at the same (hidden, design).
 
         Args:
@@ -66,12 +66,12 @@ class RecurrentCriticEnsemble(nnx.Module):
         """
 
         @nnx.vmap(in_axes=(0, None, None), out_axes=0)
-        def _evaluate(heads: QHead, hidden: Array, design: Array) -> Array:
+        def _evaluate(heads: CriticHead, hidden: Array, design: Array) -> Array:
             return heads.evaluate(hidden, design)
 
         return _evaluate(self.heads, hidden, design)
 
-    def evaluate_ensemble_batched(
+    def evaluate_batched(
         self,
         hidden: Array,
         designs: Array,
@@ -93,7 +93,7 @@ class RecurrentCriticEnsemble(nnx.Module):
         hidden = jnp.broadcast_to(hidden[None, ...], (batch_size,) + hidden.shape)
 
         @nnx.vmap(in_axes=(0, None, None), out_axes=0)
-        def _evaluate(heads: QHead, hidden: Array, designs: Array) -> Array:
+        def _evaluate(heads: CriticHead, hidden: Array, designs: Array) -> Array:
             return heads.evaluate(hidden, designs)
 
         return _evaluate(self.heads, hidden, designs)
@@ -101,7 +101,7 @@ class RecurrentCriticEnsemble(nnx.Module):
 
 def create_recurrent_critic_ensemble(
     encoder_factory: Callable[[nnx.Rngs], RecurrentEncoder],
-    head_factory: Callable[[nnx.Rngs], QHead],
+    head_factory: Callable[[nnx.Rngs], CriticHead],
     num_heads: int = 2,
     *,
     rngs: nnx.Rngs,
@@ -111,7 +111,7 @@ def create_recurrent_critic_ensemble(
     Args:
         encoder_factory: Callable[[nnx.Rngs], RecurrentEncoder]
             Builds the shared recurrent encoder.
-        head_factory: Callable[[nnx.Rngs], QHead]
+        head_factory: Callable[[nnx.Rngs], CriticHead]
             Builds one Q-head. Called under ``nnx.vmap`` so the resulting
             Params gain a leading ensemble axis.
         num_heads: int
@@ -127,7 +127,7 @@ def create_recurrent_critic_ensemble(
 
     @nnx.split_rngs(splits=num_heads)
     @nnx.vmap(in_axes=0, out_axes=0, axis_size=num_heads)
-    def _make_heads(rngs: nnx.Rngs) -> QHead:
+    def _make_heads(rngs: nnx.Rngs) -> CriticHead:
         return head_factory(rngs)
 
     heads = _make_heads(rngs)

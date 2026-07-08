@@ -330,7 +330,7 @@ def compute_td_targets(
         designs=batch.designs,
         mask=batch.next_mask,
     )
-    q_all_next = targets.evaluate_ensemble_batched(hidden=h_target_next, designs=design_next)
+    q_all_next = targets.evaluate_batched(hidden=h_target_next, designs=design_next)
     q_min_next = jnp.min(q_all_next, axis=0)
 
     Y_next = q_min_next - entropy_init_mult * log_prob_next
@@ -364,7 +364,7 @@ def critic_loss(
     """
     h_curr = critics.encode(observations=batch.observations, designs=batch.designs, mask=batch.mask)
     design = jnp.sum((batch.next_mask - batch.mask)[..., None] * batch.designs, axis=-2)
-    q_pred = critics.evaluate_ensemble(hidden=h_curr, design=design)
+    q_pred = critics.evaluate(hidden=h_curr, design=design)
     pred_T = exp_transform(q_pred, risk_param)
     return jnp.mean((pred_T - values[None, :]) ** 2)
 
@@ -410,7 +410,7 @@ def policy_loss(
     design_curr, log_prob_curr = dist.sample_and_log_prob(seed=rng_key, sample_shape=(num_design_samples,))
 
     h_crit = critics.encode(observations=batch.observations, designs=batch.designs, mask=batch.mask)
-    q_all = critics.evaluate_ensemble_batched(hidden=h_crit, designs=design_curr)
+    q_all = critics.evaluate_batched(hidden=h_crit, designs=design_curr)
     q_min = jnp.min(q_all, axis=0)
 
     Y = q_min - entropy_init_mult * log_prob_curr

@@ -24,7 +24,7 @@ class RecurrentPolicy(Protocol):
         design: Array,
     ) -> tuple[Any, Array]: ...
 
-    def pathwise_hidden(
+    def encode_pathwise(
         self,
         observations: Array,
         designs: Array,

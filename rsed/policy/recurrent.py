@@ -79,7 +79,7 @@ class GaussRecurrentPolicy(nnx.Module):
         """
         return self.encoder(carry, observation, design)
 
-    def pathwise_hidden(
+    def encode_pathwise(
         self,
         observations: Array,
         designs: Array,

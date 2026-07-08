@@ -9,7 +9,7 @@ import jax.numpy as jnp
 from rsed.arch import MLP
 
 
-class QHead(nnx.Module):
+class CriticHead(nnx.Module):
     """Scalar Q-head wrapping an MLP from (hidden, design) to a scalar."""
 
     def __init__(self, decoder: MLP):

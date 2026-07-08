@@ -418,7 +418,7 @@ def compute_td_targets(
     dist_next, _ = policy._dist(h_policy_next)
     design_next, log_prob_next = dist_next.sample_and_log_prob(seed=rng_key, sample_shape=(num_design_samples,))
 
-    q_all_next = targets.evaluate_ensemble_batched(h_target_next, design_next)
+    q_all_next = targets.evaluate_batched(h_target_next, design_next)
     q_min_next = jnp.min(q_all_next, axis=0)
 
     Y_next = q_min_next - entropy_init_mult * log_prob_next
@@ -451,7 +451,7 @@ def critic_loss(
             Scalar critic loss.
     """
     h_curr = critics._hidden(batch.belief, batch.observation)
-    q_pred = critics.evaluate_ensemble(h_curr, batch.design)
+    q_pred = critics.evaluate(h_curr, batch.design)
     pred_T = exp_transform(q_pred, risk_param)
     return jnp.mean((pred_T - values[None, :]) ** 2)
 
@@ -497,7 +497,7 @@ def policy_loss(
     design_curr, log_prob_curr = dist.sample_and_log_prob(seed=rng_key, sample_shape=(num_design_samples,))
 
     h_crit = critics._hidden(batch.belief, batch.observation)
-    q_all = critics.evaluate_ensemble_batched(h_crit, design_curr)
+    q_all = critics.evaluate_batched(h_crit, design_curr)
     q_min = jnp.min(q_all, axis=0)
 
     Y = q_min - entropy_init_mult * log_prob_curr

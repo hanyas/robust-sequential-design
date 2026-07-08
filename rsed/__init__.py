@@ -1,16 +1,13 @@
-from rsed.tokenizer import BeliefTokenizer
 from rsed.arch import MomentsEncoder
-from rsed.tokenizer import PairTokenizer
 from rsed.arch import PoolingEncoder
 from rsed.arch import RecurrentEncoder
 from rsed.arch import SetEncoder
-from rsed.tokenizer import TransitionTokenizer
 from rsed.buffer import EpisodeBatch
 from rsed.buffer import EpisodeBuffer
 from rsed.buffer import PoolingBatch
 from rsed.buffer import PoolingBuffer
+from rsed.critic import CriticHead
 from rsed.critic import PoolingCriticEnsemble
-from rsed.critic import QHead
 from rsed.critic import RecurrentCriticEnsemble
 from rsed.critic import SetCriticEnsemble
 from rsed.critic import create_pooling_critic_ensemble
@@ -40,8 +37,8 @@ from rsed.envs import quadratic_reward
 from rsed.envs import robust_info_gain_reward
 from rsed.inference import FlowPoolingProposal
 from rsed.inference import GaussPoolingProposal
-from rsed.inference import ParameterProposal
 from rsed.inference import Kernel
+from rsed.inference import ParameterProposal
 from rsed.inference import TrainableKernel
 from rsed.inference import alpha_expectation
 from rsed.inference import create_independence_kernel
@@ -79,6 +76,9 @@ from rsed.policy import train_gauss_recurrent_policy
 from rsed.policy import train_gauss_set_policy
 from rsed.policy.types import RecurrentPolicy
 from rsed.policy.types import SetPolicy
+from rsed.tokenizer import BeliefTokenizer
+from rsed.tokenizer import PairTokenizer
+from rsed.tokenizer import TransitionTokenizer
 from rsed.types import BeliefInfo
 from rsed.types import BeliefMoments
 from rsed.types import Cache
@@ -131,7 +131,7 @@ __all__ = [
     "PoolingBatch",
     "PoolingBuffer",
     "Prior",
-    "QHead",
+    "CriticHead",
     "RecurrentCritic",
     "RecurrentCriticEnsemble",
     "GaussRecurrentPolicy",

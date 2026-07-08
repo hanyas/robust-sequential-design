@@ -148,8 +148,8 @@ def compute_td_targets(
         Array
             TD values in ``T_eta``-space, shape ``(T, N)``.
     """
-    h_target_all = targets.pathwise_hidden(batch.observations, batch.designs)
-    h_policy_all = policy.pathwise_hidden(batch.observations, batch.designs)
+    h_target_all = targets.encode_pathwise(batch.observations, batch.designs)
+    h_policy_all = policy.encode_pathwise(batch.observations, batch.designs)
 
     h_target_next = h_target_all[1:]
     h_policy_next = h_policy_all[1:]
@@ -157,7 +157,7 @@ def compute_td_targets(
     dist_next, _ = policy._dist(h_policy_next)
     design_next, log_prob_next = dist_next.sample_and_log_prob(seed=rng_key, sample_shape=(num_design_samples,))
 
-    q_all_next = targets.evaluate_ensemble_batched(h_target_next, design_next)
+    q_all_next = targets.evaluate_batched(h_target_next, design_next)
     q_min_next = jnp.min(q_all_next, axis=0)
 
     Y_next = q_min_next - entropy_init_mult * log_prob_next
@@ -191,11 +191,11 @@ def critic_loss(
             shape ``(T, N, hidden_dim)`` and are reused by the policy
             update to skip a second critic GRU scan.
     """
-    h_all = critics.pathwise_hidden(batch.observations, batch.designs)
+    h_all = critics.encode_pathwise(batch.observations, batch.designs)
     h_curr = h_all[:-1]
     designs_curr = batch.designs[1:]
 
-    q_all = critics.evaluate_ensemble(h_curr, designs_curr)
+    q_all = critics.evaluate(h_curr, designs_curr)
     pred = exp_transform(q_all, risk_param)
     sq = (pred - values[None, :, :]) ** 2
 
@@ -243,13 +243,13 @@ def policy_loss(
             mean log-probability of the sampled designs, used by the
             entropy update.
     """
-    h_policy_all = policy.pathwise_hidden(observations=batch.observations, designs=batch.designs)
+    h_policy_all = policy.encode_pathwise(observations=batch.observations, designs=batch.designs)
     h_policy = h_policy_all[:-1]
 
     dist, _ = policy._dist(h_policy)
     design_curr, log_prob_curr = dist.sample_and_log_prob(seed=rng_key, sample_shape=(num_design_samples,))
 
-    q_all = critics.evaluate_ensemble_batched(hidden=hidden, designs=design_curr)
+    q_all = critics.evaluate_batched(hidden=hidden, designs=design_curr)
     q_min = jnp.min(q_all, axis=0)
 
     Y = q_min - entropy_init_mult * log_prob_curr
