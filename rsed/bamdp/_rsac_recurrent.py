@@ -255,7 +255,7 @@ def compute_td_targets(
     h_target_next = h_target_all[1:]
     h_policy_next = h_policy_all[1:]
 
-    dist_next, _ = policy._dist(h_policy_next)
+    dist_next, _ = policy.head.dist(h_policy_next)
     design_next, log_prob_next = dist_next.sample_and_log_prob(seed=rng_key, sample_shape=(num_design_samples,))
 
     q_all_next = targets.evaluate_batched(h_target_next, design_next)
@@ -347,7 +347,7 @@ def policy_loss(
     h_policy_all = policy.encode_pathwise(batch.observations, batch.designs)
     h_policy = h_policy_all[:-1]
 
-    dist, _ = policy._dist(h_policy)
+    dist, _ = policy.head.dist(h_policy)
     design_curr, log_prob_curr = dist.sample_and_log_prob(seed=rng_key, sample_shape=(num_design_samples,))
 
     q_all = critics.evaluate_batched(hidden, design_curr)

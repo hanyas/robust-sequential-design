@@ -3,17 +3,16 @@
 from __future__ import annotations
 
 from distrax import Bijector
-from distrax import MultivariateNormalDiag
-from distrax import Transformed
 from flax import nnx
 from jax import Array
-from jax import random
 import jax.numpy as jnp
 import optax
 
 from rsed.arch import SetEncoder
 from rsed.inference.tilting import nominal_log_weights_from_alpha
 from rsed.policy.decoder import GaussDecoder
+from rsed.policy.head import GaussPolicyHead
+from rsed.policy.head import UniformPolicyHead
 from rsed.types import SMCBelief
 
 
@@ -27,7 +26,7 @@ class GaussSetPolicy(nnx.Module):
         bijector: Bijector,
         alpha: float,
     ):
-        """Store the encoder, Gaussian decoder, output bijector, and alpha.
+        """Store the encoder, assemble the Gaussian head, and keep alpha.
 
         Args:
             encoder: SetEncoder
@@ -35,7 +34,7 @@ class GaussSetPolicy(nnx.Module):
             decoder: GaussDecoder
                 Maps the concatenation of the belief encoding and the current
                 observation to (mean, log_std) of the base Gaussian. Its
-                ``in_dim`` must equal ``encoder.out_dim + obs_dim``.
+                ``input_dim`` must equal ``encoder.out_dim + obs_dim``.
             bijector: Bijector
                 Invertible map applied to the base Gaussian (e.g. Tanh
                 squash) to produce the sampling distribution.
@@ -44,13 +43,12 @@ class GaussSetPolicy(nnx.Module):
                 weights from the alpha-tilted log weights.
         """
         self.encoder = encoder
-        self.decoder = decoder
-        self.bijector = nnx.data(bijector)
+        self.head = GaussPolicyHead(decoder, bijector)
         self.alpha = float(alpha)
 
     @property
     def dim(self) -> int:
-        return self.decoder.dim
+        return self.head.dim
 
     def reset(self, batch_size: int) -> None:
         """Return ``None`` to match the stateless belief-policy interface.
@@ -65,15 +63,23 @@ class GaussSetPolicy(nnx.Module):
         """
         return None
 
-    def _hidden(self, belief: SMCBelief, observation: Array) -> Array:
+    def encode(self, belief: SMCBelief, observation: Array) -> Array:
+        """Encode the belief and current observation into a decoder input.
+
+        Args:
+            belief: SMCBelief
+                Current particle approximation of the posterior.
+            observation: Array
+                Current observation $x_t$, shape (..., obs_dim).
+
+        Returns:
+            Array
+                Belief encoding concatenated with the observation, shape
+                (..., encoder.out_dim + obs_dim).
+        """
         _, nominal_weights = nominal_log_weights_from_alpha(belief, self.alpha)
         belief_hidden = self.encoder(belief.particles, belief.weights, nominal_weights)
         return jnp.concatenate([belief_hidden, observation], axis=-1)
-
-    def _dist(self, hidden: Array) -> tuple[Transformed, Array]:
-        mean, log_std = self.decoder(hidden)
-        base = MultivariateNormalDiag(loc=mean, scale_diag=jnp.exp(log_std))
-        return Transformed(distribution=base, bijector=self.bijector), mean
 
     def sample(
         self,
@@ -97,10 +103,9 @@ class GaussSetPolicy(nnx.Module):
                 deterministic mean is the bijector applied to the Gaussian
                 mean.
         """
-        hidden = self._hidden(belief, observation)
-        dist, mean = self._dist(hidden)
-        design = dist.sample(seed=rng_key)
-        return None, design, self.bijector.forward(mean)
+        hidden = self.encode(belief, observation)
+        design, mean = self.head.sample(rng_key, hidden)
+        return None, design, mean
 
     def log_prob(
         self,
@@ -122,9 +127,8 @@ class GaussSetPolicy(nnx.Module):
             Array
                 Log-probability of ``design``, shape (...,).
         """
-        hidden = self._hidden(belief, observation)
-        dist, _ = self._dist(hidden)
-        return dist.log_prob(design)
+        hidden = self.encode(belief, observation)
+        return self.head.log_prob(design, hidden)
 
     def sample_and_log_prob(
         self,
@@ -146,10 +150,9 @@ class GaussSetPolicy(nnx.Module):
             tuple[None, Array, Array, Array]
                 (None, sampled_design, log_prob, deterministic_mean_design).
         """
-        hidden = self._hidden(belief, observation)
-        dist, mean = self._dist(hidden)
-        design, log_prob = dist.sample_and_log_prob(seed=rng_key)
-        return None, design, log_prob, self.bijector.forward(mean)
+        hidden = self.encode(belief, observation)
+        design, log_prob, mean = self.head.sample_and_log_prob(rng_key, hidden)
+        return None, design, log_prob, mean
 
     def mean(
         self,
@@ -168,9 +171,8 @@ class GaussSetPolicy(nnx.Module):
             Array
                 ``bijector(mean)``, shape (..., design_dim).
         """
-        hidden = self._hidden(belief, observation)
-        m, _ = self.decoder(hidden)
-        return self.bijector.forward(m)
+        hidden = self.encode(belief, observation)
+        return self.head.mean(hidden)
 
     def entropy(self) -> Array:
         """Return the entropy of the base Gaussian at zero decoder input.
@@ -179,10 +181,7 @@ class GaussSetPolicy(nnx.Module):
             Array
                 Scalar base entropy.
         """
-        zero_hidden = jnp.zeros((self.decoder.input_dim,))
-        _, log_std = self.decoder(zero_hidden)
-        base = MultivariateNormalDiag(loc=jnp.zeros_like(log_std), scale_diag=jnp.exp(log_std))
-        return base.entropy()
+        return self.head.entropy()
 
 
 class UniformSetPolicy(nnx.Module):
@@ -197,13 +196,11 @@ class UniformSetPolicy(nnx.Module):
             high: Array
                 Upper bound, shape (design_dim,).
         """
-        self.low = nnx.data(jnp.asarray(low))
-        self.high = nnx.data(jnp.asarray(high))
-        self._dim = int(self.low.shape[-1])
+        self.head = UniformPolicyHead(low, high)
 
     @property
     def dim(self) -> int:
-        return self._dim
+        return self.head.dim
 
     def reset(self, batch_size: int) -> None:
         """Return ``None`` to match the belief-policy interface.
@@ -241,12 +238,7 @@ class UniformSetPolicy(nnx.Module):
             tuple[None, Array, Array]
                 (None, sampled_design, sampled_design).
         """
-        design = random.uniform(
-            key=rng_key,
-            shape=(*sample_shape, self._dim),
-            minval=self.low,
-            maxval=self.high,
-        )
+        design = self.head.sample(rng_key, sample_shape)
         return None, design, design
 
 

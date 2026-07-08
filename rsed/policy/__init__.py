@@ -11,6 +11,8 @@ from rsed.policy.belief import train_gauss_set_policy
 from rsed.policy.bijector import Tanh
 from rsed.policy.decoder import GaussDecoder
 from rsed.policy.decoder import MultiHeadGaussDecoder
+from rsed.policy.head import GaussPolicyHead
+from rsed.policy.head import UniformPolicyHead
 from rsed.policy.pooling import GaussPoolingPolicy
 from rsed.policy.pooling import UniformPoolingPolicy
 from rsed.policy.pooling import train_gauss_pooling_policy
@@ -23,6 +25,8 @@ __all__ = [
     "BeliefTokenizer",
     "UniformSetPolicy",
     "GaussDecoder",
+    "GaussPolicyHead",
+    "UniformPolicyHead",
     "RecurrentEncoder",
     "MLP",
     "MomentsEncoder",

@@ -3,21 +3,20 @@
 from __future__ import annotations
 
 from distrax import Bijector
-from distrax import MultivariateNormalDiag
-from distrax import Transformed
 from flax import nnx
 import jax
 from jax import Array
-from jax import random
 import jax.numpy as jnp
 import optax
 
 from rsed.arch import RecurrentEncoder
 from rsed.policy.decoder import GaussDecoder
+from rsed.policy.head import GaussPolicyHead
+from rsed.policy.head import UniformPolicyHead
 
 
 class GaussRecurrentPolicy(nnx.Module):
-    """Recurrent Gaussian policy: encoder -> (mean, log_std) -> bijector."""
+    """Recurrent Gaussian policy: encoder -> Gaussian head."""
 
     def __init__(
         self,
@@ -25,7 +24,7 @@ class GaussRecurrentPolicy(nnx.Module):
         decoder: GaussDecoder,
         bijector: Bijector,
     ):
-        """Store the encoder, Gaussian decoder, and output bijector.
+        """Store the encoder and assemble the Gaussian head.
 
         Args:
             encoder: RecurrentEncoder
@@ -37,12 +36,11 @@ class GaussRecurrentPolicy(nnx.Module):
                 squash) to produce the sampling distribution.
         """
         self.encoder = encoder
-        self.decoder = decoder
-        self.bijector = nnx.data(bijector)
+        self.head = GaussPolicyHead(decoder, bijector)
 
     @property
     def dim(self) -> int:
-        return self.decoder.dim
+        return self.head.dim
 
     def reset(self, batch_size: int) -> list[Array]:
         """Return a zero-initialised encoder carry.
@@ -100,11 +98,6 @@ class GaussRecurrentPolicy(nnx.Module):
         """
         return self.encoder.pathwise(observations, designs)
 
-    def _dist(self, hidden: Array) -> tuple[Transformed, Array]:
-        mean, log_std = self.decoder(hidden)
-        base = MultivariateNormalDiag(loc=mean, scale_diag=jnp.exp(log_std))
-        return Transformed(distribution=base, bijector=self.bijector), mean
-
     def sample(
         self,
         rng_key: Array,
@@ -131,9 +124,8 @@ class GaussRecurrentPolicy(nnx.Module):
                 mean.
         """
         next_carry, hidden = self.encoder(carry, observation, design)
-        dist, mean = self._dist(hidden)
-        next_design = dist.sample(seed=rng_key)
-        return next_carry, next_design, self.bijector.forward(mean)
+        design_sample, mean_design = self.head.sample(rng_key, hidden)
+        return next_carry, design_sample, mean_design
 
     def log_prob(
         self,
@@ -159,8 +151,7 @@ class GaussRecurrentPolicy(nnx.Module):
                 Log-probability of ``next_design``, shape (...,).
         """
         _, hidden = self.encoder(carry, observation, design)
-        dist, _ = self._dist(hidden)
-        return dist.log_prob(next_design)
+        return self.head.log_prob(next_design, hidden)
 
     def carry_and_log_prob(
         self,
@@ -186,8 +177,7 @@ class GaussRecurrentPolicy(nnx.Module):
                 (next_carry, log_prob).
         """
         next_carry, hidden = self.encoder(carry, observation, design)
-        dist, _ = self._dist(hidden)
-        return next_carry, dist.log_prob(next_design)
+        return next_carry, self.head.log_prob(next_design, hidden)
 
     def sample_and_log_prob(
         self,
@@ -213,9 +203,8 @@ class GaussRecurrentPolicy(nnx.Module):
                 (next_carry, sampled_design, log_prob, deterministic_mean_design).
         """
         next_carry, hidden = self.encoder(carry, observation, design)
-        dist, mean = self._dist(hidden)
-        next_design, log_prob = dist.sample_and_log_prob(seed=rng_key)
-        return next_carry, next_design, log_prob, self.bijector.forward(mean)
+        next_design, log_prob, mean_design = self.head.sample_and_log_prob(rng_key, hidden)
+        return next_carry, next_design, log_prob, mean_design
 
     def mean(
         self,
@@ -238,8 +227,7 @@ class GaussRecurrentPolicy(nnx.Module):
                 (next_carry, bijector(mean)).
         """
         next_carry, hidden = self.encoder(carry, observation, design)
-        m, _ = self.decoder(hidden)
-        return next_carry, self.bijector.forward(m)
+        return next_carry, self.head.mean(hidden)
 
     def entropy(self) -> Array:
         """Return the entropy of the base Gaussian at zero encoder output.
@@ -248,10 +236,7 @@ class GaussRecurrentPolicy(nnx.Module):
             Array
                 Scalar base entropy.
         """
-        zero_hidden = jnp.zeros((self.encoder.dim,))
-        _, log_std = self.decoder(zero_hidden)
-        base = MultivariateNormalDiag(loc=jnp.zeros_like(log_std), scale_diag=jnp.exp(log_std))
-        return base.entropy()
+        return self.head.entropy()
 
     def pathwise_log_prob(
         self,
@@ -307,13 +292,11 @@ class UniformRecurrentPolicy(nnx.Module):
             high: Array
                 Upper bound, shape (design_dim,).
         """
-        self.low = nnx.data(jnp.asarray(low))
-        self.high = nnx.data(jnp.asarray(high))
-        self._dim = int(self.low.shape[-1])
+        self.head = UniformPolicyHead(low, high)
 
     @property
     def dim(self) -> int:
-        return self._dim
+        return self.head.dim
 
     def reset(self, batch_size: int) -> None:
         """Return ``None`` to match the recurrent-policy interface.
@@ -354,14 +337,7 @@ class UniformRecurrentPolicy(nnx.Module):
                 mirrors the "deterministic design" slot of
                 ``GaussRecurrentPolicy.sample``.
         """
-        batch_shape = observation.shape[:-1]
-        shape = (*batch_shape, self._dim)
-        next_design = random.uniform(
-            key=rng_key,
-            shape=shape,
-            minval=self.low,
-            maxval=self.high,
-        )
+        next_design = self.head.sample(rng_key, observation.shape[:-1])
         return None, next_design, next_design
 
 

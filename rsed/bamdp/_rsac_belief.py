@@ -413,9 +413,9 @@ def compute_td_targets(
             TD values in ``T_eta``-space, shape ``(B,)``.
     """
     h_target_next = targets._hidden(batch.next_belief, batch.next_observation)
-    h_policy_next = policy._hidden(batch.next_belief, batch.next_observation)
+    h_policy_next = policy.encode(batch.next_belief, batch.next_observation)
 
-    dist_next, _ = policy._dist(h_policy_next)
+    dist_next, _ = policy.head.dist(h_policy_next)
     design_next, log_prob_next = dist_next.sample_and_log_prob(seed=rng_key, sample_shape=(num_design_samples,))
 
     q_all_next = targets.evaluate_batched(h_target_next, design_next)
@@ -492,8 +492,8 @@ def policy_loss(
             log-probability of the sampled designs, used by the entropy
             update.
     """
-    h_policy = policy._hidden(batch.belief, batch.observation)
-    dist, _ = policy._dist(h_policy)
+    h_policy = policy.encode(batch.belief, batch.observation)
+    dist, _ = policy.head.dist(h_policy)
     design_curr, log_prob_curr = dist.sample_and_log_prob(seed=rng_key, sample_shape=(num_design_samples,))
 
     h_crit = critics._hidden(batch.belief, batch.observation)

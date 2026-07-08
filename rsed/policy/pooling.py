@@ -3,20 +3,19 @@
 from __future__ import annotations
 
 from distrax import Bijector
-from distrax import MultivariateNormalDiag
-from distrax import Transformed
 from flax import nnx
 from jax import Array
-from jax import random
 import jax.numpy as jnp
 import optax
 
 from rsed.arch import PoolingEncoder
 from rsed.policy.decoder import GaussDecoder
+from rsed.policy.head import GaussPolicyHead
+from rsed.policy.head import UniformPolicyHead
 
 
 class GaussPoolingPolicy(nnx.Module):
-    """Permutation-invariant deep-set policy: history encoder -> Gaussian + bijector."""
+    """Permutation-invariant deep-set policy: history encoder -> Gaussian head."""
 
     def __init__(
         self,
@@ -24,7 +23,7 @@ class GaussPoolingPolicy(nnx.Module):
         decoder: GaussDecoder,
         bijector: Bijector,
     ):
-        """Store the encoder, Gaussian decoder, and output bijector.
+        """Store the encoder and assemble the Gaussian head.
 
         Args:
             encoder: PoolingEncoder
@@ -39,12 +38,11 @@ class GaussPoolingPolicy(nnx.Module):
                 squash) to produce the sampling distribution.
         """
         self.encoder = encoder
-        self.decoder = decoder
-        self.bijector = nnx.data(bijector)
+        self.head = GaussPolicyHead(decoder, bijector)
 
     @property
     def dim(self) -> int:
-        return self.decoder.dim
+        return self.head.dim
 
     def reset(self, batch_size: int) -> None:
         """Return ``None`` to match the recurrent-policy carry interface.
@@ -94,11 +92,6 @@ class GaussPoolingPolicy(nnx.Module):
 
         return jnp.concatenate([pooled, current_obs, last_design], axis=-1)
 
-    def _dist(self, hidden: Array) -> tuple[Transformed, Array]:
-        mean, log_std = self.decoder(hidden)
-        base = MultivariateNormalDiag(loc=mean, scale_diag=jnp.exp(log_std))
-        return Transformed(distribution=base, bijector=self.bijector), mean
-
     def sample(
         self,
         rng_key: Array,
@@ -124,9 +117,8 @@ class GaussPoolingPolicy(nnx.Module):
                 first slot mirrors the recurrent-policy carry interface.
         """
         hidden = self.encode(observations, designs, mask)
-        dist, mean = self._dist(hidden)
-        next_design = dist.sample(seed=rng_key)
-        return None, next_design, self.bijector.forward(mean)
+        design, mean = self.head.sample(rng_key, hidden)
+        return None, design, mean
 
     def log_prob(
         self,
@@ -152,8 +144,7 @@ class GaussPoolingPolicy(nnx.Module):
                 Log-probability of ``next_design``, shape ``(...,)``.
         """
         hidden = self.encode(observations, designs, mask)
-        dist, _ = self._dist(hidden)
-        return dist.log_prob(next_design)
+        return self.head.log_prob(next_design, hidden)
 
     def sample_and_log_prob(
         self,
@@ -179,9 +170,8 @@ class GaussPoolingPolicy(nnx.Module):
                 ``(None, sampled_design, log_prob, deterministic_mean_design)``.
         """
         hidden = self.encode(observations, designs, mask)
-        dist, mean = self._dist(hidden)
-        next_design, log_prob = dist.sample_and_log_prob(seed=rng_key)
-        return None, next_design, log_prob, self.bijector.forward(mean)
+        design, log_prob, mean = self.head.sample_and_log_prob(rng_key, hidden)
+        return None, design, log_prob, mean
 
     def mean(
         self,
@@ -204,8 +194,7 @@ class GaussPoolingPolicy(nnx.Module):
                 ``(None, bijector(mean))``.
         """
         hidden = self.encode(observations, designs, mask)
-        m, _ = self.decoder(hidden)
-        return None, self.bijector.forward(m)
+        return None, self.head.mean(hidden)
 
     def entropy(self) -> Array:
         """Return the entropy of the base Gaussian at zero decoder input.
@@ -214,10 +203,7 @@ class GaussPoolingPolicy(nnx.Module):
             Array
                 Scalar base entropy.
         """
-        zero_hidden = jnp.zeros((self.decoder.input_dim,))
-        _, log_std = self.decoder(zero_hidden)
-        base = MultivariateNormalDiag(loc=jnp.zeros_like(log_std), scale_diag=jnp.exp(log_std))
-        return base.entropy()
+        return self.head.entropy()
 
 
 class UniformPoolingPolicy(nnx.Module):
@@ -232,13 +218,11 @@ class UniformPoolingPolicy(nnx.Module):
             high: Array
                 Upper bound, shape ``(design_dim,)``.
         """
-        self.low = nnx.data(jnp.asarray(low))
-        self.high = nnx.data(jnp.asarray(high))
-        self._dim = int(self.low.shape[-1])
+        self.head = UniformPolicyHead(low, high)
 
     @property
     def dim(self) -> int:
-        return self._dim
+        return self.head.dim
 
     def reset(self, batch_size: int) -> None:
         """Return ``None`` to match the pooled-policy interface.
@@ -280,14 +264,7 @@ class UniformPoolingPolicy(nnx.Module):
                 ``GaussPoolingPolicy.sample``.
         """
         del designs, mask
-        batch_shape = observations.shape[:-2]
-        shape = (*batch_shape, self._dim)
-        next_design = random.uniform(
-            key=rng_key,
-            shape=shape,
-            minval=self.low,
-            maxval=self.high,
-        )
+        next_design = self.head.sample(rng_key, observations.shape[:-2])
         return None, next_design, next_design
 
 

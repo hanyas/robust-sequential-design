@@ -322,7 +322,7 @@ def compute_td_targets(
         designs=batch.designs,
         mask=batch.next_mask,
     )
-    dist_next, _ = policy._dist(h_policy_next)
+    dist_next, _ = policy.head.dist(h_policy_next)
     design_next, log_prob_next = dist_next.sample_and_log_prob(seed=rng_key, sample_shape=(num_design_samples,))
 
     h_target_next = targets.encode(
@@ -406,7 +406,7 @@ def policy_loss(
             update.
     """
     h_policy = policy.encode(observations=batch.observations, designs=batch.designs, mask=batch.mask)
-    dist, _ = policy._dist(h_policy)
+    dist, _ = policy.head.dist(h_policy)
     design_curr, log_prob_curr = dist.sample_and_log_prob(seed=rng_key, sample_shape=(num_design_samples,))
 
     h_crit = critics.encode(observations=batch.observations, designs=batch.designs, mask=batch.mask)
