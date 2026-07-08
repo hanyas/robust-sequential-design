@@ -12,10 +12,11 @@ from rsed.bamdp import policy_gradient
 from rsed.bamdp import smc_for_bamdp
 from rsed.envs import create_pendulum_bamdp
 from rsed.envs import create_pendulum_ssm
-from rsed.inference import FlowPoolingProposal
+from rsed.inference import PoolingProposal
+from rsed.inference import FlowProposalHead
 from rsed.inference import PoolingEncoder
 from rsed.inference import TransitionTokenizer
-from rsed.inference import create_learned_independence_kernel
+from rsed.inference import create_learned_independent_kernel
 from rsed.inference import create_learned_random_walk_kernel
 from rsed.inference import create_random_walk_kernel
 from rsed.inference import make_cov_proposal
@@ -92,20 +93,21 @@ def main():
     else:
         if args.proposal_type == "learned-imh":
             proposal_loc = ssm.prior.mean
-            create_kernel = create_learned_independence_kernel
+            create_kernel = create_learned_independent_kernel
         else:
             proposal_loc = jnp.zeros(ssm.param_dim)
             create_kernel = create_learned_random_walk_kernel
-        proposal = FlowPoolingProposal(
-            encoder=PoolingEncoder(
-                tokenizer=TransitionTokenizer(
-                    obs_dim=ssm.obs_dim,
-                    design_dim=ssm.design_dim,
-                ),
-                hidden_dim=args.proposal_encoder_hidden,
-                pooling_dim=args.proposal_encoder_pooling,
-                rngs=rngs,
+        encoder = PoolingEncoder(
+            tokenizer=TransitionTokenizer(
+                obs_dim=ssm.obs_dim,
+                design_dim=ssm.design_dim,
             ),
+            hidden_dim=args.proposal_encoder_hidden,
+            pooling_dim=args.proposal_encoder_pooling,
+            rngs=rngs,
+        )
+        head = FlowProposalHead(
+            in_dim=encoder.dim,
             hidden_dim=args.proposal_context_hidden,
             param_dim=ssm.param_dim,
             loc=proposal_loc,
@@ -116,6 +118,7 @@ def main():
             log_scale_clip=args.proposal_flow_log_scale_clip,
             rngs=rngs,
         )
+        proposal = PoolingProposal(encoder=encoder, head=head)
         train_kernel = create_kernel(
             proposal=proposal,
             num_moves=args.num_mcmc_moves,

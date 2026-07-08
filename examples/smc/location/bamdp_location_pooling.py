@@ -13,13 +13,14 @@ from rsed.bamdp import policy_gradient
 from rsed.bamdp import smc_for_bamdp
 from rsed.envs import create_location_bamdp
 from rsed.envs import create_location_ssm
-from rsed.inference import GaussPoolingProposal
+from rsed.inference import GaussProposalHead
 from rsed.inference import PoolingEncoder
+from rsed.inference import PoolingProposal
 from rsed.inference import TransitionTokenizer
-from rsed.inference import create_learned_independence_kernel
+from rsed.inference import create_learned_independent_kernel
 from rsed.inference import create_learned_random_walk_kernel
+from rsed.inference import create_random_walk_kernel
 from rsed.inference import make_cov_proposal
-from rsed.inference.rwmh import create_random_walk_kernel
 from rsed.policy import GaussDecoder
 from rsed.policy import GaussPoolingPolicy
 from rsed.policy import MultiHeadGaussDecoder
@@ -86,26 +87,28 @@ def main():
     else:
         if args.proposal_type == "learned-imh":
             proposal_loc = ssm.prior.mean
-            create_kernel = create_learned_independence_kernel
+            create_kernel = create_learned_independent_kernel
         else:
             proposal_loc = jnp.zeros(ssm.param_dim)
             create_kernel = create_learned_random_walk_kernel
-        proposal = GaussPoolingProposal(
-            encoder=PoolingEncoder(
-                tokenizer=TransitionTokenizer(
-                    obs_dim=ssm.obs_dim,
-                    design_dim=ssm.design_dim,
-                ),
-                hidden_dim=args.proposal_encoder_hidden,
-                pooling_dim=args.proposal_encoder_pooling,
-                rngs=rngs,
+        encoder = PoolingEncoder(
+            tokenizer=TransitionTokenizer(
+                obs_dim=ssm.obs_dim,
+                design_dim=ssm.design_dim,
             ),
+            hidden_dim=args.proposal_encoder_hidden,
+            pooling_dim=args.proposal_encoder_pooling,
+            rngs=rngs,
+        )
+        head = GaussProposalHead(
+            in_dim=encoder.dim,
             hidden_dim=args.proposal_head_hidden,
             param_dim=ssm.param_dim,
             loc=proposal_loc,
             scale=jnp.sqrt(jnp.diag(ssm.prior.cov)),
             rngs=rngs,
         )
+        proposal = PoolingProposal(encoder=encoder, head=head)
         kernel = create_kernel(
             proposal=proposal,
             num_moves=args.num_mcmc_moves,

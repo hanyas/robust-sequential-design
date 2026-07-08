@@ -1,4 +1,4 @@
-"""Prior-predictive pre-training of the learned independence-MH flow proposal for the cartpole BA-MDP."""
+"""Prior-predictive pre-training of the learned independent-MH flow proposal for the cartpole BA-MDP."""
 
 import argparse
 from pathlib import Path
@@ -11,10 +11,11 @@ from jax import random
 import jax.numpy as jnp
 
 from rsed.envs import create_cartpole_ssm
-from rsed.inference import FlowPoolingProposal
+from rsed.inference import FlowProposalHead
 from rsed.inference import PoolingEncoder
+from rsed.inference import PoolingProposal
 from rsed.inference import TransitionTokenizer
-from rsed.inference import pretrain_flow_pooling_proposal
+from rsed.inference import pretrain_parameter_proposal
 from rsed.utils import enable_compilation_cache
 from rsed.utils import load_module_state
 from rsed.utils import save_module_state
@@ -51,13 +52,14 @@ def main():
     rngs = nnx.Rngs(args.seed)
     rng_key = random.PRNGKey(args.seed)
 
-    proposal = FlowPoolingProposal(
-        encoder=PoolingEncoder(
-            tokenizer=TransitionTokenizer(obs_dim=ssm.obs_dim, design_dim=ssm.design_dim),
-            hidden_dim=args.proposal_encoder_hidden,
-            pooling_dim=args.proposal_encoder_pooling,
-            rngs=rngs,
-        ),
+    encoder = PoolingEncoder(
+        tokenizer=TransitionTokenizer(obs_dim=ssm.obs_dim, design_dim=ssm.design_dim),
+        hidden_dim=args.proposal_encoder_hidden,
+        pooling_dim=args.proposal_encoder_pooling,
+        rngs=rngs,
+    )
+    head = FlowProposalHead(
+        in_dim=encoder.dim,
         hidden_dim=args.proposal_context_hidden,
         param_dim=ssm.param_dim,
         loc=ssm.prior.log_mean,
@@ -69,6 +71,7 @@ def main():
         log_scale_clip=args.proposal_flow_log_scale_clip,
         rngs=rngs,
     )
+    proposal = PoolingProposal(encoder=encoder, head=head)
 
     checkpoint = select_checkpoint(
         args.proposal_checkpoint,
@@ -95,7 +98,7 @@ def main():
         print(f"Pre-train {epoch:3d}/{args.proposal_pretrain_epochs} | loss={float(loss):.3f}")
         save_module_state(output, proposal)
 
-    pretrain_flow_pooling_proposal(
+    pretrain_parameter_proposal(
         rng_key=rng_key,
         proposal=proposal,
         prior=ssm.prior,

@@ -13,12 +13,13 @@ from rsed.bamdp import policy_gradient
 from rsed.bamdp import smc_for_bamdp
 from rsed.envs import create_cartpole_bamdp
 from rsed.envs import create_cartpole_ssm
-from rsed.inference import GaussPoolingProposal
+from rsed.inference import GaussProposalHead
 from rsed.inference import PoolingEncoder
+from rsed.inference import PoolingProposal
 from rsed.inference import TransitionTokenizer
-from rsed.inference import create_learned_independence_kernel
+from rsed.inference import create_learned_independent_kernel
+from rsed.inference import create_log_random_walk_kernel
 from rsed.inference import make_cov_proposal
-from rsed.inference.rwmh import create_log_random_walk_kernel
 from rsed.policy import GaussDecoder
 from rsed.policy import GaussRecurrentPolicy
 from rsed.policy import MultiHeadGaussDecoder
@@ -95,16 +96,17 @@ def main():
             num_moves=args.num_mcmc_moves,
         )
     else:
-        proposal = GaussPoolingProposal(
-            encoder=PoolingEncoder(
-                tokenizer=TransitionTokenizer(
-                    obs_dim=ssm.obs_dim,
-                    design_dim=ssm.design_dim,
-                ),
-                hidden_dim=args.proposal_encoder_hidden,
-                pooling_dim=args.proposal_encoder_pooling,
-                rngs=rngs,
+        encoder = PoolingEncoder(
+            tokenizer=TransitionTokenizer(
+                obs_dim=ssm.obs_dim,
+                design_dim=ssm.design_dim,
             ),
+            hidden_dim=args.proposal_encoder_hidden,
+            pooling_dim=args.proposal_encoder_pooling,
+            rngs=rngs,
+        )
+        head = GaussProposalHead(
+            in_dim=encoder.dim,
             hidden_dim=args.proposal_head_hidden,
             param_dim=ssm.param_dim,
             loc=ssm.prior.log_mean,
@@ -115,6 +117,7 @@ def main():
             max_log_std=args.proposal_max_log_std,
             rngs=rngs,
         )
+        proposal = PoolingProposal(encoder=encoder, head=head)
         # Checkpoints are produced by pretrain_cartpole_gauss_proposal.py.
         checkpoint = select_checkpoint(
             args.proposal_checkpoint,
@@ -131,7 +134,7 @@ def main():
                 "No pre-trained proposal loaded; the untrained proposal starts "
                 "at the prior. Run pretrain_cartpole_gauss_proposal.py to warm-start it."
             )
-        train_kernel = create_learned_independence_kernel(
+        train_kernel = create_learned_independent_kernel(
             proposal=proposal,
             num_moves=args.num_mcmc_moves,
         )
