@@ -1,6 +1,4 @@
-"""
-IBIS on the pendulum model.
-"""
+"""IBIS on the pendulum model."""
 
 from __future__ import annotations
 
@@ -18,9 +16,9 @@ from rsed.inference import resample_smc_belief
 from rsed.inference import systematic_resampling
 from rsed.inference import update_smc_belief
 from rsed.inference.rwmh import create_random_walk_kernel
-from rsed.policy import RecurrentHistoryUniformPolicy
-from rsed.types import BeliefInfo
 from rsed.inference.types import Kernel
+from rsed.policy import UniformRecurrentPolicy
+from rsed.types import BeliefInfo
 from rsed.types import Likelihood
 from rsed.types import Prior
 from rsed.types import SMCBelief
@@ -30,7 +28,7 @@ def generate_trajectory(
     rng_key: Array,
     prior: Prior,
     likelihood: Likelihood,
-    policy: RecurrentHistoryUniformPolicy,
+    policy: UniformRecurrentPolicy,
     init_obs: Array,
     num_time_steps: int,
 ) -> tuple[Array, Array, Array]:
@@ -142,7 +140,7 @@ if __name__ == "__main__":
     init_obs = likelihood.init(random.PRNGKey(0))
     num_time_steps = 50
 
-    policy = RecurrentHistoryUniformPolicy(
+    policy = UniformRecurrentPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )
