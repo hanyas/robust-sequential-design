@@ -1,7 +1,4 @@
-"""
-Risk-sensitive soft actor-critic with a permutation-invariant deep-set
-encoder on the location-finding BA-MDP.
-"""
+"""Risk-sensitive soft actor-critic with a permutation-invariant deep-set encoder on the location-finding BA-MDP."""
 
 import argparse
 
@@ -14,13 +11,14 @@ from jax.scipy.special import logsumexp
 from rsed.bamdp import actor_critic
 from rsed.bamdp import execute_policy
 from rsed.critic import QHead
-from rsed.critic import create_pooled_history_critic_ensemble
+from rsed.critic import create_pooling_critic_ensemble
 from rsed.envs import create_location_bamdp
 from rsed.inference.mala import create_mala_kernel
 from rsed.policy import MLP
+from rsed.policy import GaussPoolingPolicy
 from rsed.policy import MultiHeadGaussDecoder
-from rsed.policy import PooledHistoryEncoder
-from rsed.policy import PooledHistoryGaussPolicy
+from rsed.policy import PairTokenizer
+from rsed.policy import PoolingEncoder
 from rsed.policy import Tanh
 
 
@@ -42,16 +40,16 @@ def main():
     p.add_argument("--batch-size", type=int, default=4096)
     p.add_argument("--max-buffer-size", type=int, default=33_000)
     p.add_argument("--min-buffer-size", type=int, default=3_300)
-    p.add_argument("--num-updates-per-epoch", type=int, default=64)
+    p.add_argument("--num-updates", type=int, default=64)
     p.add_argument("--num-design-samples", type=int, default=32)
 
-    p.add_argument("--policy-lr", type=float, default=1e-4)
-    p.add_argument("--critic-lr", type=float, default=3e-4)
-    p.add_argument("--polyak-lr", type=float, default=0.001)
+    p.add_argument("--policy-learning-rate", type=float, default=1e-4)
+    p.add_argument("--critic-learning-rate", type=float, default=3e-4)
+    p.add_argument("--polyak-learning-rate", type=float, default=0.001)
 
-    p.add_argument("--entropy-lr", type=float, default=3e-4)
-    p.add_argument("--entropy-mult", type=float, default=1.0)
-    p.add_argument("--entropy-decay", type=float, default=1.0 / 2e4)
+    p.add_argument("--entropy-learning-rate", type=float, default=3e-4)
+    p.add_argument("--entropy-init-mult", type=float, default=1.0)
+    p.add_argument("--entropy-decay-rate", type=float, default=1.0 / 2e4)
 
     p.add_argument("--policy-encoder-pooling", type=int, default=64)
     p.add_argument("--policy-encoder-hidden", type=int, nargs="+", default=(128, 128))
@@ -83,12 +81,10 @@ def main():
     rngs = nnx.Rngs(args.seed)
 
     def make_critic_encoder(rngs):
-        return PooledHistoryEncoder(
-            obs_dim=env.obs_dim,
-            design_dim=env.design_dim,
+        return PoolingEncoder(
+            tokenizer=PairTokenizer(obs_dim=env.obs_dim, design_dim=env.design_dim, normalizer=env.normalizer),
             hidden_dim=args.critic_encoder_hidden,
             pooling_dim=args.critic_encoder_pooling,
-            normalizer=env.normalizer,
             rngs=rngs,
         )
 
@@ -102,17 +98,15 @@ def main():
             )
         )
 
-    policy = PooledHistoryGaussPolicy(
-        encoder=PooledHistoryEncoder(
-            obs_dim=env.obs_dim,
-            design_dim=env.design_dim,
+    policy = GaussPoolingPolicy(
+        encoder=PoolingEncoder(
+            tokenizer=PairTokenizer(obs_dim=env.obs_dim, design_dim=env.design_dim, normalizer=env.normalizer),
             hidden_dim=args.policy_encoder_hidden,
             pooling_dim=args.policy_encoder_pooling,
-            normalizer=env.normalizer,
             rngs=rngs,
         ),
         decoder=MultiHeadGaussDecoder(
-            input_dim=args.policy_encoder_pooling,
+            input_dim=args.policy_encoder_pooling + env.obs_dim + env.design_dim,
             hidden_dim=args.policy_head_hidden,
             output_dim=env.design_dim,
             init_log_std=args.policy_init_log_std,
@@ -122,7 +116,7 @@ def main():
         ),
         bijector=Block(Tanh(), ndims=1),
     )
-    critics = create_pooled_history_critic_ensemble(
+    critics = create_pooling_critic_ensemble(
         encoder_factory=make_critic_encoder,
         head_factory=make_critic_head,
         num_heads=args.critic_ensemble_size,
@@ -169,20 +163,20 @@ def main():
         reward_fn=env.reward_fn,
         alpha=args.alpha,
         discount=args.discount,
-        entropy_mult=args.entropy_mult,
+        entropy_init_mult=args.entropy_init_mult,
         num_time_steps=args.num_time_steps,
         num_sim_envs=args.num_sim_envs,
         max_buffer_size=args.max_buffer_size,
         min_buffer_size=args.min_buffer_size,
         num_epochs=args.num_epochs,
-        num_updates_per_epoch=args.num_updates_per_epoch,
+        num_updates=args.num_updates,
         batch_size=args.batch_size,
         num_design_samples=args.num_design_samples,
-        policy_lr=args.policy_lr,
-        critic_lr=args.critic_lr,
-        polyak_lr=args.polyak_lr,
-        entropy_lr=args.entropy_lr if args.entropy_lr > 0.0 else None,
-        entropy_decay=args.entropy_decay,
+        policy_learning_rate=args.policy_learning_rate,
+        critic_learning_rate=args.critic_learning_rate,
+        polyak_learning_rate=args.polyak_learning_rate,
+        entropy_learning_rate=args.entropy_learning_rate if args.entropy_learning_rate > 0.0 else None,
+        entropy_decay_rate=args.entropy_decay_rate,
         callback=callback,
     )
     print("\nTraining complete.")

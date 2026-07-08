@@ -1,6 +1,4 @@
-"""
-Risk-sensitive soft actor-critic on the pendulum MDP.
-"""
+"""Risk-sensitive soft actor-critic on the pendulum MDP."""
 
 import argparse
 
@@ -12,14 +10,14 @@ from jax.scipy.special import logsumexp
 import matplotlib.pyplot as plt
 
 from rsed.critic import QHead
-from rsed.critic import create_recurrent_history_critic_ensemble
+from rsed.critic import create_recurrent_critic_ensemble
 from rsed.envs import create_pendulum_mdp
 from rsed.mdp import actor_critic
 from rsed.mdp import execute_policy
 from rsed.policy import MLP
-from rsed.policy import GruHistoryEncoder
+from rsed.policy import GaussRecurrentPolicy
 from rsed.policy import MultiHeadGaussDecoder
-from rsed.policy import RecurrentHistoryGaussPolicy
+from rsed.policy import RecurrentEncoder
 from rsed.policy import Tanh
 
 
@@ -59,18 +57,18 @@ def main():
 
     p.add_argument("--num-epochs", type=int, default=100)
     p.add_argument("--batch-size", type=int, default=64)
-    p.add_argument("--num-updates-per-epoch", type=int, default=512)
+    p.add_argument("--num-updates", type=int, default=512)
     p.add_argument("--max-buffer-size", type=int, default=10_000)
     p.add_argument("--min-buffer-size", type=int, default=1000)
     p.add_argument("--num-design-samples", type=int, default=16)
 
-    p.add_argument("--policy-lr", type=float, default=1e-4)
-    p.add_argument("--critic-lr", type=float, default=3e-4)
-    p.add_argument("--polyak-lr", type=float, default=0.001)
+    p.add_argument("--policy-learning-rate", type=float, default=1e-4)
+    p.add_argument("--critic-learning-rate", type=float, default=3e-4)
+    p.add_argument("--polyak-learning-rate", type=float, default=0.001)
 
-    p.add_argument("--entropy-lr", type=float, default=0.0)
-    p.add_argument("--entropy-mult", type=float, default=0.2)
-    p.add_argument("--entropy-decay", type=float, default=0.0)
+    p.add_argument("--entropy-learning-rate", type=float, default=0.0)
+    p.add_argument("--entropy-init-mult", type=float, default=0.2)
+    p.add_argument("--entropy-decay-rate", type=float, default=0.0)
 
     p.add_argument("--policy-encoder-hidden", type=int, nargs="+", default=(256, 256))
     p.add_argument("--policy-encoder-cells", type=int, nargs="+", default=(64, 64))
@@ -95,10 +93,11 @@ def main():
 
     TRUE_THETA = jnp.array([14.7, 0.0, 3.0])
     mdp = create_pendulum_mdp(theta=TRUE_THETA)
+
     rngs = nnx.Rngs(args.seed)
 
     def make_critic_encoder(rngs):
-        return GruHistoryEncoder(
+        return RecurrentEncoder(
             obs_dim=mdp.obs_dim,
             design_dim=mdp.design_dim,
             hidden_dim=args.critic_encoder_hidden,
@@ -116,26 +115,28 @@ def main():
             )
         )
 
-    policy = RecurrentHistoryGaussPolicy(
-        encoder=GruHistoryEncoder(
-            obs_dim=mdp.obs_dim,
-            design_dim=mdp.design_dim,
-            hidden_dim=args.policy_encoder_hidden,
-            cell_dim=args.policy_encoder_cells,
-            rngs=rngs,
-        ),
-        decoder=MultiHeadGaussDecoder(
-            input_dim=args.policy_encoder_cells[-1],
-            hidden_dim=args.policy_head_hidden,
-            output_dim=mdp.design_dim,
-            init_log_std=args.policy_init_log_std,
-            min_log_std=args.policy_min_log_std,
-            max_log_std=args.policy_max_log_std,
-            rngs=rngs,
-        ),
+    encoder = RecurrentEncoder(
+        obs_dim=mdp.obs_dim,
+        design_dim=mdp.design_dim,
+        hidden_dim=args.policy_encoder_hidden,
+        cell_dim=args.policy_encoder_cells,
+        rngs=rngs,
+    )
+    decoder = MultiHeadGaussDecoder(
+        input_dim=args.policy_encoder_cells[-1],
+        hidden_dim=args.policy_head_hidden,
+        output_dim=mdp.design_dim,
+        init_log_std=args.policy_init_log_std,
+        min_log_std=args.policy_min_log_std,
+        max_log_std=args.policy_max_log_std,
+        rngs=rngs,
+    )
+    policy = GaussRecurrentPolicy(
+        encoder=encoder,
+        decoder=decoder,
         bijector=Block(Tanh(), ndims=1),
     )
-    critics = create_recurrent_history_critic_ensemble(
+    critics = create_recurrent_critic_ensemble(
         encoder_factory=make_critic_encoder,
         head_factory=make_critic_head,
         num_heads=args.critic_ensemble_size,
@@ -180,7 +181,7 @@ def main():
         reward_fn=mdp.reward_fn,
         risk_param=args.risk_param,
         discount=args.discount,
-        entropy_mult=args.entropy_mult,
+        entropy_init_mult=args.entropy_init_mult,
         num_time_steps=args.num_time_steps,
         num_sim_envs=args.num_sim_envs,
         max_buffer_size=args.max_buffer_size,
@@ -188,14 +189,14 @@ def main():
         window_length=args.window_length,
         burn_in_length=args.burn_in_length,
         num_epochs=args.num_epochs,
-        num_updates_per_epoch=args.num_updates_per_epoch,
+        num_updates=args.num_updates,
         batch_size=args.batch_size,
         num_design_samples=args.num_design_samples,
-        policy_lr=args.policy_lr,
-        critic_lr=args.critic_lr,
-        polyak_lr=args.polyak_lr,
-        entropy_lr=args.entropy_lr if args.entropy_lr > 0.0 else None,
-        entropy_decay=args.entropy_decay,
+        policy_learning_rate=args.policy_learning_rate,
+        critic_learning_rate=args.critic_learning_rate,
+        polyak_learning_rate=args.polyak_learning_rate,
+        entropy_learning_rate=args.entropy_learning_rate if args.entropy_learning_rate > 0.0 else None,
+        entropy_decay_rate=args.entropy_decay_rate,
         callback=callback,
     )
     print("\nTraining complete.")
