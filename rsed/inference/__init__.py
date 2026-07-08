@@ -1,5 +1,4 @@
 from rsed.arch import PoolingEncoder
-from rsed.tokenizer import TransitionTokenizer
 from rsed.proposals import FlowProposalHead
 from rsed.proposals import GaussProposalHead
 from rsed.proposals import ParameterProposal
@@ -9,6 +8,7 @@ from rsed.proposals import make_iso_proposal
 from rsed.proposals import pretrain_parameter_proposal
 from rsed.proposals import train_independent_parameter_proposal
 from rsed.proposals import train_random_walk_parameter_proposal
+from rsed.tokenizer import TransitionTokenizer
 from rsed.types import BeliefInfo
 from rsed.types import Cache
 from rsed.types import HistoryInfo

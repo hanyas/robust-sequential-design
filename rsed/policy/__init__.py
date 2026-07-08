@@ -1,7 +1,5 @@
 from rsed.arch import MLP
-from rsed.tokenizer import BeliefTokenizer
 from rsed.arch import MomentsEncoder
-from rsed.tokenizer import PairTokenizer
 from rsed.arch import PoolingEncoder
 from rsed.arch import RecurrentEncoder
 from rsed.arch import SetEncoder
@@ -19,6 +17,8 @@ from rsed.policy.pooling import train_gauss_pooling_policy
 from rsed.policy.recurrent import GaussRecurrentPolicy
 from rsed.policy.recurrent import UniformRecurrentPolicy
 from rsed.policy.recurrent import train_gauss_recurrent_policy
+from rsed.tokenizer import BeliefTokenizer
+from rsed.tokenizer import PairTokenizer
 
 __all__ = [
     "GaussSetPolicy",
