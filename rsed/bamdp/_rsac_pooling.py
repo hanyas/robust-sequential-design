@@ -1,4 +1,4 @@
-"""Risk-sensitive soft policy-critic on the BA-MDP, pooled-history variant."""
+"""Risk-sensitive soft policy-critic on the BA-MDP, pooling-history variant."""
 
 from __future__ import annotations
 
@@ -290,7 +290,7 @@ def compute_td_targets(
     *,
     discount: float,
     risk_param: float,
-    entropy_mult: Array,
+    entropy_init_mult: Array,
     num_design_samples: int,
 ) -> Array:
     """Risk-sensitive TD values in ``T_eta``-space, per transition.
@@ -308,7 +308,7 @@ def compute_td_targets(
             Reward discount.
         risk_param: float
             Risk parameter.
-        entropy_mult: Array
+        entropy_init_mult: Array
             SAC entropy coefficient (scalar).
         num_design_samples: int
             Number of design samples per state for the risk-sensitive
@@ -334,7 +334,7 @@ def compute_td_targets(
     q_all_next = targets.evaluate_ensemble_batched(hidden=h_target_next, designs=design_next)
     q_min_next = jnp.min(q_all_next, axis=0)
 
-    Y_next = q_min_next - entropy_mult * log_prob_next
+    Y_next = q_min_next - entropy_init_mult * log_prob_next
     V_next = soft_value(Y_next, risk_param)
 
     td = batch.reward + discount * (1.0 - batch.terminal) * V_next
@@ -377,7 +377,7 @@ def policy_loss(
     critics: PoolingCriticEnsemble,
     *,
     risk_param: float,
-    entropy_mult: Array,
+    entropy_init_mult: Array,
     num_design_samples: int,
 ) -> tuple[Array, Array]:
     """Risk-sensitive SAC policy loss, evaluated at fresh policy samples.
@@ -395,7 +395,7 @@ def policy_loss(
             ``value_and_grad``).
         risk_param: float
             Risk parameter.
-        entropy_mult: Array
+        entropy_init_mult: Array
             SAC entropy coefficient (scalar).
         num_design_samples: int
             Number of design samples per state (M).
@@ -414,7 +414,7 @@ def policy_loss(
     q_all = critics.evaluate_ensemble_batched(hidden=h_crit, designs=design_curr)
     q_min = jnp.min(q_all, axis=0)
 
-    Y = q_min - entropy_mult * log_prob_curr
+    Y = q_min - entropy_init_mult * log_prob_curr
     loss = -jnp.mean(exp_transform(Y, risk_param))
     return loss, jnp.mean(log_prob_curr)
 
@@ -467,7 +467,7 @@ def update_policy(
     critics: PoolingCriticEnsemble,
     *,
     risk_param: float,
-    entropy_mult: Array,
+    entropy_init_mult: Array,
     num_design_samples: int,
 ) -> tuple[Array, Array]:
     """One policy gradient step using the post-update critic.
@@ -485,7 +485,7 @@ def update_policy(
             Online critic ensemble (held constant in this update).
         risk_param: float
             Risk parameter.
-        entropy_mult: Array
+        entropy_init_mult: Array
             SAC entropy coefficient (scalar).
         num_design_samples: int
             Number of design samples per state (M).
@@ -504,7 +504,7 @@ def update_policy(
             policy=_policy,
             critics=_critics,
             risk_param=risk_param,
-            entropy_mult=entropy_mult,
+            entropy_init_mult=entropy_init_mult,
             num_design_samples=num_design_samples,
         )
 
@@ -523,7 +523,7 @@ def actor_critic(
     *,
     alpha: float,
     discount: float = 0.99,
-    entropy_mult: float = 1.0,
+    entropy_init_mult: float = 1.0,
     num_time_steps: int,
     num_sim_envs: int,
     max_buffer_size: int,
@@ -531,14 +531,14 @@ def actor_critic(
     window_length: int = 0,
     burn_in_length: int = 0,
     num_epochs: int,
-    num_updates_per_epoch: int,
+    num_updates: int,
     batch_size: int,
     num_design_samples: int,
-    policy_lr: float = 3e-4,
-    critic_lr: float = 3e-4,
-    polyak_lr: float = 0.005,
-    entropy_lr: float | None = 3e-4,
-    entropy_decay: float = 0.0,
+    policy_learning_rate: float = 3e-4,
+    critic_learning_rate: float = 3e-4,
+    polyak_learning_rate: float = 0.005,
+    entropy_learning_rate: float | None = 3e-4,
+    entropy_decay_rate: float = 0.0,
     callback: Callable | None = None,
 ) -> GaussPoolingPolicy:
     """Risk-sensitive SAC training loop on the BA-MDP, pooled variant.
@@ -552,15 +552,15 @@ def actor_critic(
 
     risk_param = (alpha - 1.0) / alpha
 
-    policy_opt = nnx.Optimizer(policy, optax.adam(policy_lr), wrt=nnx.Param)
-    critic_opt = nnx.Optimizer(critics, optax.adam(critic_lr), wrt=nnx.Param)
+    policy_opt = nnx.Optimizer(policy, optax.adam(policy_learning_rate), wrt=nnx.Param)
+    critic_opt = nnx.Optimizer(critics, optax.adam(critic_learning_rate), wrt=nnx.Param)
 
     obs_dim = dynamics.obs_dim
     design_dim = dynamics.design_dim
 
-    entropy_mult, entropy_target, entropy_opt = init_entropy_state(
-        init_value=entropy_mult,
-        entropy_lr=entropy_lr,
+    entropy_init_mult, entropy_target, entropy_opt = init_entropy_state(
+        init_value=entropy_init_mult,
+        entropy_learning_rate=entropy_learning_rate,
         design_dim=design_dim,
     )
 
@@ -605,7 +605,7 @@ def actor_critic(
         flat = jax.tree.map(lambda x: x.reshape(-1, *x.shape[2:]), transitions)
         buffer.push(flat)
 
-        for _ in range(num_updates_per_epoch):
+        for _ in range(num_updates):
             rng_key, target_key, policy_key = random.split(rng_key, 3)
             batch = buffer.sample(batch_size, np_rng)
             values = compute_td_targets(
@@ -615,7 +615,7 @@ def actor_critic(
                 targets=targets,
                 discount=discount,
                 risk_param=risk_param,
-                entropy_mult=entropy_mult.value,
+                entropy_init_mult=entropy_init_mult.value,
                 num_design_samples=num_design_samples,
             )
             update_critic(
@@ -632,20 +632,20 @@ def actor_critic(
                 critics=critics,
                 policy_opt=policy_opt,
                 risk_param=risk_param,
-                entropy_mult=entropy_mult.value,
+                entropy_init_mult=entropy_init_mult.value,
                 num_design_samples=num_design_samples,
             )
             if entropy_opt is not None:
                 update_entropy(
-                    entropy_mult=entropy_mult,
+                    entropy_init_mult=entropy_init_mult,
                     entropy_opt=entropy_opt,
                     entropy_target=entropy_target,
                     log_prob=log_prob,
                 )
-            update_target(targets, critics, polyak_lr)
+            update_target(targets, critics, polyak_learning_rate)
 
         if entropy_opt is not None:
-            entropy_target -= entropy_decay
+            entropy_target -= entropy_decay_rate
 
     if callback is not None:
         callback(num_epochs)

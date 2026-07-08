@@ -7,7 +7,7 @@ from typing import Callable
 from jax import Array
 
 from rsed.bamdp import _rsac_belief
-from rsed.bamdp import _rsac_pooled
+from rsed.bamdp import _rsac_pooling
 from rsed.bamdp import _rsac_recurrent
 from rsed.critic import Critic
 from rsed.critic import PoolingCriticEnsemble
@@ -42,7 +42,7 @@ def _route(policy, critics):
     if isinstance(policy, GaussPoolingPolicy):
         if critics is not None and not isinstance(critics, PoolingCriticEnsemble):
             raise TypeError("GaussPoolingPolicy requires a PoolingCriticEnsemble; " f"got {type(critics).__name__}.")
-        return _rsac_pooled
+        return _rsac_pooling
     if isinstance(policy, GaussRecurrentPolicy):
         if critics is not None and not isinstance(critics, RecurrentCriticEnsemble):
             raise TypeError(
@@ -65,7 +65,7 @@ def actor_critic(
     *,
     alpha: float,
     discount: float = 0.99,
-    entropy_mult: float = 1.0,
+    entropy_init_mult: float = 1.0,
     num_time_steps: int,
     num_sim_envs: int,
     max_buffer_size: int,
@@ -73,14 +73,14 @@ def actor_critic(
     window_length: int = 0,
     burn_in_length: int = 0,
     num_epochs: int,
-    num_updates_per_epoch: int,
+    num_updates: int,
     batch_size: int,
     num_design_samples: int,
-    policy_lr: float = 3e-4,
-    critic_lr: float = 3e-4,
-    polyak_lr: float = 0.005,
-    entropy_lr: float | None = 3e-4,
-    entropy_decay: float = 0.0,
+    policy_learning_rate: float = 3e-4,
+    critic_learning_rate: float = 3e-4,
+    polyak_learning_rate: float = 0.005,
+    entropy_learning_rate: float | None = 3e-4,
+    entropy_decay_rate: float = 0.0,
     callback: Callable | None = None,
 ) -> Policy:
     """Train a BA-MDP risk-sensitive SAC policy.
@@ -108,9 +108,9 @@ def actor_critic(
             ``risk_param = (alpha - 1) / alpha``.
         discount: float
             Reward discount factor gamma.
-        entropy_mult: float
+        entropy_init_mult: float
             Initial value of the SAC entropy multiplier. With
-            ``entropy_lr=None`` this is also the fixed value used
+            ``entropy_learning_rate=None`` this is also the fixed value used
             throughout training.
         num_time_steps: int
             Episode horizon ``T``.
@@ -131,7 +131,7 @@ def actor_critic(
             Recurrent variant only.
         num_epochs: int
             Number of training epochs.
-        num_updates_per_epoch: int
+        num_updates: int
             Gradient updates per epoch.
         batch_size: int
             Samples per gradient step: episode windows for the recurrent
@@ -139,19 +139,19 @@ def actor_critic(
         num_design_samples: int
             Designs drawn per state in the V-estimate and policy loss
             (M).
-        policy_lr: float
+        policy_learning_rate: float
             Adam learning rate for the policy.
-        critic_lr: float
+        critic_learning_rate: float
             Adam learning rate for the critic ensemble.
-        polyak_lr: float
+        polyak_learning_rate: float
             Target-network soft-update step.
-        entropy_lr: float | None
+        entropy_learning_rate: float | None
             Adam learning rate for the SAC v2 dual update on
-            ``log entropy_mult``. ``None`` keeps the multiplier fixed at
-            ``entropy_mult``.
-        entropy_decay: float
+            ``log entropy_init_mult``. ``None`` keeps the multiplier fixed at
+            ``entropy_init_mult``.
+        entropy_decay_rate: float
             Per-epoch decrement applied to ``entropy_target``. Only takes
-            effect when ``entropy_lr`` is set.
+            effect when ``entropy_learning_rate`` is set.
         callback: Callable | None
             ``fn(epoch)`` called at the start of every training epoch and
             once more after the final epoch.
@@ -171,7 +171,7 @@ def actor_critic(
         reward_fn=reward_fn,
         alpha=alpha,
         discount=discount,
-        entropy_mult=entropy_mult,
+        entropy_init_mult=entropy_init_mult,
         num_time_steps=num_time_steps,
         num_sim_envs=num_sim_envs,
         max_buffer_size=max_buffer_size,
@@ -179,14 +179,14 @@ def actor_critic(
         window_length=window_length,
         burn_in_length=burn_in_length,
         num_epochs=num_epochs,
-        num_updates_per_epoch=num_updates_per_epoch,
+        num_updates=num_updates,
         batch_size=batch_size,
         num_design_samples=num_design_samples,
-        policy_lr=policy_lr,
-        critic_lr=critic_lr,
-        polyak_lr=polyak_lr,
-        entropy_lr=entropy_lr,
-        entropy_decay=entropy_decay,
+        policy_learning_rate=policy_learning_rate,
+        critic_learning_rate=critic_learning_rate,
+        polyak_learning_rate=polyak_learning_rate,
+        entropy_learning_rate=entropy_learning_rate,
+        entropy_decay_rate=entropy_decay_rate,
         callback=callback,
     )
 

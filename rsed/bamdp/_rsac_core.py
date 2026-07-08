@@ -86,19 +86,19 @@ def masked_mean(x: Array, mask: Array) -> Array:
 
 def init_entropy_state(
     init_value: float,
-    entropy_lr: float | None,
+    entropy_learning_rate: float | None,
     design_dim: int,
 ) -> tuple[EntropyMult, Array, nnx.Optimizer | None]:
-    """Build the SAC v2 entropy-multiplier state shared by all variants.
+    """Build the SAC v2 entropy-init-multiplier state shared by all variants.
 
     Args:
         init_value: float
             Initial value of the entropy multiplier. With
-            ``entropy_lr=None`` this is also the fixed value used
+            ``entropy_learning_rate=None`` this is also the fixed value used
             throughout training.
-        entropy_lr: float | None
+        entropy_learning_rate: float | None
             Adam learning rate for the dual update on
-            ``log entropy_mult``. ``None`` keeps the multiplier fixed.
+            ``log entropy_init_mult``. ``None`` keeps the multiplier fixed.
         design_dim: int
             Design dimensionality; the entropy target is initialised to
             ``-design_dim``.
@@ -109,21 +109,21 @@ def init_entropy_state(
             and the dual optimizer (``None`` when the multiplier is
             fixed).
     """
-    entropy_mult = EntropyMult(init_value=init_value)
+    entropy_init_mult = EntropyMult(init_value=init_value)
     entropy_target = jnp.asarray(-design_dim, jnp.float32)
-    entropy_opt = nnx.Optimizer(entropy_mult, optax.adam(entropy_lr), wrt=nnx.Param) if entropy_lr is not None else None
-    return entropy_mult, entropy_target, entropy_opt
+    entropy_opt = nnx.Optimizer(entropy_init_mult, optax.adam(entropy_learning_rate), wrt=nnx.Param) if entropy_learning_rate is not None else None
+    return entropy_init_mult, entropy_target, entropy_opt
 
 
 def entropy_loss(
-    entropy_mult: EntropyMult,
+    entropy_init_mult: EntropyMult,
     entropy_target: Array,
     log_prob: Array,
 ) -> Array:
     """SAC v2 dual loss for the entropy multiplier (rlkit form).
 
     Args:
-        entropy_mult: EntropyMult
+        entropy_init_mult: EntropyMult
             Entropy-multiplier module holding ``log_value``.
         entropy_target: Array
             Target design log-probability (scalar).
@@ -134,23 +134,23 @@ def entropy_loss(
         Array
             Scalar dual loss.
     """
-    return -entropy_mult.log_value.value * jax.lax.stop_gradient(log_prob + entropy_target)
+    return -entropy_init_mult.log_value.value * jax.lax.stop_gradient(log_prob + entropy_target)
 
 
 @nnx.jit
 def update_entropy(
-    entropy_mult: EntropyMult,
+    entropy_init_mult: EntropyMult,
     entropy_opt: nnx.Optimizer,
     entropy_target: Array,
     log_prob: Array,
 ) -> Array:
-    """One Adam step on ``log entropy_mult`` against the SAC v2 dual loss.
+    """One Adam step on ``log entropy_init_mult`` against the SAC v2 dual loss.
 
     Args:
-        entropy_mult: EntropyMult
+        entropy_init_mult: EntropyMult
             Entropy-multiplier module, mutated in place.
         entropy_opt: nnx.Optimizer
-            Optimizer wrapping ``entropy_mult``.
+            Optimizer wrapping ``entropy_init_mult``.
         entropy_target: Array
             Target design log-probability (scalar).
         log_prob: Array
@@ -163,21 +163,21 @@ def update_entropy(
 
     def _loss(m):
         return entropy_loss(
-            entropy_mult=m,
+            entropy_init_mult=m,
             entropy_target=entropy_target,
             log_prob=log_prob,
         )
 
-    loss, grads = nnx.value_and_grad(_loss)(entropy_mult)
-    entropy_opt.update(entropy_mult, grads)
+    loss, grads = nnx.value_and_grad(_loss)(entropy_init_mult)
+    entropy_opt.update(entropy_init_mult, grads)
     return loss
 
 
-@partial(nnx.jit, static_argnames=("polyak_lr",))
+@partial(nnx.jit, static_argnames=("polyak_learning_rate",))
 def update_target(
     targets: nnx.Module,
     critics: nnx.Module,
-    polyak_lr: float,
+    polyak_learning_rate: float,
 ) -> None:
     """In-place Polyak averaging of the target critic.
 
@@ -186,13 +186,13 @@ def update_target(
             Target ensemble, mutated in place.
         critics: nnx.Module
             Online ensemble providing the new parameter values.
-        polyak_lr: float
+        polyak_learning_rate: float
             Soft-update step.
     """
     t_params = nnx.state(targets, nnx.Param)
     o_params = nnx.state(critics, nnx.Param)
     new_params = jax.tree.map(
-        lambda o, t: polyak_lr * o + (1.0 - polyak_lr) * t,
+        lambda o, t: polyak_learning_rate * o + (1.0 - polyak_learning_rate) * t,
         o_params,
         t_params,
     )
