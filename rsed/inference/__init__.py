@@ -1,17 +1,17 @@
 from rsed.arch import PoolingEncoder
-from rsed.arch import TransitionTokenizer
+from rsed.tokenizer import TransitionTokenizer
 from rsed.proposals import FlowPoolingProposal
 from rsed.proposals import GaussPoolingProposal
-from rsed.proposals import HistoryProposal
+from rsed.proposals import ParameterProposal
 from rsed.proposals import make_cov_proposal
 from rsed.proposals import make_iso_proposal
 from rsed.proposals import pretrain_flow_pooling_proposal
 from rsed.proposals import pretrain_gauss_pooling_proposal
-from rsed.proposals import pretrain_history_proposal
+from rsed.proposals import pretrain_parameter_proposal
 from rsed.proposals import train_flow_pooling_proposal
 from rsed.proposals import train_gauss_pooling_proposal
 from rsed.proposals import train_gauss_pooling_step
-from rsed.proposals import train_history_proposal
+from rsed.proposals import train_parameter_proposal
 from rsed.types import BeliefInfo
 from rsed.types import Cache
 from rsed.types import HistoryInfo
@@ -54,7 +54,7 @@ __all__ = [
     "Cache",
     "FlowPoolingProposal",
     "GaussPoolingProposal",
-    "HistoryProposal",
+    "ParameterProposal",
     "Kernel",
     "LearnedIndependenceKernel",
     "LearnedRandomWalkKernel",
@@ -84,14 +84,14 @@ __all__ = [
     "normalize_log_weights",
     "pretrain_flow_pooling_proposal",
     "pretrain_gauss_pooling_proposal",
-    "pretrain_history_proposal",
+    "pretrain_parameter_proposal",
     "prepend_tree",
     "resample_smc_belief",
     "systematic_resampling",
     "train_flow_pooling_proposal",
     "train_gauss_pooling_proposal",
     "train_gauss_pooling_step",
-    "train_history_proposal",
+    "train_parameter_proposal",
     "update_kalman_belief",
     "update_smc_belief",
     "weighted_mean",

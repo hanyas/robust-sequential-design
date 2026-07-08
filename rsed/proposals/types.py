@@ -7,7 +7,7 @@ from typing import Protocol
 from jax import Array
 
 
-class HistoryProposal(Protocol):
+class ParameterProposal(Protocol):
     """Minimal API for history-conditioned proposals."""
 
     def log_prob(

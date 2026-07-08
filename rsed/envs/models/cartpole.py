@@ -23,11 +23,7 @@ _DESIGN_SCALE = 5.0
 
 
 class LogNormalPrior(NamedTuple):
-    r"""Log-normal prior $\theta = \exp(z)$ with $z \sim \mathcal{N}(\mu, \Sigma)$.
-
-    ``log_mean`` and ``log_cov`` parameterise the underlying Gaussian over
-    $\log \theta$, so $\theta$ takes strictly positive values.
-    """
+    r"""Log-normal prior $\theta = \exp(z)$ with $z \sim \mathcal{N}(\mu, \Sigma)$."""
 
     log_mean: Array
     log_cov: Array
@@ -234,9 +230,6 @@ _DEFAULT_LOG_PRIOR_COV = jnp.diag(jnp.array([0.1, 0.1, 0.1]) ** 2)
 def create_cartpole_ssm():
     """Cartpole state-space model with the default log-normal prior.
 
-    The parameters are positive-constrained; pair with the log-space
-    rejuvenation kernel (``create_log_random_walk_kernel``).
-
     Returns:
         SSM
             Likelihood and prior bundled for inference-only use.
@@ -259,9 +252,6 @@ def create_cartpole_bamdp(
     resample_fn: Callable = systematic_resampling,
 ):
     """Cartpole BA-MDP with an SMC belief and robust info-gain reward.
-
-    The log-normal prior keeps the parameters positive; pair with the
-    log-space rejuvenation kernel (``create_log_random_walk_kernel``).
 
     Args:
         kernel: Kernel

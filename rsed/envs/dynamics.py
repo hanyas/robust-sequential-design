@@ -30,12 +30,7 @@ from rsed.types import SMCBelief
 
 
 class ParametricDynamics(NamedTuple):
-    r"""Transition obtained by fixing $\theta$ in a :class:`Likelihood`.
-
-    Implements the :class:`rsed.types.Dynamics` protocol: ``sample`` and
-    ``log_prob`` over $(x_t, \xi_t) \mapsto x_{t+1}$, with the parameter
-    bound at construction time.
-    """
+    r"""Transition obtained by fixing $\theta$ in a :class:`Likelihood`."""
 
     likelihood: Likelihood
     theta: Array
@@ -78,22 +73,7 @@ def _smc_unflatten(aux, children):
 
 
 class SMCBeliefDynamics(NamedTuple):
-    r"""Belief-conditioned transition with $\alpha$-tilted posterior sampling.
-
-    Implements :class:`rsed.types.BeliefDynamics`. Holds the likelihood,
-    the prior used to initialise the SMC belief, the refresh kernel, and
-    the resampling configuration. The robustness parameter $\alpha$ is
-    **not** stored on the object: it is supplied by the caller at every
-    method invocation so the same dynamics can be reused across
-    robustness levels.
-
-    The kernel travels in the pytree *children* (see ``_smc_flatten``),
-    not in the static aux data, so kernels carrying trainable parameter
-    state (:class:`rsed.inference.LearnedIndependenceKernel`)
-    enter jitted sweeps as traced data rather than being baked into the
-    compiled trace as stale constants. Every kernel class must therefore
-    be registered as a pytree.
-    """
+    r"""Belief-conditioned transition with $\alpha$-tilted posterior sampling."""
 
     prior: Prior
     likelihood: Likelihood

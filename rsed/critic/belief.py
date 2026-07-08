@@ -1,6 +1,4 @@
-"""
-NNX belief- and observation-conditioned Q-critic ensemble.
-"""
+"""NNX belief- and observation-conditioned Q-critic ensemble."""
 
 from __future__ import annotations
 
@@ -17,13 +15,7 @@ from rsed.types import SMCBelief
 
 
 class SetCriticEnsemble(nnx.Module):
-    """Shared ``SetEncoder`` with an ensemble-axis ``QHead``.
-
-    At each step the encoder summarises the particle cloud, and the
-    summary is concatenated with the current observation to form the
-    hidden state. ``alpha`` mirrors ``GaussSetPolicy.alpha`` so the
-    encoder sees the same risk-tilted weights as the policy.
-    """
+    """Shared ``SetEncoder`` with an ensemble-axis ``QHead``."""
 
     def __init__(
         self,

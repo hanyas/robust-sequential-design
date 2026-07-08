@@ -1,7 +1,4 @@
-"""
-Score climbing for fully-observed MDPs: SMC E-step and policy-gradient
-M-step on the tempered path measure.
-"""
+"""Score climbing for fully-observed MDPs: SMC E-step and policy-gradient M-step on the tempered path measure."""
 
 from __future__ import annotations
 
@@ -40,9 +37,6 @@ def score_climbing(
     callback: Callable | None = None,
 ) -> GaussRecurrentPolicy:
     """Score-climbing loop: alternate SMC (E) and policy gradient (M).
-
-    The policy is mutated in place by the M-step updates; the same module is
-    returned for convenience.
 
     Args:
         rng_key: Array

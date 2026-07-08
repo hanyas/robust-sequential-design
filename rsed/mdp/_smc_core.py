@@ -1,6 +1,4 @@
-"""
-SMC-based trajectory sampling for MDP control.
-"""
+"""SMC-based trajectory sampling for MDP control."""
 
 from __future__ import annotations
 

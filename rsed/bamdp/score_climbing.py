@@ -1,7 +1,4 @@
-"""
-Score climbing for the BA-MDP: nested-SMC E-step and policy-gradient
-M-step on the twisted path measure.
-"""
+"""Score climbing for the BA-MDP: nested-SMC E-step and policy-gradient M-step on the twisted path measure."""
 
 from __future__ import annotations
 
@@ -43,23 +40,6 @@ def flatten_belief_triples(
 ) -> tuple[Array, Array, SMCBelief]:
     r"""Align and flatten per-step (belief, observation, design) triples.
 
-    ``backward_tracing`` returns a ``Particles`` cloud of shape
-    ``(T+1, N, ...)`` (with ``designs[0]`` a zero placeholder from the SMC
-    initialisation and ``observations[T]`` the post-final observation) and a
-    ``SMCBelief`` of shape ``(T, N, ...)``. The decision-time triple at step
-    ``t`` is
-
-    .. code-block::
-
-        traced_beliefs[t]                — pre-decision belief
-        traced_particles.observations[t] — observation seen at decision time
-        traced_particles.designs[t + 1]  — design drawn under the above
-
-    so the aligned arrays are obtained by dropping ``designs[0]`` and
-    ``observations[T]``. This helper performs that alignment and reshapes the
-    leading ``(T, N)`` axes into a single flat ``(T·N,)`` axis suitable for
-    SGD over independent decision triples.
-
     Args:
         traced_particles: Particles
             Backward-traced particle history, leading shape ``(T+1, N, ...)``.
@@ -92,15 +72,6 @@ def flatten_pooled_triples(
 ) -> tuple[Array, Array, Array, Array]:
     r"""Build aligned ``(T * N)`` decision-triple arrays for set-policy training.
 
-    For each ``(n, t)`` decision triple (with ``t`` 1-indexed in ``1..T``), the
-    aligned row contains the trajectory's full observation/design cache, the
-    1-indexed step, and the chosen design at that step. Trajectory data is
-    materialised once per step (``T`` repeats per trajectory) so that every
-    array shares a leading ``T * N`` axis indexable by a single batch slice.
-
-    Triple ordering is row-major over ``(t, n)``: row ``t * N + n`` corresponds
-    to step ``t + 1`` in trajectory ``n``.
-
     Args:
         traced_particles: Particles
             Backward-traced particle history, leading shape ``(T + 1, N, ...)``.
@@ -132,26 +103,6 @@ def flatten_kernel_rows(
     beliefs: SMCBelief,
 ) -> tuple[Array, Array, Array, Array, Array]:
     r"""Build filtering-time (history, tilted-cloud) rows for kernel training.
-
-    Builds the training rows consumed by the kernel ``train_...`` functions from
-    the raw sweep outputs — **not** from backward-traced trajectories.
-    At deployment the kernel fires at step ``t`` on the filtering
-    ensemble: every outer particle alive at that step, uniformly,
-    including lineages that are later resampled away. Traced data would
-    instead follow the smoothing marginals, whose ancestral coalescence
-    starves early-step coverage and never shows the kernel the surprising
-    prefixes that die — exactly where good rejuvenation matters. (The
-    policy M-step keeps traced data: score climbing's M-projection
-    requires samples of the twisted path measure; the kernel fit only
-    has to match its own deployment distribution.)
-
-    Each alive-at-``t`` particle's history prefix is reconstructed by
-    replaying the recorded ancestor indices through the same cache
-    recursion the sweep itself uses, so row ``(t, n)`` pairs the
-    observation/design caches and transition mask ``s < t`` of lineage
-    ``n`` at step ``t`` with ``beliefs[t]`` — the cloud that absorbed
-    exactly those ``t`` observations, in the same step-``t`` particle
-    indexing. Rows are row-major over ``(t, n)`` with ``t`` in ``1..T``.
 
     Args:
         history: History
@@ -228,20 +179,6 @@ def score_climbing(
     callback: Callable | None = None,
 ) -> RecurrentPolicy:
     r"""Score-climbing loop for the BA-MDP: alternate nested SMC (E) and policy gradient (M).
-
-    The policy is mutated in place by the M-step updates; the same module is
-    returned for convenience.
-
-    When ``dynamics`` carries a :class:`rsed.inference.types.TrainableKernel`
-    (e.g. a learned independence-MH proposal), each epoch additionally
-    fits the kernel by amortised weighted maximum likelihood on the
-    E-step's filtering-time tilted clouds (see
-    :func:`flatten_kernel_rows`). The kernel presents its live
-    parameters at every jit boundary, so the next sweep — and any
-    evaluation reusing the same dynamics — sees the updates
-    automatically. The MH correction keeps the tilted target invariant
-    for every value of the kernel parameters, so this only changes
-    mixing, never the posterior. Static kernels pass through untouched.
 
     Args:
         rng_key: Array

@@ -1,8 +1,4 @@
-"""
-Replicate-based diagnostics for the nested SMC sweep: the relative
-variance of the log-evidence estimator and the inference gap it induces
-on the Sibson objective.
-"""
+"""Replicate-based diagnostics for the nested SMC sweep: the relative variance of the log-evidence estimator and the inference gap it induces on the Sibson objective."""
 
 from __future__ import annotations
 
@@ -21,15 +17,6 @@ from rsed.types import BeliefDynamics
 
 def relative_variance_gap(log_evidences: Array) -> Array:
     r"""Inference gap $\frac12 \log(\widehat S_2 / \widehat S_{1,1})$.
-
-    With independent replicates $\widehat{\mathcal Z}^{(k)}$,
-    $\widehat S_2 = \frac1K \sum_k (\widehat{\mathcal Z}^{(k)})^2$
-    estimates the second moment and
-    $\widehat S_{1,1} = \frac{2}{K(K-1)} \sum_{i<j}
-    \widehat{\mathcal Z}^{(i)} \widehat{\mathcal Z}^{(j)}$ the squared
-    mean, so the ratio measures the estimator's relative variance —
-    zero for a perfect sampler, decreasing as inner-move proposals
-    improve. Computed in shifted log-space for stability.
 
     Args:
         log_evidences: Array
@@ -69,12 +56,6 @@ def estimate_inference_gap(
     stochastic: bool = True,
 ) -> dict[str, Array]:
     """Run independent nested-SMC replicates and summarise the log-evidence.
-
-    The primary output is the relative-variance gap from
-    :func:`relative_variance_gap`; the mean and standard deviation of
-    the replicates track the estimator's stability — a move kernel that
-    shifts the mean relative to a baseline kernel signals plug-in bias
-    rather than variance reduction.
 
     Args:
         rng_key: Array

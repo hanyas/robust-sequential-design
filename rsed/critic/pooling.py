@@ -1,6 +1,4 @@
-"""
-NNX permutation-invariant deep-set Q-critic ensemble with a shared history encoder.
-"""
+"""NNX permutation-invariant deep-set Q-critic ensemble with a shared history encoder."""
 
 from __future__ import annotations
 
@@ -15,13 +13,7 @@ from rsed.arch import PoolingEncoder
 
 
 class PoolingCriticEnsemble(nnx.Module):
-    """Shared ``PoolingEncoder`` with an ensemble-axis ``QHead``.
-
-    Mirrors ``RecurrentCriticEnsemble`` but with a permutation-invariant
-    deep-set encoder over completed history pairs. The hidden at decision
-    step ``t`` is the masked sum-pool of pairs ``0..t-1``; pathwise this is
-    a causal cumulative sum.
-    """
+    """Shared ``PoolingEncoder`` with an ensemble-axis ``QHead``."""
 
     def __init__(self, encoder: PoolingEncoder, heads: QHead, num_heads: int):
         """Store the shared encoder and the ensemble-axis head.
@@ -46,10 +38,6 @@ class PoolingCriticEnsemble(nnx.Module):
         mask: Array,
     ) -> Array:
         """Pooled history encoding at a single decision time.
-
-        Mirrors ``GaussPoolingPolicy.encode``: ``mask`` selects which
-        ``(design[k], observation[k+1])`` pairs are valid (1.0) vs padding
-        (0.0).
 
         Args:
             observations: Array
@@ -122,9 +110,6 @@ def create_pooling_critic_ensemble(
     rngs: nnx.Rngs,
 ) -> PoolingCriticEnsemble:
     """Build a shared-encoder set-critic ensemble.
-
-    ``encoder_factory`` is called once; ``head_factory`` is vmapped over
-    ``num_heads`` independently-seeded replicas.
 
     Args:
         encoder_factory: Callable[[nnx.Rngs], PoolingEncoder]

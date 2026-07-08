@@ -1,7 +1,4 @@
-"""
-Sequential importance sampling (IBIS) updates for particle beliefs under
-the alpha-tempered likelihood.
-"""
+"""Sequential importance sampling (IBIS) updates for particle beliefs under the alpha-tempered likelihood."""
 
 from __future__ import annotations
 

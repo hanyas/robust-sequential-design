@@ -1,14 +1,4 @@
-"""
-Risk-sensitive soft policy-critic on the BA-MDP, belief-conditioned variant.
-
-Networks condition on the particle belief directly: the "state" of the
-underlying MDP is ``(belief, observation)`` and networks see one decision
-time at a time, with no history dimension. The replay buffer stores flat
-belief-space transitions. Unlike the pooled / recurrent variants, the
-epoch's gradient updates are interleaved with its env steps (classic
-off-policy SAC cadence): after each of the ``T`` env steps of an epoch,
-``num_updates_per_epoch / T`` updates run on freshly sampled batches.
-"""
+"""Risk-sensitive soft policy-critic on the BA-MDP, belief-conditioned variant."""
 
 from __future__ import annotations
 
@@ -53,10 +43,6 @@ def _step_base(
     stochastic: bool,
 ) -> tuple[BeliefBatch, Array, Array]:
     """Sample a design, advance dynamics, update belief.
-
-    Returns the populated ``BeliefBatch`` for the freshly-taken
-    transition plus the updated ``(obs_cache, design_cache)``. Shared
-    between ``init_episode`` and ``step_episode``.
 
     Args:
         rng_key: Array
@@ -156,10 +142,6 @@ def init_episode(
 ) -> tuple[BeliefBatch, Array, Array, Array]:
     """Initialise a fresh episode and take the first step.
 
-    Returns ``(batch, obs_cache, design_cache, time_idx)`` for the
-    first transition (``time_idx=0``). ``batch.terminal`` is ``1.0``
-    only in the degenerate ``num_time_steps == 1`` case.
-
     Args:
         rng_key: Array
             Random key.
@@ -230,17 +212,6 @@ def step_episode(
     stochastic: bool = True,
 ) -> tuple[BeliefBatch, Array, Array, Array]:
     """Advance one env step, auto-resetting at episode boundaries.
-
-    Branches on ``batch.terminal[0]``: a 0 routes to the in-episode
-    step (rotate ``next -> curr`` and take a new step from the rotated
-    state); a 1 routes to a fresh ``init_episode``. Single source of
-    truth for the episode lifecycle — callers never need to think
-    about boundaries.
-
-    Returns ``(next_batch, next_obs_cache, next_design_cache,
-    next_time_idx)``. Not ``nnx.jit``-decorated so it traces cleanly
-    inside an outer jit or scan; the trainer wraps it with ``nnx.jit``
-    locally inside ``actor_critic``.
 
     Args:
         rng_key: Array
@@ -327,8 +298,6 @@ def execute_policy(
     stochastic: bool = True,
 ) -> dict:
     """Eval-only rollout — ``init_episode`` then ``lax.scan(step_episode)``.
-
-    Same kernel as the trainer; no buffer, no gradient updates.
 
     Args:
         rng_key: Array
@@ -548,10 +517,6 @@ def update_critic(
 ) -> Array:
     """One critic gradient step.
 
-    Takes pre-computed ``values`` (produced by a separately-jit'd
-    ``compute_td_targets`` call) and runs a single Adam step on
-    ``critics``.
-
     Args:
         values: Array
             Pre-computed TD values in ``T_eta``-space, shape ``(B,)``.
@@ -593,11 +558,6 @@ def update_policy(
     num_design_samples: int,
 ) -> tuple[Array, Array]:
     """One policy gradient step using the post-update critic.
-
-    Returns the policy loss alongside ``log_prob_mean``: the mean
-    log-probability of the sampled designs, supplied as an aux output
-    of ``policy_loss`` so the SAC v2 entropy update can consume it
-    without a second forward pass.
 
     Args:
         rng_key: Array
@@ -669,25 +629,6 @@ def actor_critic(
     callback: Callable | None = None,
 ) -> GaussSetPolicy:
     """Risk-sensitive SAC training loop on the BA-MDP, belief variant.
-
-    - Warm-up: step the auto-resetting env kernel (no gradient updates)
-      until the buffer holds at least ``min_buffer_size`` episodes'
-      worth of transitions.
-    - Per epoch: take ``T`` env steps of ``num_sim_envs`` parallel envs,
-      pushing ``num_sim_envs`` transitions per step; after each env step
-      run ``num_updates_per_epoch / T`` SAC updates (target eval ->
-      critic step -> policy step -> entropy step -> polyak step) on
-      freshly sampled batches. ``num_updates_per_epoch`` must therefore
-      be a positive multiple of ``num_time_steps``; the classic SAC
-      cadence of one update per env step corresponds to
-      ``num_updates_per_epoch = num_time_steps``.
-
-    Policy and critics must be pre-constructed by the caller; ``targets``
-    should be an independent copy of ``critics`` (e.g.
-    ``nnx.clone(critics)``).
-
-    See ``rsed.bamdp.actor_critic.actor_critic`` for the shared argument
-    documentation.
 
     Returns:
         GaussSetPolicy

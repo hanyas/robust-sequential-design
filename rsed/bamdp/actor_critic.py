@@ -1,21 +1,4 @@
-"""
-Public entry points for risk-sensitive soft actor-critic on the BA-MDP.
-
-Three interchangeable variants implement the same algorithm and differ
-only in how they represent the BA-MDP state:
-
-- belief (``_rsac_belief``): networks condition on the particle belief
-  ``(b_t, x_t)`` directly.
-- pooled (``_rsac_pooled``): networks condition on a
-  permutation-invariant set encoding of the ``(design, observation)``
-  history.
-- recurrent (``_rsac_recurrent``): networks condition on a GRU encoding
-  of the ``(observation, design)`` history.
-
-The variant is selected from the ``(policy, critics)`` types, so
-switching representation means swapping the networks — the trainer call
-stays the same.
-"""
+"""Public entry points for risk-sensitive soft actor-critic on the BA-MDP."""
 
 from __future__ import annotations
 
@@ -40,9 +23,6 @@ from rsed.types import BeliefDynamics
 
 def _route(policy, critics):
     """Pick the implementation module for a given ``(policy, critics)`` pair.
-
-    For ``execute_policy`` callers may pass ``critics=None``: the critic
-    type isn't used by the rollout, only the policy type is.
 
     Args:
         policy:
@@ -104,16 +84,6 @@ def actor_critic(
     callback: Callable | None = None,
 ) -> Policy:
     """Train a BA-MDP risk-sensitive SAC policy.
-
-    All variants share the same loop shape — warm-up until the buffer is
-    ready, then per epoch: collect ``num_sim_envs`` parallel episodes of
-    ``T`` decisions and take ``num_updates_per_epoch`` SAC updates
-    (target eval -> critic step -> policy step -> entropy step -> polyak
-    step). The belief variant interleaves the epoch's updates with its
-    env steps (classic off-policy SAC cadence) and therefore requires
-    ``num_updates_per_epoch`` to be a positive multiple of
-    ``num_time_steps``; the other variants run all updates after the
-    epoch's rollout.
 
     Args:
         rng_key: Array

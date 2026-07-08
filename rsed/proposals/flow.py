@@ -54,13 +54,7 @@ class _CouplingConditioner(nnx.Module):
 
 
 class _ConditionalCoupling(nnx.Module):
-    """One context-conditioned masked affine-coupling layer.
-
-    Masked coordinates (``mask`` True) pass through unchanged and feed the
-    conditioner; the rest are affine-transformed by the predicted shift and
-    log-scale. The affine map is inlined rather than routed through a
-    per-call ``distrax.MaskedCoupling`` to keep the traced graph small.
-    """
+    """One context-conditioned masked affine-coupling layer."""
 
     def __init__(self, mask: Array, conditioner: _CouplingConditioner):
         self.mask = nnx.data(jnp.asarray(mask, dtype=bool))

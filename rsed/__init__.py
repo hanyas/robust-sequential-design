@@ -1,10 +1,10 @@
-from rsed.arch import BeliefTokenizer
+from rsed.tokenizer import BeliefTokenizer
 from rsed.arch import MomentsEncoder
-from rsed.arch import PairTokenizer
+from rsed.tokenizer import PairTokenizer
 from rsed.arch import PoolingEncoder
 from rsed.arch import RecurrentEncoder
 from rsed.arch import SetEncoder
-from rsed.arch import TransitionTokenizer
+from rsed.tokenizer import TransitionTokenizer
 from rsed.buffer import EpisodeBatch
 from rsed.buffer import EpisodeBuffer
 from rsed.buffer import PooledBatch
@@ -40,7 +40,7 @@ from rsed.envs import quadratic_reward
 from rsed.envs import robust_info_gain_reward
 from rsed.inference import FlowPoolingProposal
 from rsed.inference import GaussPoolingProposal
-from rsed.inference import HistoryProposal
+from rsed.inference import ParameterProposal
 from rsed.inference import Kernel
 from rsed.inference import TrainableKernel
 from rsed.inference import alpha_expectation
@@ -57,12 +57,12 @@ from rsed.inference import nominal_log_weights_from_alpha
 from rsed.inference import prepend_tree
 from rsed.inference import pretrain_flow_pooling_proposal
 from rsed.inference import pretrain_gauss_pooling_proposal
-from rsed.inference import pretrain_history_proposal
+from rsed.inference import pretrain_parameter_proposal
 from rsed.inference import resample_smc_belief
 from rsed.inference import train_flow_pooling_proposal
 from rsed.inference import train_gauss_pooling_proposal
 from rsed.inference import train_gauss_pooling_step
-from rsed.inference import train_history_proposal
+from rsed.inference import train_parameter_proposal
 from rsed.inference import update_kalman_belief
 from rsed.inference import update_smc_belief
 from rsed.policy import GaussDecoder
@@ -146,7 +146,7 @@ __all__ = [
     "Tanh",
     "FlowPoolingProposal",
     "GaussPoolingProposal",
-    "HistoryProposal",
+    "ParameterProposal",
     "Tokenizer",
     "TransitionTokenizer",
     "alpha_expectation",
@@ -173,7 +173,7 @@ __all__ = [
     "prepend_tree",
     "pretrain_flow_pooling_proposal",
     "pretrain_gauss_pooling_proposal",
-    "pretrain_history_proposal",
+    "pretrain_parameter_proposal",
     "quadratic_reward",
     "resample_smc_belief",
     "robust_info_gain_reward",
@@ -181,7 +181,7 @@ __all__ = [
     "train_flow_pooling_proposal",
     "train_gauss_pooling_proposal",
     "train_gauss_pooling_step",
-    "train_history_proposal",
+    "train_parameter_proposal",
     "train_gauss_recurrent_policy",
     "train_gauss_pooling_policy",
     "update_kalman_belief",

@@ -23,22 +23,7 @@ _OBSERVATION_HIGH = 10.0
 
 
 class LocationLikelihood(NamedTuple):
-    r"""Foster-style location-finding likelihood.
-
-    Each step the experimenter places a probe at $\xi \in [-c, c]^d$ and hears
-    a noisy reading $y \sim \mathcal{N}(\log \mu(\xi, \theta), \sigma^2)$ where
-
-    $\mu(\xi, \theta) = b + \sum_{i=1}^{k} a / (m + \|\theta_i - \xi\|^2)$
-
-    with per-source amplitude $a$, background $b$, and smoothing $m$.
-
-    is the aggregate intensity from $k$ unknown source locations
-    $\theta = (\theta_1, \ldots, \theta_k) \in \mathbb{R}^{k \times d}$,
-    flattened to a $(kd,)$ parameter vector for the BA-MDP plumbing.
-
-    The previous-observation argument is ignored: observations are i.i.d.
-    given $\theta$ and the design.
-    """
+    r"""Foster-style location-finding likelihood."""
 
     obs_dim: int = 1
     param_dim: int = 4

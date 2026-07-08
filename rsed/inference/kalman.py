@@ -1,7 +1,4 @@
-"""
-Conjugate linear-Gaussian beliefs: the alpha-tempered Kalman update and
-the closed-form nominal-posterior recovery.
-"""
+"""Conjugate linear-Gaussian beliefs: the alpha-tempered Kalman update and the closed-form nominal-posterior recovery."""
 
 from __future__ import annotations
 
@@ -71,14 +68,7 @@ def update_kalman_belief(
 
 
 def nominal_kalman_belief(belief: KalmanBelief, prior, alpha: float) -> KalmanBelief:
-    r"""Recover the un-tilted ($\alpha=1$) Gaussian posterior from an
-    $\alpha$-tilted one.
-
-    For a Gaussian prior $\mathcal{N}(\mu_0, \Sigma_0)$ and a linear-Gaussian
-    likelihood, the $\alpha$-tilted and nominal posterior natural parameters
-    are linear in the cumulative likelihood sufficient statistics, so the
-    nominal can be reconstructed from
-    $(\mu_0, \Sigma_0, \mu_\alpha, \Sigma_\alpha, \alpha)$ alone.
+    r"""Recover the un-tilted ($\alpha=1$) Gaussian posterior from an $\alpha$-tilted one.
 
     Args:
         belief: KalmanBelief

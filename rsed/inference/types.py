@@ -32,15 +32,7 @@ class Kernel(Protocol):
 
 @runtime_checkable
 class TrainableKernel(Kernel, Protocol):
-    """A move kernel with trainable parameters fitted from filter output.
-
-    Extends :class:`Kernel` with the live module a training loop builds
-    an optimiser against. The fitting step itself is a free ``train_...``
-    function dispatched on the concrete kernel type, mirroring the
-    policy trainers. Implementations own their module and present its
-    current parameters whenever the kernel crosses a jit boundary, so
-    consumers never hold stale parameter snapshots.
-    """
+    """A move kernel with trainable parameters fitted from filter output."""
 
     @property
     def module(self) -> Any: ...

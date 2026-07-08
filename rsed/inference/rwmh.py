@@ -10,18 +10,14 @@ import jax.numpy as jnp
 
 from rsed.inference.tilting import log_alpha_target
 from rsed.inference.types import Kernel
-from rsed.proposals.types import HistoryProposal
+from rsed.proposals.types import ParameterProposal
 from rsed.types import Likelihood
 from rsed.types import Prior
 from rsed.types import SMCBelief
 
 
 class RandomWalkKernel:
-    """Symmetric random-walk MH rejuvenation kernel in theta-space.
-
-    Targets the alpha-tilted posterior via ``log_alpha_target``; the
-    proposal must be symmetric, so the plain Metropolis ratio applies.
-    """
+    """Symmetric random-walk MH rejuvenation kernel in theta-space."""
 
     name = "random_walk_mh"
 
@@ -96,20 +92,7 @@ class RandomWalkKernel:
 
 
 class LogRandomWalkKernel:
-    """Random-walk MH on ``u = log theta`` for positive-constrained parameters.
-
-    The walk runs in log-space with a symmetric proposal, so the plain
-    Metropolis acceptance ratio is exact; the change-of-variables
-    Jacobian lives in the transformed target
-    ``log pi(u) = log_prior(exp(u)) + alpha * loglik(exp(u)) + sum_i u_i``.
-    This replaces the earlier log-space proposal in theta-space, whose
-    missing proposal Jacobian tilted the stationary distribution by
-    ``prod_i theta_i^{-1}``.
-
-    ``proposal_fn`` receives the *log*-particles, so a plain symmetric
-    theta-space proposal factory (e.g. ``make_cov_proposal``) adapts its
-    covariance to log-space automatically.
-    """
+    """Random-walk MH on ``u = log theta`` for positive-constrained parameters."""
 
     name = "log_random_walk_mh"
 
@@ -246,19 +229,13 @@ jax.tree_util.register_pytree_node(LogRandomWalkKernel, _log_random_walk_flatten
 
 
 class LearnedRandomWalkKernel:
-    """Random-walk MH kernel using a learned step proposal.
-
-    The trainable sibling of ``RandomWalkKernel``: the step distribution
-    is an ``nnx.Module`` carried as pytree children (so its parameters
-    stay live across jitted sweeps), and the asymmetric Hastings ratio
-    ``log q(-step) - log q(step)`` keeps the alpha-tilted target exact.
-    """
+    """Random-walk MH kernel using a learned step proposal."""
 
     name = "learned_random_walk_mh"
 
     def __init__(
         self,
-        proposal: HistoryProposal | None,
+        proposal: ParameterProposal | None,
         num_moves: int,
         *,
         graphdef=None,
@@ -272,7 +249,7 @@ class LearnedRandomWalkKernel:
         self.state = state
 
     @property
-    def module(self) -> HistoryProposal:
+    def module(self) -> ParameterProposal:
         return self.proposal
 
     def _current_state(self):
@@ -357,13 +334,13 @@ class LearnedRandomWalkKernel:
 
 
 def create_learned_random_walk_kernel(
-    proposal: HistoryProposal,
+    proposal: ParameterProposal,
     num_moves: int = 4,
 ) -> Kernel:
     """Create a trainable learned random-walk MH kernel.
 
     Args:
-        proposal: HistoryProposal
+        proposal: ParameterProposal
             History-conditioned proposal over theta increments.
         num_moves: int
             MH moves per rejuvenation call.

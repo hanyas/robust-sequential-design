@@ -1,10 +1,4 @@
-"""
-Risk-sensitive soft policy-critic on the BA-MDP, pooled-history variant.
-
-Networks condition on a permutation-invariant set encoding of the
-``(design, observation)`` history pairs. The replay buffer stores flat
-transitions, each carrying the full padded history plus validity masks.
-"""
+"""Risk-sensitive soft policy-critic on the BA-MDP, pooled-history variant."""
 
 from __future__ import annotations
 
@@ -49,12 +43,6 @@ def step_policy(
     time_index: int,
 ) -> tuple[Cache, Belief, PooledBatch]:
     """A single BA-MDP rollout step (analogue of ``smc_step``).
-
-    1-indexed ``time_index`` runs from ``1`` to ``num_time_steps``: the
-    current observation lives at cache slot ``time_index - 1``, the
-    pre-step design history is valid at slots ``0..time_index - 2``
-    (mask), the new design lands at cache slot ``time_index - 1``, and
-    the new observation lands at cache slot ``time_index``.
 
     Args:
         rng_key: Array
@@ -169,10 +157,6 @@ def rollout_policy(
 ) -> tuple[Cache, PooledBatch]:
     """Roll ``num_sim_envs`` parallel envs out for ``num_time_steps`` decisions.
 
-    Mirrors ``rsed.bamdp.smc_for_bamdp``: build the initial trajectory
-    ``Cache`` and per-env belief, then ``jax.lax.scan`` over ``step_policy``
-    for 1-indexed ``time_index`` from ``1`` to ``T``.
-
     Args:
         rng_key: Array
             Random key.
@@ -251,10 +235,6 @@ def execute_policy(
     stochastic: bool = True,
 ) -> dict:
     """Eval-only rollout, dict layout for symmetry with the other variants.
-
-    Thin adapter over ``rollout_policy`` that drops the per-step
-    ``PooledBatch`` masks/terminal bookkeeping and returns just
-    ``observations`` / ``designs`` / ``rewards``.
 
     Args:
         rng_key: Array
@@ -450,12 +430,6 @@ def update_critic(
 ) -> Array:
     """One critic gradient step.
 
-    Takes pre-computed ``values`` (produced by a separately-jit'd
-    ``compute_td_targets`` call) and runs a single Adam step on
-    ``critics``. Keeping ``compute_td_targets`` outside this jit avoids
-    nesting an ``nnx.vmap`` (the ensemble axis) inside another
-    nnx-traced function that already performs an ``nnx.value_and_grad``.
-
     Args:
         values: Array
             Pre-computed TD values in ``T_eta``-space, shape ``(B,)``.
@@ -497,17 +471,6 @@ def update_policy(
     num_design_samples: int,
 ) -> tuple[Array, Array]:
     """One policy gradient step using the post-update critic.
-
-    Both ``policy`` and ``critics`` are passed to ``nnx.value_and_grad``;
-    ``argnums=0`` takes the gradient w.r.t. the policy only. Passing
-    ``critics`` explicitly (rather than closing over it) keeps its
-    Param trace level consistent with ``policy``'s, which is required
-    for the inner ``nnx.vmap`` over the critic ensemble axis.
-
-    Returns the policy loss alongside ``log_prob_mean``: the mean
-    log-probability of the sampled designs, supplied as an aux output of
-    ``policy_loss`` so the SAC v2 entropy update can consume it without a
-    second forward pass.
 
     Args:
         rng_key: Array
@@ -579,22 +542,6 @@ def actor_critic(
     callback: Callable | None = None,
 ) -> GaussPoolingPolicy:
     """Risk-sensitive SAC training loop on the BA-MDP, pooled variant.
-
-    - Warm-up: before the first epoch, run rollouts repeatedly until the
-      buffer holds at least ``min_buffer_size`` episodes' worth of
-      transitions.
-    - Per epoch: collect one rollout of ``num_sim_envs`` parallel envs for
-      ``T`` decisions, push the ``num_sim_envs * T`` transitions into the
-      buffer, then take ``num_updates_per_epoch`` SAC updates (target eval
-      -> critic step -> policy step -> entropy step -> polyak step) on
-      freshly sampled batches.
-
-    Policy and critics must be pre-constructed by the caller; ``targets``
-    should be an independent copy of ``critics`` (e.g.
-    ``nnx.clone(critics)``).
-
-    See ``rsed.bamdp.actor_critic.actor_critic`` for the shared argument
-    documentation.
 
     Returns:
         GaussPoolingPolicy

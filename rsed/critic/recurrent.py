@@ -1,6 +1,4 @@
-"""
-NNX recurrent Q-critic ensemble with a shared history encoder.
-"""
+"""NNX recurrent Q-critic ensemble with a shared history encoder."""
 
 from __future__ import annotations
 
@@ -16,12 +14,7 @@ from rsed.critic.head import QHead
 
 
 class RecurrentCriticEnsemble(nnx.Module):
-    """Shared ``RecurrentEncoder`` with an ensemble-axis ``QHead``.
-
-    The ``heads`` attribute is a single ``QHead`` instance whose Params carry
-    a leading axis of size ``num_heads``, built via ``nnx.split_rngs`` +
-    ``nnx.vmap``.
-    """
+    """Shared ``RecurrentEncoder`` with an ensemble-axis ``QHead``."""
 
     def __init__(self, encoder: RecurrentEncoder, heads: QHead, num_heads: int):
         """Store the shared encoder and the ensemble-axis head.
@@ -85,10 +78,6 @@ class RecurrentCriticEnsemble(nnx.Module):
     ) -> Array:
         """Evaluate every head at each design in a leading batch axis.
 
-        The head's MLP batches naturally over leading axes, so broadcasting
-        ``hidden`` over the batch axis and applying a single ensemble-axis
-        vmap is equivalent to (and cheaper than) a nested vmap.
-
         Args:
             hidden: Array
                 Shared hidden states, shape (T, N, hidden_dim).
@@ -118,11 +107,6 @@ def create_recurrent_critic_ensemble(
     rngs: nnx.Rngs,
 ) -> RecurrentCriticEnsemble:
     """Build a shared-encoder critic ensemble.
-
-    ``encoder_factory`` is called once; ``head_factory`` is vmapped over
-    ``num_heads`` independently-seeded replicas, producing a single ``QHead``
-    instance whose Params carry a leading ensemble axis of size
-    ``num_heads``.
 
     Args:
         encoder_factory: Callable[[nnx.Rngs], RecurrentEncoder]

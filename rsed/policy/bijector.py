@@ -7,11 +7,7 @@ import jax.numpy as jnp
 
 
 class Tanh(Bijector):
-    """Numerically stable element-wise tanh bijector.
-
-    Avoids numerical issues by computing the log-det-Jacobian via softplus
-    rather than the naive $1 - \\tanh^2(x)$ formula.
-    """
+    """Numerically stable element-wise tanh bijector."""
 
     def __init__(self):
         super().__init__(event_ndims_in=0)

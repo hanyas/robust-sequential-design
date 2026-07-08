@@ -1,6 +1,4 @@
-"""
-NNX recurrent Gaussian policy.
-"""
+"""NNX recurrent Gaussian policy."""
 
 from __future__ import annotations
 
@@ -246,14 +244,6 @@ class GaussRecurrentPolicy(nnx.Module):
     def entropy(self) -> Array:
         """Return the entropy of the base Gaussian at zero encoder output.
 
-        Routing through ``decoder(zeros)`` rather than reading a fixed
-        ``log_std`` Param keeps the method correct for both
-        ``GaussDecoder`` (state-independent log-std) and
-        ``MultiHeadGaussDecoder`` (state-dependent log-std). For the
-        former this is identical to the previous behaviour; for the
-        latter it reports the log-std at zero hidden — i.e. the bias of
-        the log-std head, which is also the value at initialisation.
-
         Returns:
             Array
                 Scalar base entropy.
@@ -269,10 +259,6 @@ class GaussRecurrentPolicy(nnx.Module):
         designs: Array,
     ) -> Array:
         r"""Sum log-probs of ``designs[1:]`` under the policy along a trajectory.
-
-        At each step the encoder consumes ``(observations[t], designs[t])``
-        and the decoder scores ``designs[t+1]``. The scan is checkpointed so
-        that encoder activations are rematerialised in the backward pass.
 
         Args:
             observations: Array
@@ -310,12 +296,7 @@ class GaussRecurrentPolicy(nnx.Module):
 
 
 class UniformRecurrentPolicy(nnx.Module):
-    """Paramless uniform sampler over ``[low, high]`` for warm-start collection.
-
-    Exposes the same ``reset`` / ``sample`` signatures as
-    ``GaussRecurrentPolicy`` so the collector can consume either. Holds no
-    Variables.
-    """
+    """Paramless uniform sampler over ``[low, high]`` for warm-start collection."""
 
     def __init__(self, low: Array, high: Array):
         """Store the output range.
@@ -393,8 +374,6 @@ def train_gauss_recurrent_policy(
     sign: float = 1.0,
 ) -> tuple[Array, Array]:
     """Take a single Adam step on the pathwise log-probability.
-
-    The policy and optimizer state are mutated in place.
 
     Args:
         policy: GaussRecurrentPolicy

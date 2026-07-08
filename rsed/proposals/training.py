@@ -11,15 +11,15 @@ from jax import random
 import jax.numpy as jnp
 import optax
 
-from rsed.proposals.types import HistoryProposal
+from rsed.proposals.types import ParameterProposal
 from rsed.types import Likelihood
 from rsed.types import Prior
 from rsed.utils import batch_data
 
 
 @nnx.jit
-def train_history_proposal(
-    proposal: HistoryProposal,
+def train_parameter_proposal(
+    proposal: ParameterProposal,
     optimizer: nnx.Optimizer,
     particles: Array,
     weights: Array,
@@ -30,7 +30,7 @@ def train_history_proposal(
     """Fit one weighted proposal batch; mutates proposal and optimizer.
 
     Args:
-        proposal: HistoryProposal
+        proposal: ParameterProposal
             Proposal module to update.
         optimizer: nnx.Optimizer
             Optimizer for ``proposal``.
@@ -50,7 +50,7 @@ def train_history_proposal(
             Loss and gradient norm.
     """
 
-    def loss_fn(p: HistoryProposal) -> Array:
+    def loss_fn(p: ParameterProposal) -> Array:
         def row_nll(theta, w, obs, des, mask):
             log_probs = p.log_prob(theta, obs, des, mask)
             return -jnp.sum(w * log_probs)
@@ -64,7 +64,7 @@ def train_history_proposal(
 
 
 def train_gauss_pooling_proposal(
-    proposal: HistoryProposal,
+    proposal: ParameterProposal,
     optimizer: nnx.Optimizer,
     particles: Array,
     weights: Array,
@@ -72,10 +72,10 @@ def train_gauss_pooling_proposal(
     designs: Array,
     masks: Array,
 ) -> tuple[Array, Array]:
-    """Backward-compatible alias for :func:`train_history_proposal`.
+    """Backward-compatible alias for :func:`train_parameter_proposal`.
 
     Args:
-        proposal: HistoryProposal
+        proposal: ParameterProposal
             Proposal module to update.
         optimizer: nnx.Optimizer
             Optimizer for ``proposal``.
@@ -94,7 +94,7 @@ def train_gauss_pooling_proposal(
         tuple[Array, Array]
             Loss and gradient norm.
     """
-    return train_history_proposal(
+    return train_parameter_proposal(
         proposal=proposal,
         optimizer=optimizer,
         particles=particles,
@@ -106,7 +106,7 @@ def train_gauss_pooling_proposal(
 
 
 def train_flow_pooling_proposal(
-    proposal: HistoryProposal,
+    proposal: ParameterProposal,
     optimizer: nnx.Optimizer,
     particles: Array,
     weights: Array,
@@ -117,7 +117,7 @@ def train_flow_pooling_proposal(
     """Alias for training flow proposals with the generic proposal objective.
 
     Args:
-        proposal: HistoryProposal
+        proposal: ParameterProposal
             Flow proposal module to update.
         optimizer: nnx.Optimizer
             Optimizer for ``proposal``.
@@ -136,7 +136,7 @@ def train_flow_pooling_proposal(
         tuple[Array, Array]
             Loss and gradient norm.
     """
-    return train_history_proposal(
+    return train_parameter_proposal(
         proposal=proposal,
         optimizer=optimizer,
         particles=particles,
@@ -148,7 +148,7 @@ def train_flow_pooling_proposal(
 
 
 def train_gauss_pooling_step(
-    proposal: HistoryProposal,
+    proposal: ParameterProposal,
     optimizer: nnx.Optimizer,
     particles: Array,
     weights: Array,
@@ -159,7 +159,7 @@ def train_gauss_pooling_step(
     """Fit a learned random-walk step proposal from paired particles.
 
     Args:
-        proposal: HistoryProposal
+        proposal: ParameterProposal
             Step proposal module to update.
         optimizer: nnx.Optimizer
             Optimizer for ``proposal``.
@@ -195,7 +195,7 @@ def train_gauss_pooling_step(
 
 def pretrain_gauss_pooling_proposal(
     rng_key: Array,
-    proposal: HistoryProposal,
+    proposal: ParameterProposal,
     prior: Prior,
     likelihood: Likelihood,
     *,
@@ -209,12 +209,12 @@ def pretrain_gauss_pooling_proposal(
     design_high: float = 1.0,
     callback: Callable | None = None,
 ) -> Array:
-    """Backward-compatible alias for :func:`pretrain_history_proposal`.
+    """Backward-compatible alias for :func:`pretrain_parameter_proposal`.
 
     Args:
         rng_key: Array
             Random key.
-        proposal: HistoryProposal
+        proposal: ParameterProposal
             Proposal module to update.
         prior: Prior
             Prior over theta.
@@ -243,7 +243,7 @@ def pretrain_gauss_pooling_proposal(
         Array
             Per-epoch losses.
     """
-    return pretrain_history_proposal(
+    return pretrain_parameter_proposal(
         rng_key=rng_key,
         proposal=proposal,
         prior=prior,
@@ -262,7 +262,7 @@ def pretrain_gauss_pooling_proposal(
 
 def pretrain_flow_pooling_proposal(
     rng_key: Array,
-    proposal: HistoryProposal,
+    proposal: ParameterProposal,
     prior: Prior,
     likelihood: Likelihood,
     *,
@@ -281,7 +281,7 @@ def pretrain_flow_pooling_proposal(
     Args:
         rng_key: Array
             Random key.
-        proposal: HistoryProposal
+        proposal: ParameterProposal
             Flow proposal module to update.
         prior: Prior
             Prior over theta.
@@ -310,7 +310,7 @@ def pretrain_flow_pooling_proposal(
         Array
             Per-epoch losses.
     """
-    return pretrain_history_proposal(
+    return pretrain_parameter_proposal(
         rng_key=rng_key,
         proposal=proposal,
         prior=prior,
@@ -327,9 +327,9 @@ def pretrain_flow_pooling_proposal(
     )
 
 
-def pretrain_history_proposal(
+def pretrain_parameter_proposal(
     rng_key: Array,
-    proposal: HistoryProposal,
+    proposal: ParameterProposal,
     prior: Prior,
     likelihood: Likelihood,
     *,
@@ -348,7 +348,7 @@ def pretrain_history_proposal(
     Args:
         rng_key: Array
             Random key.
-        proposal: HistoryProposal
+        proposal: ParameterProposal
             Proposal module to update.
         prior: Prior
             Prior over theta.
@@ -438,7 +438,7 @@ def pretrain_history_proposal(
 
 @nnx.jit
 def _pretrain_step(
-    proposal: HistoryProposal,
+    proposal: ParameterProposal,
     optimizer: nnx.Optimizer,
     thetas: Array,
     observations: Array,
@@ -447,7 +447,7 @@ def _pretrain_step(
     """One update on mean prefix negative log-likelihood.
 
     Args:
-        proposal: HistoryProposal
+        proposal: ParameterProposal
             Proposal module to update.
         optimizer: nnx.Optimizer
             Optimizer for ``proposal``.
@@ -463,7 +463,7 @@ def _pretrain_step(
             Batch loss.
     """
 
-    def loss_fn(p: HistoryProposal) -> Array:
+    def loss_fn(p: ParameterProposal) -> Array:
         def trajectory_nll(theta, obs, des):
             return -jnp.mean(p.prefix_log_prob(theta, obs, des))
 

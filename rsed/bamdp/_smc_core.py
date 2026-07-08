@@ -1,7 +1,4 @@
-"""
-SMC-based trajectory sampling for the BA-MDP formulation of robust
-sequential experimental design.
-"""
+"""SMC-based trajectory sampling for the BA-MDP formulation of robust sequential experimental design."""
 
 from __future__ import annotations
 
@@ -99,12 +96,6 @@ def smc_step(
     time_index: int,
 ) -> tuple[History, Cache, Belief, Array, HistoryInfo, BeliefInfo]:
     """A single BA-MDP SMC step.
-
-    Accumulates the per-step log-evidence contribution
-    ``log Z_t - log Z_{t-1} = logsumexp(log_w + log_inc) - logsumexp(log_w)``
-    using the standard Del Moral estimator. ``history.log_weights`` is
-    normalised on entry (see ``smc_for_bamdp`` / ``resample_history``), so
-    ``logsumexp(history.log_weights) == 0`` by invariant.
 
     Args:
         rng_key: Array
@@ -272,13 +263,6 @@ def smc_for_bamdp(
     stochastic: bool = True,
 ) -> tuple[History, Belief, Array, HistoryInfo, BeliefInfo]:
     """Run the nested SMC forward sweep for BA-MDP trajectory sampling.
-
-    Returns a scalar log-evidence estimate ``log Z_T`` in addition to the
-    particle history. Under the identity
-    ``J_alpha = (1 / risk_param) * log E_{p_phi}[prod Psi_t]``, dividing
-    ``log_evidence`` by ``risk_param = (alpha - 1) / alpha`` yields the BAMDP
-    objective. Evaluate a deterministic policy by passing ``stochastic=False``,
-    ``ess_threshold=0.0`` (to disable outer resampling), and ``slew_rate=0.0``.
 
     Args:
         rng_key: Array

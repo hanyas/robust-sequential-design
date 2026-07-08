@@ -1,6 +1,4 @@
-"""
-NNX permutation-invariant deep-set Gaussian policy over (design, observation) history pairs.
-"""
+"""NNX permutation-invariant deep-set Gaussian policy over (design, observation) history pairs."""
 
 from __future__ import annotations
 
@@ -18,16 +16,7 @@ from rsed.policy.decoder import GaussDecoder
 
 
 class GaussPoolingPolicy(nnx.Module):
-    """Permutation-invariant deep-set policy: history encoder -> Gaussian + bijector.
-
-    Mirrors RL-BOED's ``AdaptiveTanhGaussianPolicy``: a per-pair MLP encodes
-    each ``(design, observation)`` pair, the encodings are masked and
-    sum-pooled, the current observation and last design are concatenated onto
-    the pool to restore the recency the pooling discards, and an emitter MLP
-    produces ``(mean, log_std)`` of a base Gaussian which is squashed by the
-    bijector. Stateless across timesteps: the policy reads the full cached
-    history at every call rather than maintaining a recurrent carry.
-    """
+    """Permutation-invariant deep-set policy: history encoder -> Gaussian + bijector."""
 
     def __init__(
         self,
@@ -60,9 +49,6 @@ class GaussPoolingPolicy(nnx.Module):
     def reset(self, batch_size: int) -> None:
         """Return ``None`` to match the recurrent-policy carry interface.
 
-        The set policy is stateless across timesteps; the SMC loop holds the
-        full history in its cache and feeds it back at every step.
-
         Args:
             batch_size: int
                 Number of parallel sequences (unused).
@@ -79,22 +65,6 @@ class GaussPoolingPolicy(nnx.Module):
         mask: Array,
     ) -> Array:
         """Encode the cached history into a fixed-size decoder input.
-
-        Pair ``k`` is ``(designs[..., k, :], observations[..., k + 1, :])``,
-        i.e. the design chosen at step ``k`` and the observation it produced.
-        ``mask`` selects which of those pairs are valid (1.0) vs padding
-        (0.0).
-
-        The order-invariant sum-pool washes out recency, so the current
-        observation and last design are recovered from the mask and appended.
-        With ``mask = arange(T) < (time_index - 1)`` the valid-pair count
-        ``k = mask.sum(-1)`` equals ``time_index - 1``, so
-        ``observations[..., k, :]`` is the current observation and
-        ``designs[..., k - 1, :]`` is the last design (zeroed at the first
-        step, which has no prior design). ``k`` is a scalar in the SMC forward
-        sweep (one shared timestep, ``mask`` shape ``(T,)``) and per-row in the
-        M-step (``mask`` shape ``(B, T)``); broadcasting it to the leading dims
-        makes a single ``take_along_axis`` gather cover both.
 
         Args:
             observations: Array
@@ -240,14 +210,6 @@ class GaussPoolingPolicy(nnx.Module):
     def entropy(self) -> Array:
         """Return the entropy of the base Gaussian at zero decoder input.
 
-        Routing through ``decoder(zeros)`` rather than reading a fixed
-        ``log_std`` Param keeps the method correct for both
-        ``GaussDecoder`` (state-independent log-std) and
-        ``MultiHeadGaussDecoder`` (state-dependent log-std). For the
-        former this is identical to the previous behaviour; for the
-        latter it reports the log-std at zero hidden — i.e. the bias of
-        the log-std head, which is also the value at initialisation.
-
         Returns:
             Array
                 Scalar base entropy.
@@ -259,12 +221,7 @@ class GaussPoolingPolicy(nnx.Module):
 
 
 class UniformPoolingPolicy(nnx.Module):
-    """Paramless uniform sampler over ``[low, high]`` for warm-start collection.
-
-    Exposes the same ``reset`` / ``sample`` signatures as
-    ``GaussPoolingPolicy`` so the collector can consume either. Holds no
-    Variables.
-    """
+    """Paramless uniform sampler over ``[low, high]`` for warm-start collection."""
 
     def __init__(self, low: Array, high: Array):
         """Store the output range.
@@ -345,12 +302,6 @@ def train_gauss_pooling_policy(
     sign: float = 1.0,
 ) -> tuple[Array, Array]:
     """Take a single Adam step on a batch of decision triples.
-
-    Each row is one ``(trajectory, step)`` decision triple: the encoder sees
-    the row's full observation/design cache plus its row-specific ``mask``,
-    and the loss is the mean log-probability of the row's ``target``.
-
-    The policy and optimizer state are mutated in place.
 
     Args:
         policy: GaussPoolingPolicy

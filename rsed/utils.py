@@ -133,11 +133,6 @@ def batch_data(
 def save_module_state(path: str | Path, module) -> None:
     """Serialise a module's variable state to a pickle file.
 
-    Writes the pure-dict form of ``nnx.state(module)`` (host numpy
-    arrays), so the file is independent of device placement and of the
-    module object itself; only a structurally identical module can load
-    it back.
-
     Args:
         path: str | Path
             Destination file path.
@@ -153,9 +148,6 @@ def save_module_state(path: str | Path, module) -> None:
 
 def load_module_state(path: str | Path, module) -> None:
     """Load a state saved by :func:`save_module_state` into ``module``.
-
-    The module is updated in place and must be structurally identical
-    to the one that was saved (same architecture and shapes).
 
     Args:
         path: str | Path
@@ -174,11 +166,6 @@ def load_module_state(path: str | Path, module) -> None:
 
 def select_option(title: str, options: Sequence[str], default: int = 0) -> int:
     """Single-choice terminal menu driven by the arrow keys.
-
-    Renders the options below ``title``, moves the cursor with the
-    up/down arrows, and confirms with Enter. When stdin is not a TTY
-    (piped, scripted, or CI runs) no prompt is shown and ``default`` is
-    returned, so non-interactive callers keep working unchanged.
 
     Args:
         title: str
@@ -245,13 +232,6 @@ def select_checkpoint(
 ) -> Path | None:
     """Resolve a checkpoint to load, optionally via an interactive menu.
 
-    A non-empty ``explicit`` path bypasses the menu and is returned when it
-    exists. Otherwise the ``limit`` newest files in ``directory`` matching
-    ``pattern`` are offered as a timestamped menu whose final entry
-    (``opt_out_label``) opts out, returning ``None``. On a non-TTY the menu
-    auto-picks the newest match (see :func:`select_option`), so scripted
-    runs stay silent.
-
     Args:
         explicit: str | Path
             Explicit checkpoint path; empty falls back to the menu.
@@ -291,11 +271,6 @@ def select_checkpoint(
 
 def enable_compilation_cache(directory: str | Path = ".jax_cache", *, min_compile_time_secs: float = 0.0) -> None:
     """Enable JAX's persistent on-disk compilation cache.
-
-    Compiled executables are written under ``directory`` and reused across
-    runs with matching shapes, so the (often multi-minute) first compile of
-    a large graph is paid once and later runs load it in seconds. Call
-    before the first jitted computation.
 
     Args:
         directory: str | Path

@@ -57,9 +57,6 @@ def quadratic_reward(
 ) -> MDPReward:
     r"""Negative quadratic tracking cost with design regularisation.
 
-    Wraps the current state angle into $[0, 2\pi)$ before penalising
-    deviation from ``goal``.
-
     Args:
         goal: Array
             Target state, shape (obs_dim,).
@@ -90,9 +87,6 @@ def quadratic_reward(
 
 def robust_info_gain_reward(likelihood: Likelihood) -> BAMDPReward:
     r"""Robust one-step information-gain increment $g_t^\alpha$.
-
-    Closes over ``likelihood`` only; ``alpha`` is supplied at call time
-    so the same reward closure can be reused across robustness levels.
 
     Args:
         likelihood: Likelihood
@@ -139,18 +133,7 @@ def kalman_robust_info_gain_increment(
     observation: Array,
     design: Array,
 ) -> Array:
-    r"""Closed-form robust one-step info-gain increment $g_t^\alpha$ for the
-    linear-Gaussian case.
-
-    $g_t^\alpha = \frac{1}{\alpha-1}
-        \log \frac{\mathbb{E}_{b_t^\alpha}[f^\alpha]}
-                  {(\mathbb{E}_{b_t^{\text{nom}}}[f])^\alpha}$
-
-    Both expectations have closed forms when $b_t^\alpha$ is the alpha-tilted
-    Gaussian posterior and $f = \mathcal{N}(\cdot; H\theta + h, R)$ is
-    linear-Gaussian. The nominal posterior is recovered from the alpha-tilted
-    belief via :func:`rsed.inference.kalman.nominal_kalman_belief`. Requires
-    $\alpha \neq 1$.
+    r"""Closed-form robust one-step info-gain increment $g_t^\alpha$ for the linear-Gaussian case.
 
     Args:
         alpha: float
@@ -207,11 +190,7 @@ def kalman_robust_info_gain_reward(
     likelihood: Likelihood,
     prior: Prior,
 ) -> BAMDPReward:
-    r"""Robust closed-form one-step info-gain increment $g_t^\alpha$ for the
-    linear-Gaussian case.
-
-    ``alpha`` is supplied at call time so the same reward closure can be
-    reused across robustness levels.
+    r"""Robust closed-form one-step info-gain increment $g_t^\alpha$ for the linear-Gaussian case.
 
     Args:
         likelihood: Likelihood

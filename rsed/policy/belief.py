@@ -1,6 +1,4 @@
-"""
-NNX belief-conditioned Gaussian policy.
-"""
+"""NNX belief-conditioned Gaussian policy."""
 
 from __future__ import annotations
 
@@ -20,13 +18,7 @@ from rsed.types import SMCBelief
 
 
 class GaussSetPolicy(nnx.Module):
-    """Belief- and observation-conditioned Gaussian policy.
-
-    The belief encodes the posterior over $\\theta$ up to $x_t$. The policy
-    additionally conditions on $x_t$ because the BA-MDP transition depends
-    on $x_t$ alongside $\\theta$, so the belief alone is not a sufficient
-    statistic for the next design.
-    """
+    """Belief- and observation-conditioned Gaussian policy."""
 
     def __init__(
         self,
@@ -183,18 +175,6 @@ class GaussSetPolicy(nnx.Module):
     def entropy(self) -> Array:
         """Return the entropy of the base Gaussian at zero decoder input.
 
-        Routing through ``decoder(zeros)`` rather than reading a fixed
-        ``log_std`` Param keeps the method correct for both
-        ``GaussDecoder`` (state-independent log-std) and
-        ``MultiHeadGaussDecoder`` (state-dependent log-std). For the
-        former this is the constant base entropy; for the latter it
-        reports the log-std at zero hidden — i.e. the bias of the
-        log-std head, which is also the value at initialisation.
-
-        The decoder's input is the concatenation of the belief encoding
-        and the current observation, so the zero hidden has shape
-        ``(decoder.input_dim,) == (encoder.output_dim + obs_dim,)``.
-
         Returns:
             Array
                 Scalar base entropy.
@@ -206,12 +186,7 @@ class GaussSetPolicy(nnx.Module):
 
 
 class UniformSetPolicy(nnx.Module):
-    """Paramless uniform sampler over ``[low, high]`` for warm-start collection.
-
-    Exposes the same ``reset`` / ``sample`` signatures as
-    ``GaussSetPolicy`` so the collector can consume either. Holds no
-    Variables.
-    """
+    """Paramless uniform sampler over ``[low, high]`` for warm-start collection."""
 
     def __init__(self, low: Array, high: Array):
         """Store the output range.
@@ -285,8 +260,6 @@ def train_gauss_set_policy(
     sign: float = 1.0,
 ) -> tuple[Array, Array]:
     """Maximise the log-probability of sampled designs via a single Adam step.
-
-    The policy and optimizer state are mutated in place.
 
     Args:
         policy: GaussSetPolicy

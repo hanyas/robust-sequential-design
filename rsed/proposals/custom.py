@@ -1,11 +1,4 @@
-"""Cloud-conditioned random-walk step proposals.
-
-Symmetric proposals consumed by the random-walk MH kernels in
-``rsed.inference.rwmh`` as their ``proposal_fn``: given the current
-particle cloud they return a proposed cloud, adapting the step
-covariance to the cloud itself. They carry no learnable parameters --
-the handcrafted counterpart to the amortized ``HistoryProposal`` models.
-"""
+"""Cloud-conditioned random-walk step proposals."""
 
 from __future__ import annotations
 
@@ -18,10 +11,6 @@ import jax.numpy as jnp
 
 def make_cov_proposal(scale: float = 1.0) -> Callable:
     """Random-walk proposal preconditioned on the cloud covariance.
-
-    Computes the weighted empirical covariance of the given particles
-    and proposes ``particles + scale * eps @ sqrt(cov).T``. Symmetric,
-    so no Hastings correction is needed.
 
     Args:
         scale: float

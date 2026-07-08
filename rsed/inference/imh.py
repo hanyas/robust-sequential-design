@@ -5,89 +5,19 @@ import jax
 from jax import Array
 from jax import random
 import jax.numpy as jnp
-from jax.scipy.linalg import solve_triangular
 
+from rsed.inference.statistics import weighted_moments
+from rsed.inference.statistics import full_gaussian_log_prob
 from rsed.inference.tilting import log_alpha_target
 from rsed.inference.types import Kernel
-from rsed.proposals.types import HistoryProposal
+from rsed.proposals.types import ParameterProposal
 from rsed.types import Likelihood
 from rsed.types import Prior
 from rsed.types import SMCBelief
 
 
-def cloud_gaussian_moments(
-    particles: Array,
-    weights: Array,
-    scale: float,
-    jitter: float,
-) -> tuple[Array, Array]:
-    """Weighted Gaussian moment-match of a particle cloud.
-
-    Computes the weighted mean and the Cholesky factor of the weighted
-    covariance (with the same effective-sample-size divisor as
-    ``make_cov_proposal``), inflated by ``scale`` and regularised by
-    ``jitter`` on the diagonal.
-
-    Args:
-        particles: Array
-            Particle cloud, shape (M, dim).
-        weights: Array
-            Normalised particle weights, shape (M,).
-        scale: float
-            Multiplier on the matched standard deviations.
-        jitter: float
-            Diagonal regulariser added to the covariance before the
-            Cholesky factorisation.
-
-    Returns:
-        tuple[Array, Array]
-            ``(mean, chol)`` of the matched Gaussian.
-    """
-    dim = particles.shape[-1]
-    mu = jnp.einsum("n,nd->d", weights, particles)
-    divisor = jnp.sum(weights) - jnp.sum(weights**2) / jnp.sum(weights)
-    covar = jnp.einsum("n,ni,nj->ij", weights, particles - mu, particles - mu) / divisor
-    covar = scale**2 * covar + jitter * jnp.eye(dim)
-    return mu, jnp.linalg.cholesky(covar)
-
-
-def full_gaussian_log_prob(x: Array, mean: Array, chol: Array) -> Array:
-    """Multivariate Gaussian log-density from a Cholesky factor.
-
-    Used for the forward/reverse proposal terms of the independence-MH
-    acceptance ratio.
-
-    Args:
-        x: Array
-            Evaluation points, shape (..., dim).
-        mean: Array
-            Mean, shape (dim,).
-        chol: Array
-            Lower-triangular Cholesky factor of the covariance,
-            shape (dim, dim).
-
-    Returns:
-        Array
-            Log-density, shape (...).
-    """
-    dim = x.shape[-1]
-    diff = x - mean
-    solved = solve_triangular(chol, diff.reshape(-1, dim).T, lower=True)
-    quadratic = jnp.sum(jnp.square(solved), axis=0).reshape(diff.shape[:-1])
-    log_det = 2.0 * jnp.sum(jnp.log(jnp.diagonal(chol)))
-    return -0.5 * (quadratic + log_det + dim * jnp.log(2.0 * jnp.pi))
-
-
 class IndependenceKernel:
-    """Moment-matched Gaussian independence-MH rejuvenation kernel.
-
-    Fits a Gaussian to the entry cloud (weighted mean and covariance,
-    frozen for the whole move sweep) and proposes i.i.d. draws from it,
-    correcting with the asymmetric Hastings ratio against the
-    alpha-tilted target from ``log_alpha_target``. With cloud-only
-    conditioning this is the closed-form weighted-MLE proposal — the
-    non-neural baseline any learned independence proposal must beat.
-    """
+    """Moment-matched Gaussian independence-MH rejuvenation kernel."""
 
     name = "independence_mh"
 
@@ -110,7 +40,7 @@ class IndependenceKernel:
         num_moves = self.num_moves
         num_particles = belief.particles.shape[0]
 
-        mu, chol = cloud_gaussian_moments(
+        mu, chol = weighted_moments(
             particles=belief.particles,
             weights=belief.weights,
             scale=self.scale,
@@ -173,14 +103,7 @@ class IndependenceKernel:
 
 
 class LogIndependenceKernel:
-    """Moment-matched independence MH on ``u = log theta`` for positive parameters.
-
-    The proposal Gaussian is matched to the log-particles and frozen at
-    entry; the chain runs in u-space against the transformed target
-    ``log pi(u) = log_prior(exp(u)) + alpha * loglik(exp(u)) + sum_i u_i``,
-    mirroring ``LogRandomWalkKernel``'s Jacobian convention, with the
-    independence Hastings correction on top.
-    """
+    """Moment-matched independence MH on ``u = log theta`` for positive parameters."""
 
     name = "log_independence_mh"
 
@@ -204,7 +127,7 @@ class LogIndependenceKernel:
         num_particles = belief.particles.shape[0]
 
         entry_log_particles = jnp.log(belief.particles)
-        mu, chol = cloud_gaussian_moments(
+        mu, chol = weighted_moments(
             particles=entry_log_particles,
             weights=belief.weights,
             scale=self.scale,
@@ -335,18 +258,13 @@ jax.tree_util.register_pytree_node(LogIndependenceKernel, _log_independence_flat
 
 
 class LearnedIndependenceKernel:
-    """Independence-MH kernel using a history-conditioned proposal.
-
-    The trainable sibling of ``IndependenceKernel``: same alpha-tilted
-    Hastings acceptance, but the proposal is an ``nnx.Module`` carried as
-    pytree children so its parameters stay live across jitted sweeps.
-    """
+    """Independence-MH kernel using a history-conditioned proposal."""
 
     name = "learned_independence_mh"
 
     def __init__(
         self,
-        proposal: HistoryProposal | None,
+        proposal: ParameterProposal | None,
         num_moves: int,
         *,
         graphdef=None,
@@ -360,7 +278,7 @@ class LearnedIndependenceKernel:
         self.state = state
 
     @property
-    def module(self) -> HistoryProposal:
+    def module(self) -> ParameterProposal:
         return self.proposal
 
     def _current_state(self):
@@ -446,13 +364,13 @@ class LearnedIndependenceKernel:
 
 
 def create_learned_independence_kernel(
-    proposal: HistoryProposal,
+    proposal: ParameterProposal,
     num_moves: int = 4,
 ) -> Kernel:
     """Create a trainable learned independence-MH kernel.
 
     Args:
-        proposal: HistoryProposal
+        proposal: ParameterProposal
             History-conditioned proposal over theta.
         num_moves: int
             MH moves per rejuvenation call.

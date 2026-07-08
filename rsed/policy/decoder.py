@@ -1,7 +1,4 @@
-"""
-Gaussian design decoders mapping encoder features to design
-distributions.
-"""
+"""Gaussian design decoders mapping encoder features to design distributions."""
 
 from __future__ import annotations
 
