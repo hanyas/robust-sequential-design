@@ -7,8 +7,8 @@ from rsed.arch import SetEncoder
 from rsed.tokenizer import TransitionTokenizer
 from rsed.buffer import EpisodeBatch
 from rsed.buffer import EpisodeBuffer
-from rsed.buffer import PooledBatch
-from rsed.buffer import PooledBuffer
+from rsed.buffer import PoolingBatch
+from rsed.buffer import PoolingBuffer
 from rsed.critic import PoolingCriticEnsemble
 from rsed.critic import QHead
 from rsed.critic import RecurrentCriticEnsemble
@@ -128,8 +128,8 @@ __all__ = [
     "Particles",
     "PoolingCriticEnsemble",
     "GaussPoolingPolicy",
-    "PooledBatch",
-    "PooledBuffer",
+    "PoolingBatch",
+    "PoolingBuffer",
     "Prior",
     "QHead",
     "RecurrentCritic",

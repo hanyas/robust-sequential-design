@@ -10,7 +10,6 @@ import jax
 from jax import Array
 from jax import random
 import jax.numpy as jnp
-import numpy as np
 import optax
 
 from rsed.bamdp._rsac_core import exp_transform
@@ -672,9 +671,7 @@ def actor_critic(
         design_dim=design_dim,
         belief_template=belief_template,
     )
-
-    rng_key, np_sub = random.split(rng_key)
-    np_rng = np.random.default_rng(int(random.randint(np_sub, (), 0, 2**31 - 1)))
+    buf_state = buffer.init()
 
     # Initial state: a freshly-init'd episode with one transition emitted.
     rng_key, init_key = random.split(rng_key)
@@ -688,9 +685,9 @@ def actor_critic(
         num_time_steps=num_time_steps,
         stochastic=True,
     )
-    buffer.push(batch)
+    buf_state = buffer.insert(buf_state, batch)
 
-    while not buffer.ready(min_buffer_size * num_time_steps):
+    while not bool(buffer.ready(buf_state, min_buffer_size * num_time_steps)):
         rng_key, step_key = random.split(rng_key)
         batch, obs_cache, design_cache, time_idx = step_episode_jit(
             rng_key=step_key,
@@ -706,7 +703,7 @@ def actor_critic(
             num_time_steps=num_time_steps,
             stochastic=True,
         )
-        buffer.push(batch)
+        buf_state = buffer.insert(buf_state, batch)
 
     for epoch in range(num_epochs):
         if callback is not None:
@@ -728,11 +725,11 @@ def actor_critic(
                 num_time_steps=num_time_steps,
                 stochastic=True,
             )
-            buffer.push(batch)
+            buf_state = buffer.insert(buf_state, batch)
 
             for _ in range(num_updates_per_step):
-                rng_key, target_key, policy_key = random.split(rng_key, 3)
-                sampled = buffer.sample(batch_size, np_rng)
+                rng_key, sample_key, target_key, policy_key = random.split(rng_key, 4)
+                sampled = buffer.sample(buf_state, sample_key, batch_size)
                 values = compute_td_targets(
                     rng_key=target_key,
                     batch=sampled,

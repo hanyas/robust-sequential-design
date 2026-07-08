@@ -10,7 +10,6 @@ import jax
 from jax import Array
 from jax import random
 import jax.numpy as jnp
-import numpy as np
 import optax
 
 from rsed.bamdp._rsac_core import exp_transform
@@ -18,8 +17,8 @@ from rsed.bamdp._rsac_core import init_entropy_state
 from rsed.bamdp._rsac_core import soft_value
 from rsed.bamdp._rsac_core import update_entropy
 from rsed.bamdp._rsac_core import update_target
-from rsed.buffer import PooledBatch
-from rsed.buffer import PooledBuffer
+from rsed.buffer import PoolingBatch
+from rsed.buffer import PoolingBuffer
 from rsed.critic import PoolingCriticEnsemble
 from rsed.inference import Cache
 from rsed.policy import GaussPoolingPolicy
@@ -41,7 +40,7 @@ def step_policy(
     num_time_steps: int,
     stochastic: bool,
     time_index: int,
-) -> tuple[Cache, Belief, PooledBatch]:
+) -> tuple[Cache, Belief, PoolingBatch]:
     """A single BA-MDP rollout step (analogue of ``smc_step``).
 
     Args:
@@ -70,9 +69,9 @@ def step_policy(
             1-indexed decision time of this step.
 
     Returns:
-        tuple[Cache, Belief, PooledBatch]
+        tuple[Cache, Belief, PoolingBatch]
             Updated cache, updated belief, and the per-step transition
-            row consumed by ``PooledBuffer``.
+            row consumed by ``PoolingBuffer``.
     """
     policy_key, dynamics_key, belief_key = random.split(rng_key, 3)
 
@@ -125,7 +124,7 @@ def step_policy(
         (time_index == num_time_steps).astype(jnp.float32),
         (num_sim_envs,),
     )
-    transition = PooledBatch(
+    transition = PoolingBatch(
         observations=next_cache.observations,
         designs=next_cache.designs,
         mask=mask,
@@ -154,7 +153,7 @@ def rollout_policy(
     num_time_steps: int,
     num_sim_envs: int,
     stochastic: bool = True,
-) -> tuple[Cache, PooledBatch]:
+) -> tuple[Cache, PoolingBatch]:
     """Roll ``num_sim_envs`` parallel envs out for ``num_time_steps`` decisions.
 
     Args:
@@ -177,9 +176,9 @@ def rollout_policy(
             If ``True``, sample from the policy; otherwise use the mean.
 
     Returns:
-        tuple[Cache, PooledBatch]
+        tuple[Cache, PoolingBatch]
             ``final_cache``: full obs / design trajectories after the last
-            step. ``transitions``: stacked per-step ``PooledBatch`` rows
+            step. ``transitions``: stacked per-step ``PoolingBatch`` rows
             with leading shape ``(num_time_steps, num_sim_envs, ...)``.
     """
 
@@ -284,7 +283,7 @@ def execute_policy(
 )
 def compute_td_targets(
     rng_key: Array,
-    batch: PooledBatch,
+    batch: PoolingBatch,
     policy: GaussPoolingPolicy,
     targets: PoolingCriticEnsemble,
     *,
@@ -298,7 +297,7 @@ def compute_td_targets(
     Args:
         rng_key: Array
             Random key for sampling next designs.
-        batch: PooledBatch
+        batch: PoolingBatch
             Sampled transitions.
         policy: GaussPoolingPolicy
             Current online policy. Used to sample next-state designs.
@@ -343,7 +342,7 @@ def compute_td_targets(
 
 def critic_loss(
     values: Array,
-    batch: PooledBatch,
+    batch: PoolingBatch,
     critics: PoolingCriticEnsemble,
     risk_param: float,
 ) -> Array:
@@ -352,7 +351,7 @@ def critic_loss(
     Args:
         values: Array
             Pre-computed TD values in ``T_eta``-space, shape ``(B,)``.
-        batch: PooledBatch
+        batch: PoolingBatch
             Sampled transitions.
         critics: PoolingCriticEnsemble
             Online critic ensemble.
@@ -372,7 +371,7 @@ def critic_loss(
 
 def policy_loss(
     rng_key: Array,
-    batch: PooledBatch,
+    batch: PoolingBatch,
     policy: GaussPoolingPolicy,
     critics: PoolingCriticEnsemble,
     *,
@@ -385,7 +384,7 @@ def policy_loss(
     Args:
         rng_key: Array
             Random key for design sampling.
-        batch: PooledBatch
+        batch: PoolingBatch
             Sampled transitions.
         policy: GaussPoolingPolicy
             Online policy whose parameters receive the gradient.
@@ -422,7 +421,7 @@ def policy_loss(
 @partial(nnx.jit, static_argnames=("risk_param",))
 def update_critic(
     values: Array,
-    batch: PooledBatch,
+    batch: PoolingBatch,
     critics: PoolingCriticEnsemble,
     critic_opt: nnx.Optimizer,
     *,
@@ -433,7 +432,7 @@ def update_critic(
     Args:
         values: Array
             Pre-computed TD values in ``T_eta``-space, shape ``(B,)``.
-        batch: PooledBatch
+        batch: PoolingBatch
             Sampled transitions.
         critics: PoolingCriticEnsemble
             Online critic ensemble, mutated in place.
@@ -461,7 +460,7 @@ def update_critic(
 )
 def update_policy(
     rng_key: Array,
-    batch: PooledBatch,
+    batch: PoolingBatch,
     policy: GaussPoolingPolicy,
     policy_opt: nnx.Optimizer,
     critics: PoolingCriticEnsemble,
@@ -475,7 +474,7 @@ def update_policy(
     Args:
         rng_key: Array
             Random key for design sampling.
-        batch: PooledBatch
+        batch: PoolingBatch
             Sampled transitions.
         policy: GaussPoolingPolicy
             Online policy, mutated in place.
@@ -564,17 +563,15 @@ def actor_critic(
         design_dim=design_dim,
     )
 
-    buffer = PooledBuffer(
+    buffer = PoolingBuffer(
         obs_dim=obs_dim,
         design_dim=design_dim,
         num_time_steps=num_time_steps,
         capacity=max_buffer_size * num_time_steps,
     )
+    buf_state = buffer.init()
 
-    rng_key, np_sub = random.split(rng_key)
-    np_rng = np.random.default_rng(int(random.randint(np_sub, (), 0, 2**31 - 1)))
-
-    while not buffer.ready(min_buffer_size * num_time_steps):
+    while not bool(buffer.ready(buf_state, min_buffer_size * num_time_steps)):
         rng_key, rollout_key = random.split(rng_key)
         _, transitions = rollout_policy(
             rng_key=rollout_key,
@@ -586,7 +583,7 @@ def actor_critic(
             num_time_steps=num_time_steps,
         )
         flat = jax.tree.map(lambda x: x.reshape(-1, *x.shape[2:]), transitions)
-        buffer.push(flat)
+        buf_state = buffer.insert(buf_state, flat)
 
     for epoch in range(num_epochs):
         if callback is not None:
@@ -603,11 +600,11 @@ def actor_critic(
             num_time_steps=num_time_steps,
         )
         flat = jax.tree.map(lambda x: x.reshape(-1, *x.shape[2:]), transitions)
-        buffer.push(flat)
+        buf_state = buffer.insert(buf_state, flat)
 
         for _ in range(num_updates):
-            rng_key, target_key, policy_key = random.split(rng_key, 3)
-            batch = buffer.sample(batch_size, np_rng)
+            rng_key, sample_key, target_key, policy_key = random.split(rng_key, 4)
+            batch = buffer.sample(buf_state, sample_key, batch_size)
             values = compute_td_targets(
                 rng_key=target_key,
                 batch=batch,

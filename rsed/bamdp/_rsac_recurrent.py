@@ -10,7 +10,6 @@ import jax
 from jax import Array
 from jax import random
 import jax.numpy as jnp
-import numpy as np
 import optax
 
 from rsed.bamdp._rsac_core import exp_transform
@@ -516,11 +515,9 @@ def actor_critic(
         window_length=window_length,
         burn_in_length=burn_in_length,
     )
+    buf_state = buffer.init()
 
-    rng_key, np_sub = random.split(rng_key)
-    np_rng = np.random.default_rng(int(random.randint(np_sub, (), 0, 2**31 - 1)))
-
-    while not buffer.ready(min_buffer_size):
+    while not bool(buffer.ready(buf_state, min_buffer_size)):
         rng_key, sub_key = random.split(rng_key)
         episodes = execute_policy(
             rng_key=sub_key,
@@ -531,7 +528,7 @@ def actor_critic(
             num_time_steps=num_time_steps,
             num_sim_envs=num_sim_envs,
         )
-        buffer.push(episodes)
+        buf_state = buffer.insert(buf_state, episodes)
 
     for epoch in range(num_epochs):
         if callback is not None:
@@ -547,11 +544,11 @@ def actor_critic(
             num_time_steps=num_time_steps,
             num_sim_envs=num_sim_envs,
         )
-        buffer.push(episodes)
+        buf_state = buffer.insert(buf_state, episodes)
 
         for _ in range(num_updates):
-            rng_key, target_key, policy_key = random.split(rng_key, 3)
-            batch = buffer.sample(batch_size, np_rng)
+            rng_key, sample_key, target_key, policy_key = random.split(rng_key, 4)
+            batch = buffer.sample(buf_state, sample_key, batch_size)
 
             values = compute_td_targets(
                 rng_key=target_key,

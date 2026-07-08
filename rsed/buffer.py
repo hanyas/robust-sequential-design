@@ -6,6 +6,7 @@ from typing import NamedTuple
 
 import jax
 from jax import Array
+from jax import random
 import jax.numpy as jnp
 import numpy as np
 
@@ -39,8 +40,32 @@ class EpisodeBatch(NamedTuple):
     continuation: Array
 
 
+class EpisodeBufferState(NamedTuple):
+    """Device-resident ring state of an ``EpisodeBuffer``.
+
+    Fields:
+        observations: Array
+            Ring storage, shape ``(capacity, T + 1, obs_dim)``.
+        designs: Array
+            Ring storage, shape ``(capacity, T + 1, design_dim)`` with a zero
+            design prepended at index 0.
+        rewards: Array
+            Ring storage, shape ``(capacity, T)``.
+        size: Array
+            Episodes stored so far (scalar int32, capped at capacity).
+        ptr: Array
+            Next write position (scalar int32).
+    """
+
+    observations: Array
+    designs: Array
+    rewards: Array
+    size: Array
+    ptr: Array
+
+
 class EpisodeBuffer:
-    """Fixed-capacity numpy ring buffer over fixed-length episodes."""
+    """Device-resident ring buffer over fixed-length episodes with windowed sampling."""
 
     def __init__(
         self,
@@ -51,7 +76,7 @@ class EpisodeBuffer:
         window_length: int = 0,
         burn_in_length: int = 0,
     ):
-        """Allocate the ring buffer and precompute the loss mask.
+        """Store the ring geometry and precompute the loss mask.
 
         Args:
             obs_dim: int
@@ -63,8 +88,8 @@ class EpisodeBuffer:
             num_time_steps: int
                 Number of transitions per episode (T).
             window_length: int
-                L, size of the loss-contributing tail of each sample.
-                Pass 0 or ``num_time_steps`` for full-episode mode.
+                L, size of the loss-contributing tail of each sample. Pass 0
+                or ``num_time_steps`` for full-episode mode.
             burn_in_length: int
                 W, size of the encoder-warmup prefix. Only valid when
                 ``window_length > 0`` and ``W + L <= num_time_steps``.
@@ -83,117 +108,114 @@ class EpisodeBuffer:
         self.burn_in_length = W
         self.total_window = W + L
         self.max_start = self.num_time_steps - self.total_window  # inclusive
+        self._loss_mask = jnp.concatenate([jnp.zeros((W,)), jnp.ones((L,))])
 
-        self._observations = np.zeros(
-            (self.capacity, self.num_time_steps + 1, self.obs_dim),
-            dtype=np.float32,
+    def init(self) -> EpisodeBufferState:
+        """Allocate an empty device-resident ring state.
+
+        Returns:
+            EpisodeBufferState
+                Zero-filled ring with ``size = ptr = 0``.
+        """
+        cap = self.capacity
+        num_time_steps = self.num_time_steps
+        return EpisodeBufferState(
+            observations=jnp.zeros((cap, num_time_steps + 1, self.obs_dim)),
+            designs=jnp.zeros((cap, num_time_steps + 1, self.design_dim)),
+            rewards=jnp.zeros((cap, num_time_steps)),
+            size=jnp.zeros((), jnp.int32),
+            ptr=jnp.zeros((), jnp.int32),
         )
-        self._designs = np.zeros(
-            (self.capacity, self.num_time_steps + 1, self.design_dim),
-            dtype=np.float32,
-        )
-        self._rewards = np.zeros((self.capacity, self.num_time_steps), dtype=np.float32)
 
-        self._loss_mask = np.concatenate(
-            [
-                np.zeros((W,), dtype=np.float32),
-                np.ones((L,), dtype=np.float32),
-            ],
-            axis=0,
-        )
-
-        self._size = 0
-        self._ptr = 0
-
-    def __len__(self) -> int:
-        return self._size
-
-    def ready(self, min_episodes: int) -> bool:
-        """Check whether the buffer holds at least ``min_episodes`` episodes.
+    def ready(self, state: EpisodeBufferState, min_episodes: int) -> Array:
+        """Whether the ring holds at least ``min_episodes`` episodes.
 
         Args:
+            state: EpisodeBufferState
+                Current ring state.
             min_episodes: int
                 Required number of stored episodes.
 
         Returns:
-            bool
-                True if the buffer has enough episodes to sample from.
+            Array
+                Boolean scalar.
         """
-        return self._size >= int(min_episodes)
+        return state.size >= min_episodes
 
-    def push(self, episodes: dict) -> None:
-        """Insert a batch of parallel episodes.
+    def insert(self, state: EpisodeBufferState, episodes: dict) -> EpisodeBufferState:
+        """Insert a batch of parallel episodes at the wrapped positions.
 
         Args:
+            state: EpisodeBufferState
+                Current ring state.
             episodes: dict
-                ``observations`` of shape (N, T+1, obs_dim),
-                ``designs`` of shape (N, T, design_dim) where
-                ``designs[:, t]`` is the design chosen at decision time
-                ``t``, and ``rewards`` of shape (N, T).
+                ``observations`` (N, T+1, obs_dim), ``designs`` (N, T,
+                design_dim), ``rewards`` (N, T).
+
+        Returns:
+            EpisodeBufferState
+                Ring state with the episodes written and ``size`` / ``ptr``
+                advanced.
         """
-        obs = np.asarray(episodes["observations"], dtype=np.float32)
-        des = np.asarray(episodes["designs"], dtype=np.float32)
-        rew = np.asarray(episodes["rewards"], dtype=np.float32)
+        obs = episodes["observations"]
+        des = episodes["designs"]
+        rew = episodes["rewards"]
         n = obs.shape[0]
+        des_padded = jnp.concatenate([jnp.zeros((n, 1, self.design_dim), des.dtype), des], axis=1)
+        idx = (state.ptr + jnp.arange(n)) % self.capacity
+        return state._replace(
+            observations=state.observations.at[idx].set(obs),
+            designs=state.designs.at[idx].set(des_padded),
+            rewards=state.rewards.at[idx].set(rew),
+            ptr=(state.ptr + n) % self.capacity,
+            size=jnp.minimum(state.size + n, self.capacity),
+        )
 
-        for i in range(n):
-            j = self._ptr
-            self._observations[j] = obs[i]
-            self._designs[j, 0] = 0.0
-            self._designs[j, 1:] = des[i]
-            self._rewards[j] = rew[i]
-            self._ptr = (self._ptr + 1) % self.capacity
-            self._size = min(self._size + 1, self.capacity)
-
-    def sample(self, batch_size: int, rng: np.random.Generator) -> EpisodeBatch:
-        """Draw ``batch_size`` windows in time-major layout.
+    def sample(self, state: EpisodeBufferState, key: Array, batch_size: int) -> EpisodeBatch:
+        """Draw ``batch_size`` windows in time-major layout (device-resident gather).
 
         Args:
+            state: EpisodeBufferState
+                Current ring state.
+            key: Array
+                Sampling key for episode and start indices.
             batch_size: int
                 Number of windows to draw (N).
-            rng: np.random.Generator
-                Source of randomness for episode and start indices.
 
         Returns:
             EpisodeBatch
                 Time-major windows with observations, designs, rewards, the
                 loss mask, and the continuation indicator attached.
         """
-        ep_idx = rng.integers(0, self._size, size=batch_size)
-        starts = rng.integers(0, self.max_start + 1, size=batch_size)
+        ep_key, start_key = random.split(key)
+        ep_idx = random.randint(ep_key, (batch_size,), 0, state.size)
+        starts = random.randint(start_key, (batch_size,), 0, self.max_start + 1)
 
         total = self.total_window
-        obs_time = starts[:, None] + np.arange(total + 1)[None, :]  # (N, total+1)
-        rew_time = starts[:, None] + np.arange(total)[None, :]  # (N, total)
+        obs_time = starts[:, None] + jnp.arange(total + 1)[None, :]  # (N, total+1)
+        rew_time = starts[:, None] + jnp.arange(total)[None, :]  # (N, total)
         ep_col = ep_idx[:, None]
 
-        obs = self._observations[ep_col, obs_time]  # (N, total+1, obs_dim)
-        des = self._designs[ep_col, obs_time]  # (N, total+1, design_dim)
-        rew = self._rewards[ep_col, rew_time]  # (N, total)
+        obs = state.observations[ep_col, obs_time]  # (N, total+1, obs_dim)
+        des = state.designs[ep_col, obs_time]  # (N, total+1, design_dim)
+        rew = state.rewards[ep_col, rew_time]  # (N, total)
 
-        # Time-major: (total+1, N, ...) / (total, N, ...)
-        obs_tm = np.transpose(obs, (1, 0, 2))
-        des_tm = np.transpose(des, (1, 0, 2))
-        rew_tm = np.transpose(rew, (1, 0))
-
-        mask_tm = np.broadcast_to(self._loss_mask[:, None], (total, batch_size))
-
-        # continuation[t, n] = 0 at the episode's terminal transition (starts[n] + t + 1 == num_time_steps),
-        # else 1. Zeros out the V-bootstrap in compute_targets when the window includes the episode end.
-        t_col = np.arange(total, dtype=np.int64)[:, None]  # (total, 1)
-        s_row = starts.astype(np.int64)[None, :]  # (1, N)
-        continuation = (s_row + t_col + 1 < self.num_time_steps).astype(np.float32)
+        # continuation[t, n] = 0 at the episode's terminal transition
+        # (starts[n] + t + 1 == num_time_steps), else 1.
+        t_col = jnp.arange(total)[:, None]
+        s_row = starts[None, :]
+        continuation = (s_row + t_col + 1 < self.num_time_steps).astype(jnp.float32)
 
         return EpisodeBatch(
-            observations=jnp.asarray(obs_tm),
-            designs=jnp.asarray(des_tm),
-            rewards=jnp.asarray(rew_tm),
-            loss_mask=jnp.asarray(mask_tm),
-            continuation=jnp.asarray(continuation),
+            observations=jnp.swapaxes(obs, 0, 1),
+            designs=jnp.swapaxes(des, 0, 1),
+            rewards=jnp.swapaxes(rew, 0, 1),
+            loss_mask=jnp.broadcast_to(self._loss_mask[:, None], (total, batch_size)),
+            continuation=continuation,
         )
 
 
-class PooledBatch(NamedTuple):
+class PoolingBatch(NamedTuple):
     """A flat batch of transitions with per-row trajectory and masks.
 
     Fields:
@@ -225,8 +247,40 @@ class PooledBatch(NamedTuple):
     terminal: Array
 
 
-class PooledBuffer:
-    """Fixed-capacity numpy ring buffer over flat transitions."""
+class PoolingBufferState(NamedTuple):
+    """Device-resident ring state of a ``PoolingBuffer``.
+
+    Fields:
+        observations: Array
+            Ring storage, shape ``(capacity, T + 1, obs_dim)``.
+        designs: Array
+            Ring storage, shape ``(capacity, T, design_dim)``.
+        mask: Array
+            Current-state pair-validity masks, shape ``(capacity, T)``.
+        next_mask: Array
+            Next-state pair-validity masks, shape ``(capacity, T)``.
+        reward: Array
+            Per-transition rewards, shape ``(capacity,)``.
+        terminal: Array
+            Terminal flags, shape ``(capacity,)``.
+        size: Array
+            Rows filled so far (scalar int32, capped at capacity).
+        ptr: Array
+            Next write position (scalar int32).
+    """
+
+    observations: Array
+    designs: Array
+    mask: Array
+    next_mask: Array
+    reward: Array
+    terminal: Array
+    size: Array
+    ptr: Array
+
+
+class PoolingBuffer:
+    """Device-resident ring buffer over flat transitions with a functional state."""
 
     def __init__(
         self,
@@ -235,7 +289,7 @@ class PooledBuffer:
         capacity: int,
         num_time_steps: int,
     ):
-        """Allocate the per-leaf storage.
+        """Store the static ring geometry.
 
         Args:
             obs_dim: int
@@ -245,94 +299,97 @@ class PooledBuffer:
             capacity: int
                 Maximum number of transitions stored.
             num_time_steps: int
-                Episode horizon ``T`` (used to size the per-row caches).
+                Episode horizon ``T`` (sizes the per-row caches).
         """
         self.capacity = int(capacity)
         self.num_time_steps = int(num_time_steps)
         self.obs_dim = int(obs_dim)
         self.design_dim = int(design_dim)
 
-        self._observations = np.zeros(
-            (self.capacity, self.num_time_steps + 1, self.obs_dim),
-            dtype=np.float32,
+    def init(self) -> PoolingBufferState:
+        """Allocate an empty device-resident ring state.
+
+        Returns:
+            PoolingBufferState
+                Zero-filled ring with ``size = ptr = 0``.
+        """
+        cap = self.capacity
+        num_time_steps = self.num_time_steps
+        return PoolingBufferState(
+            observations=jnp.zeros((cap, num_time_steps + 1, self.obs_dim)),
+            designs=jnp.zeros((cap, num_time_steps, self.design_dim)),
+            mask=jnp.zeros((cap, num_time_steps)),
+            next_mask=jnp.zeros((cap, num_time_steps)),
+            reward=jnp.zeros((cap,)),
+            terminal=jnp.zeros((cap,)),
+            size=jnp.zeros((), jnp.int32),
+            ptr=jnp.zeros((), jnp.int32),
         )
-        self._designs = np.zeros(
-            (self.capacity, self.num_time_steps, self.design_dim),
-            dtype=np.float32,
-        )
-        self._mask = np.zeros((self.capacity, self.num_time_steps), dtype=np.float32)
-        self._next_mask = np.zeros((self.capacity, self.num_time_steps), dtype=np.float32)
-        self._reward = np.zeros((self.capacity,), dtype=np.float32)
-        self._terminal = np.zeros((self.capacity,), dtype=np.float32)
 
-        self._size = 0
-        self._ptr = 0
-
-    def __len__(self) -> int:
-        return self._size
-
-    def ready(self, min_transitions: int) -> bool:
-        """Whether the buffer holds at least ``min_transitions`` rows.
+    def ready(self, state: PoolingBufferState, min_transitions: int) -> Array:
+        """Whether the ring holds at least ``min_transitions`` rows.
 
         Args:
+            state: PoolingBufferState
+                Current ring state.
             min_transitions: int
                 Required transition count.
 
         Returns:
-            bool
-                True if the buffer has enough transitions to sample from.
+            Array
+                Boolean scalar.
         """
-        return self._size >= int(min_transitions)
+        return state.size >= min_transitions
 
-    def push(self, transitions: PooledBatch) -> None:
-        """Insert a batch of transitions in ring order.
+    def insert(self, state: PoolingBufferState, transitions: PoolingBatch) -> PoolingBufferState:
+        """Write a batch of transitions into the ring at the wrapped positions.
 
         Args:
-            transitions: PooledBatch
-                Per-leaf arrays with leading axis ``B``. All leaves must
-                share the same leading size.
-        """
-        obs = np.asarray(transitions.observations, dtype=np.float32)
-        des = np.asarray(transitions.designs, dtype=np.float32)
-        mask = np.asarray(transitions.mask, dtype=np.float32)
-        next_mask = np.asarray(transitions.next_mask, dtype=np.float32)
-        rew = np.asarray(transitions.reward, dtype=np.float32)
-        term = np.asarray(transitions.terminal, dtype=np.float32)
-        n = obs.shape[0]
-
-        for i in range(n):
-            j = self._ptr
-            self._observations[j] = obs[i]
-            self._designs[j] = des[i]
-            self._mask[j] = mask[i]
-            self._next_mask[j] = next_mask[i]
-            self._reward[j] = rew[i]
-            self._terminal[j] = term[i]
-            self._ptr = (self._ptr + 1) % self.capacity
-            self._size = min(self._size + 1, self.capacity)
-
-    def sample(self, batch_size: int, rng: np.random.Generator) -> PooledBatch:
-        """Draw ``batch_size`` transitions uniformly at random.
-
-        Args:
-            batch_size: int
-                Number of rows to draw.
-            rng: np.random.Generator
-                Source of randomness.
+            state: PoolingBufferState
+                Current ring state.
+            transitions: PoolingBatch
+                Per-leaf arrays with leading axis ``B <= capacity``.
 
         Returns:
-            PooledBatch
-                Stacked transitions, all leaves with leading axis
-                ``batch_size``.
+            PoolingBufferState
+                Ring state with the batch written and ``size`` / ``ptr`` advanced.
         """
-        idx = rng.integers(0, self._size, size=batch_size)
-        return PooledBatch(
-            observations=jnp.asarray(self._observations[idx]),
-            designs=jnp.asarray(self._designs[idx]),
-            mask=jnp.asarray(self._mask[idx]),
-            next_mask=jnp.asarray(self._next_mask[idx]),
-            reward=jnp.asarray(self._reward[idx]),
-            terminal=jnp.asarray(self._terminal[idx]),
+        n = transitions.reward.shape[0]
+        idx = (state.ptr + jnp.arange(n)) % self.capacity
+        return state._replace(
+            observations=state.observations.at[idx].set(transitions.observations),
+            designs=state.designs.at[idx].set(transitions.designs),
+            mask=state.mask.at[idx].set(transitions.mask),
+            next_mask=state.next_mask.at[idx].set(transitions.next_mask),
+            reward=state.reward.at[idx].set(transitions.reward),
+            terminal=state.terminal.at[idx].set(transitions.terminal),
+            ptr=(state.ptr + n) % self.capacity,
+            size=jnp.minimum(state.size + n, self.capacity),
+        )
+
+    def sample(self, state: PoolingBufferState, key: Array, batch_size: int) -> PoolingBatch:
+        """Draw ``batch_size`` transitions uniformly with a device-resident gather.
+
+        Args:
+            state: PoolingBufferState
+                Current ring state.
+            key: Array
+                Sampling key.
+            batch_size: int
+                Number of rows to draw.
+
+        Returns:
+            PoolingBatch
+                Stacked transitions, all leaves with leading axis ``batch_size``.
+        """
+        idx = random.randint(key, (batch_size,), 0, state.size)
+        return PoolingBatch(
+            observations=state.observations[idx],
+            designs=state.designs[idx],
+            mask=state.mask[idx],
+            next_mask=state.next_mask[idx],
+            reward=state.reward[idx],
+            terminal=state.terminal[idx],
         )
 
 
@@ -370,8 +427,43 @@ class BeliefBatch(NamedTuple):
     terminal: Array
 
 
+class BeliefBufferState(NamedTuple):
+    """Device-resident ring state of a ``BeliefBuffer``.
+
+    Fields:
+        belief: SMCBelief | KalmanBelief
+            Current-time beliefs; each leaf has leading shape ``(capacity, ...)``.
+        observation: Array
+            Ring storage, shape ``(capacity, obs_dim)``.
+        design: Array
+            Ring storage, shape ``(capacity, design_dim)``.
+        reward: Array
+            Ring storage, shape ``(capacity,)``.
+        next_belief: SMCBelief | KalmanBelief
+            Post-step beliefs; leaves ``(capacity, ...)``.
+        next_observation: Array
+            Ring storage, shape ``(capacity, obs_dim)``.
+        terminal: Array
+            Terminal flags, shape ``(capacity,)``.
+        size: Array
+            Rows filled so far (scalar int32, capped at capacity).
+        ptr: Array
+            Next write position (scalar int32).
+    """
+
+    belief: SMCBelief | KalmanBelief
+    observation: Array
+    design: Array
+    reward: Array
+    next_belief: SMCBelief | KalmanBelief
+    next_observation: Array
+    terminal: Array
+    size: Array
+    ptr: Array
+
+
 class BeliefBuffer:
-    """Fixed-capacity numpy ring buffer over flat belief-space transitions."""
+    """Device-resident ring buffer over flat belief-space transitions with a functional state."""
 
     def __init__(
         self,
@@ -380,7 +472,7 @@ class BeliefBuffer:
         design_dim: int,
         belief_template: SMCBelief | KalmanBelief,
     ):
-        """Allocate the per-leaf storage.
+        """Store the ring geometry and the belief template.
 
         Args:
             capacity: int
@@ -390,109 +482,106 @@ class BeliefBuffer:
             design_dim: int
                 Design dimensionality.
             belief_template: SMCBelief | KalmanBelief
-                A single belief instance with no leading batch axis (e.g.
-                produced by ``dynamics.init_belief`` for one episode).
-                Used to size the per-row belief storage; leaves' shapes
-                and dtypes are preserved.
+                A single belief with no leading batch axis (e.g. from
+                ``dynamics.init_belief``); sizes the per-row belief storage,
+                preserving leaf shapes and dtypes.
         """
         self.capacity = int(capacity)
         self.obs_dim = int(obs_dim)
         self.design_dim = int(design_dim)
+        self._belief_template = belief_template
 
-        self._observation = np.zeros((self.capacity, self.obs_dim), dtype=np.float32)
-        self._design = np.zeros((self.capacity, self.design_dim), dtype=np.float32)
-        self._reward = np.zeros((self.capacity,), dtype=np.float32)
-        self._next_observation = np.zeros((self.capacity, self.obs_dim), dtype=np.float32)
-        self._terminal = np.zeros((self.capacity,), dtype=np.float32)
+    def init(self) -> BeliefBufferState:
+        """Allocate an empty device-resident ring state.
+
+        Returns:
+            BeliefBufferState
+                Zero-filled ring with ``size = ptr = 0``.
+        """
+        cap = self.capacity
 
         def _alloc(leaf):
-            arr = np.asarray(leaf)
-            return np.zeros((self.capacity, *arr.shape), dtype=arr.dtype)
+            arr = jnp.asarray(leaf)
+            return jnp.zeros((cap, *arr.shape), arr.dtype)
 
-        self._belief = jax.tree.map(_alloc, belief_template)
-        self._next_belief = jax.tree.map(_alloc, belief_template)
+        return BeliefBufferState(
+            belief=jax.tree.map(_alloc, self._belief_template),
+            observation=jnp.zeros((cap, self.obs_dim)),
+            design=jnp.zeros((cap, self.design_dim)),
+            reward=jnp.zeros((cap,)),
+            next_belief=jax.tree.map(_alloc, self._belief_template),
+            next_observation=jnp.zeros((cap, self.obs_dim)),
+            terminal=jnp.zeros((cap,)),
+            size=jnp.zeros((), jnp.int32),
+            ptr=jnp.zeros((), jnp.int32),
+        )
 
-        self._size = 0
-        self._ptr = 0
-
-    def __len__(self) -> int:
-        return self._size
-
-    def ready(self, min_transitions: int) -> bool:
-        """Whether the buffer holds at least ``min_transitions`` rows.
+    def ready(self, state: BeliefBufferState, min_transitions: int) -> Array:
+        """Whether the ring holds at least ``min_transitions`` rows.
 
         Args:
+            state: BeliefBufferState
+                Current ring state.
             min_transitions: int
                 Required transition count.
 
         Returns:
-            bool
-                True if the buffer has enough transitions to sample from.
+            Array
+                Boolean scalar.
         """
-        return self._size >= int(min_transitions)
+        return state.size >= min_transitions
 
-    def push(self, transitions: BeliefBatch) -> None:
-        """Insert a batch of transitions in ring order.
+    def insert(self, state: BeliefBufferState, transitions: BeliefBatch) -> BeliefBufferState:
+        """Write a batch of belief-space transitions at the wrapped positions.
 
         Args:
+            state: BeliefBufferState
+                Current ring state.
             transitions: BeliefBatch
-                Per-leaf arrays with leading axis ``B``. All leaves must
-                share the same leading size.
+                Per-leaf arrays with leading axis ``B <= capacity``.
+
+        Returns:
+            BeliefBufferState
+                Ring state with the batch written and ``size`` / ``ptr`` advanced.
         """
-        obs = np.asarray(transitions.observation, dtype=np.float32)
-        des = np.asarray(transitions.design, dtype=np.float32)
-        rew = np.asarray(transitions.reward, dtype=np.float32)
-        next_obs = np.asarray(transitions.next_observation, dtype=np.float32)
-        term = np.asarray(transitions.terminal, dtype=np.float32)
+        n = transitions.reward.shape[0]
+        idx = (state.ptr + jnp.arange(n)) % self.capacity
+        write = lambda buf, new: buf.at[idx].set(new)
+        return state._replace(
+            belief=jax.tree.map(write, state.belief, transitions.belief),
+            observation=write(state.observation, transitions.observation),
+            design=write(state.design, transitions.design),
+            reward=write(state.reward, transitions.reward),
+            next_belief=jax.tree.map(write, state.next_belief, transitions.next_belief),
+            next_observation=write(state.next_observation, transitions.next_observation),
+            terminal=write(state.terminal, transitions.terminal),
+            ptr=(state.ptr + n) % self.capacity,
+            size=jnp.minimum(state.size + n, self.capacity),
+        )
 
-        belief_leaves_src = [np.asarray(leaf) for leaf in transitions.belief]
-        next_belief_leaves_src = [np.asarray(leaf) for leaf in transitions.next_belief]
-        belief_leaves_buf = list(self._belief)
-        next_belief_leaves_buf = list(self._next_belief)
-
-        n = obs.shape[0]
-        for i in range(n):
-            j = self._ptr
-            self._observation[j] = obs[i]
-            self._design[j] = des[i]
-            self._reward[j] = rew[i]
-            self._next_observation[j] = next_obs[i]
-            self._terminal[j] = term[i]
-            for buf_leaf, src_leaf in zip(belief_leaves_buf, belief_leaves_src):
-                buf_leaf[j] = src_leaf[i]
-            for buf_leaf, src_leaf in zip(next_belief_leaves_buf, next_belief_leaves_src):
-                buf_leaf[j] = src_leaf[i]
-            self._ptr = (self._ptr + 1) % self.capacity
-            self._size = min(self._size + 1, self.capacity)
-
-    def sample(self, batch_size: int, rng: np.random.Generator) -> BeliefBatch:
-        """Draw ``batch_size`` transitions uniformly at random.
+    def sample(self, state: BeliefBufferState, key: Array, batch_size: int) -> BeliefBatch:
+        """Draw ``batch_size`` transitions uniformly with a device-resident gather.
 
         Args:
+            state: BeliefBufferState
+                Current ring state.
+            key: Array
+                Sampling key.
             batch_size: int
                 Number of rows to draw.
-            rng: np.random.Generator
-                Source of randomness.
 
         Returns:
             BeliefBatch
-                Stacked transitions, all leaves with leading axis
-                ``batch_size``.
+                Stacked transitions, all leaves with leading axis ``batch_size``.
         """
-        idx = rng.integers(0, self._size, size=batch_size)
-
-        def _gather(leaf: np.ndarray) -> Array:
-            return jnp.asarray(leaf[idx])
-
-        belief_b = jax.tree.map(_gather, self._belief)
-        next_belief_b = jax.tree.map(_gather, self._next_belief)
-
+        idx = random.randint(key, (batch_size,), 0, state.size)
+        gather = lambda leaf: leaf[idx]
         return BeliefBatch(
-            belief=belief_b,
-            observation=jnp.asarray(self._observation[idx]),
-            design=jnp.asarray(self._design[idx]),
-            reward=jnp.asarray(self._reward[idx]),
-            next_belief=next_belief_b,
-            next_observation=jnp.asarray(self._next_observation[idx]),
-            terminal=jnp.asarray(self._terminal[idx]),
+            belief=jax.tree.map(gather, state.belief),
+            observation=state.observation[idx],
+            design=state.design[idx],
+            reward=state.reward[idx],
+            next_belief=jax.tree.map(gather, state.next_belief),
+            next_observation=state.next_observation[idx],
+            terminal=state.terminal[idx],
         )
