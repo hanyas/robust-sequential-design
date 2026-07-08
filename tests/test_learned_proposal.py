@@ -1,26 +1,4 @@
-"""Learned independence-MH proposal: invariance, threading, and training.
-
-Four guarantees, each with a failure mode it guards:
-
-1. Target preservation for arbitrary proposal parameters — the Hastings
-   correction, not proposal quality, pins the alpha-tilted posterior, so
-   IBIS with a randomly initialised proposal must still match the
-   conjugate Kalman filter.
-2. De-tilting bookkeeping — accepted moves must leave ``log_prior`` and
-   ``cumulative_loglik`` consistent with the moved particles, or the
-   nominal-belief reweighting downstream silently corrupts.
-3. Liveness through jit — the kernel presents its live parameters as
-   pytree data at every jit boundary, so an in-place optimiser update
-   must change jitted results for the *same* dynamics object, without a
-   rebuild and without retracing; regression for the staleness trap of
-   storing the module (or a fixed snapshot) in static aux.
-4. The weighted-MLE surrogate actually fits: training reduces the
-   weighted negative log-likelihood of clouds under the proposal.
-
-The learned kernel must satisfy the ``TrainableKernel`` protocol (and
-static kernels must not), since score climbing keys its kernel M-step
-on that check.
-"""
+"""Learned independence-MH proposal: invariance, threading, and training."""
 
 from __future__ import annotations
 

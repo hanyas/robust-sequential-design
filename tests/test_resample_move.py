@@ -1,14 +1,4 @@
-"""Resample-move construction: the move kernel must see resampled particles.
-
-``SMCBeliefDynamics.update_belief`` gates the rejuvenation on its own
-``ess_threshold``, but the inner ``resample_smc_belief`` used to re-check
-against its default of 0.75 — so for a user threshold above 0.75 the MCMC
-move could run on non-uniform-weight particles, invalidating the
-resample-move construction. This test fires the gate with an ESS fraction
-of 0.8 under a threshold of 0.9 and asserts, via a recording stub kernel,
-that the cloud handed to the move kernel has been resampled to uniform
-weights (ESS fraction exactly 1).
-"""
+"""Resample-move construction: the move kernel must see resampled particles."""
 
 from __future__ import annotations
 

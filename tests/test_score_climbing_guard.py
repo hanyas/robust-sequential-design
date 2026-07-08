@@ -1,10 +1,4 @@
-"""score_climbing must refuse alpha == 1.
-
-At alpha exactly 1 the Feynman-Kac potentials are uniform, so the twisted
-path measure carries no design signal, while ``sign = -1`` turns the
-M-step into minimising the policy's own log-likelihood — a silent entropy
-explosion rather than an error.
-"""
+"""score_climbing must refuse alpha == 1."""
 
 from __future__ import annotations
 

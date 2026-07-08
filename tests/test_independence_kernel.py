@@ -1,13 +1,4 @@
-"""Moment-matched independence MH against the conjugate Kalman posterior.
-
-The independence kernel proposes i.i.d. draws from a Gaussian matched to
-the entry cloud and corrects with the asymmetric Hastings ratio, so any
-error in the ratio (a dropped reverse term, a stale proposal density)
-shifts the stationary distribution. Running IBIS with the kernel on the
-linear-in-theta pendulum model and comparing against the closed-form
-Kalman filter checks the ratio at alpha = 1 and, separately, on the
-alpha-tilted target.
-"""
+"""Moment-matched independence MH against the conjugate Kalman posterior."""
 
 from __future__ import annotations
 

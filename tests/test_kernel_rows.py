@@ -1,18 +1,4 @@
-"""Filtering-time kernel-training rows must be internally consistent.
-
-``flatten_kernel_rows`` reconstructs each alive-at-``t`` outer particle's
-history prefix by replaying the sweep's ancestor indices, and pairs it
-with the inner cloud ``beliefs[t]``. The de-tilting invariant gives a
-strong end-to-end check: every inner particle's ``cumulative_loglik``
-must equal the path log-likelihood recomputed from scratch on the row's
-*reconstructed* caches at the row's ``time_index``. Any off-by-one in
-the time alignment, or any mismatch between the ancestor replay and the
-belief's own resampling lineage, breaks the equality. The sweep runs
-with a low outer ESS threshold-trigger so resampling actually fires and
-the replay is exercised on nontrivial genealogies; the pendulum model is
-used because its likelihood depends on the previous observation and the
-design, so every cache column matters.
-"""
+"""Filtering-time kernel-training rows must be internally consistent."""
 
 from __future__ import annotations
 

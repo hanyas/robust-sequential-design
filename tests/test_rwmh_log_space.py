@@ -1,13 +1,4 @@
-"""Stationarity check for the log-space random-walk MH kernel.
-
-With ``time_index=0`` the path likelihood is inert and the kernel's
-target reduces to the prior, so running the chain from a deliberately
-shifted start must recover the closed-form log-normal moments and
-quantiles. The earlier theta-space log-proposal dropped its MH Jacobian
-and converged to ``p(theta) * prod_i theta_i^{-1}`` instead — a
-``-sigma_i^2`` shift of every log-space mean, well outside the
-tolerances asserted here.
-"""
+"""Stationarity check for the log-space random-walk MH kernel."""
 
 from __future__ import annotations
 
