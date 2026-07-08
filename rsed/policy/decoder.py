@@ -1,7 +1,4 @@
-"""
-Gaussian design decoders mapping encoder features to design
-distributions.
-"""
+"""Gaussian design decoders mapping encoder features to design distributions."""
 
 from __future__ import annotations
 
@@ -125,8 +122,8 @@ class MultiHeadGaussDecoder(nnx.Module):
         self.hidden = nnx.List(hidden)
         self.head_mean = nnx.Linear(d, output_dim, rngs=rngs)
         self.head_log_std = nnx.Linear(
-            d,
-            output_dim,
+            in_features=d,
+            out_features=output_dim,
             bias_init=nnx.initializers.constant(float(init_log_std)),
             rngs=rngs,
         )

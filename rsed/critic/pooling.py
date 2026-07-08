@@ -1,6 +1,4 @@
-"""
-NNX permutation-invariant deep-set Q-critic ensemble with a shared history encoder.
-"""
+"""NNX permutation-invariant deep-set Q-critic ensemble with a shared history encoder."""
 
 from __future__ import annotations
 
@@ -11,23 +9,17 @@ from jax import Array
 import jax.numpy as jnp
 
 from rsed.critic.head import QHead
-from rsed.arch import PooledHistoryEncoder
+from rsed.arch import PoolingEncoder
 
 
-class PooledHistoryCriticEnsemble(nnx.Module):
-    """Shared ``PooledHistoryEncoder`` with an ensemble-axis ``QHead``.
+class PoolingCriticEnsemble(nnx.Module):
+    """Shared ``PoolingEncoder`` with an ensemble-axis ``QHead``."""
 
-    Mirrors ``RecurrentHistoryCriticEnsemble`` but with a permutation-invariant
-    deep-set encoder over completed history pairs. The hidden at decision
-    step ``t`` is the masked sum-pool of pairs ``0..t-1``; pathwise this is
-    a causal cumulative sum.
-    """
-
-    def __init__(self, encoder: PooledHistoryEncoder, heads: QHead, num_heads: int):
+    def __init__(self, encoder: PoolingEncoder, heads: QHead, num_heads: int):
         """Store the shared encoder and the ensemble-axis head.
 
         Args:
-            encoder: PooledHistoryEncoder
+            encoder: PoolingEncoder
                 Per-pair MLP shared by every head in the ensemble.
             heads: QHead
                 Ensemble-axis head whose Params have a leading axis of
@@ -46,10 +38,6 @@ class PooledHistoryCriticEnsemble(nnx.Module):
         mask: Array,
     ) -> Array:
         """Pooled history encoding at a single decision time.
-
-        Mirrors ``PooledHistoryGaussPolicy.encode``: ``mask`` selects which
-        ``(design[k], observation[k+1])`` pairs are valid (1.0) vs padding
-        (0.0).
 
         Args:
             observations: Array
@@ -114,20 +102,17 @@ class PooledHistoryCriticEnsemble(nnx.Module):
         return _evaluate(self.heads, hidden_b, designs)
 
 
-def create_pooled_history_critic_ensemble(
-    encoder_factory: Callable[[nnx.Rngs], PooledHistoryEncoder],
+def create_pooling_critic_ensemble(
+    encoder_factory: Callable[[nnx.Rngs], PoolingEncoder],
     head_factory: Callable[[nnx.Rngs], QHead],
     num_heads: int = 2,
     *,
     rngs: nnx.Rngs,
-) -> PooledHistoryCriticEnsemble:
+) -> PoolingCriticEnsemble:
     """Build a shared-encoder set-critic ensemble.
 
-    ``encoder_factory`` is called once; ``head_factory`` is vmapped over
-    ``num_heads`` independently-seeded replicas.
-
     Args:
-        encoder_factory: Callable[[nnx.Rngs], PooledHistoryEncoder]
+        encoder_factory: Callable[[nnx.Rngs], PoolingEncoder]
             Builds the shared per-pair encoder.
         head_factory: Callable[[nnx.Rngs], QHead]
             Builds one Q-head. Called under ``nnx.vmap`` so the resulting
@@ -138,7 +123,7 @@ def create_pooled_history_critic_ensemble(
             Parameter RNG keys.
 
     Returns:
-        PooledHistoryCriticEnsemble
+        PoolingCriticEnsemble
             Shared-encoder ensemble with an ensemble-axis head.
     """
     encoder = encoder_factory(rngs)
@@ -149,4 +134,4 @@ def create_pooled_history_critic_ensemble(
         return head_factory(rngs)
 
     heads = _make_heads(rngs)
-    return PooledHistoryCriticEnsemble(encoder=encoder, heads=heads, num_heads=num_heads)
+    return PoolingCriticEnsemble(encoder=encoder, heads=heads, num_heads=num_heads)

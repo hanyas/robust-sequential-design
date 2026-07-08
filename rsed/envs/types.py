@@ -37,7 +37,6 @@ class SSM(NamedTuple):
 
     likelihood: Likelihood
     prior: Prior
-    num_time_steps: int
 
     @property
     def obs_dim(self) -> int:
@@ -57,7 +56,6 @@ class MDP(NamedTuple):
 
     dynamics: Dynamics
     reward_fn: MDPReward
-    num_time_steps: int
 
     @property
     def obs_dim(self) -> int:
@@ -73,7 +71,6 @@ class BAMDP(NamedTuple):
 
     dynamics: BeliefDynamics
     reward_fn: BAMDPReward
-    num_time_steps: int
     normalizer: Normalizer | None = None
 
     @property

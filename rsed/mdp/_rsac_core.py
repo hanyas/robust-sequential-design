@@ -1,10 +1,4 @@
-"""
-Shared building blocks of risk-sensitive SAC for fully-observed MDPs.
-
-The MDP stack is a standalone validation of the risk-sensitive
-machinery and deliberately shares no code with the BA-MDP stack, so
-these helpers are its own copies.
-"""
+"""Shared building blocks of risk-sensitive SAC for fully-observed MDPs."""
 
 from __future__ import annotations
 
@@ -17,15 +11,20 @@ import jax.numpy as jnp
 from jax.scipy.special import logsumexp
 import optax
 
-from rsed.arch import EntropyMult
+
+class EntropyMult(nnx.Module):
+    """Learnable scalar SAC entropy multiplier, log-parameterised."""
+
+    def __init__(self, init_value: float = 1.0):
+        self.log_value = nnx.Param(jnp.asarray(jnp.log(init_value), dtype=jnp.float32))
+
+    @property
+    def value(self) -> Array:
+        return jnp.exp(self.log_value.value)
 
 
 def exp_transform(v: Array, risk_param: float) -> Array:
     """Apply the exponential utility transform ``T_eta``.
-
-    In float32 the underlying ``expm1(risk_param * v)`` overflows once
-    ``risk_param * v`` exceeds roughly 88; keep risk-scaled values
-    inside that envelope.
 
     Args:
         v: Array
@@ -122,12 +121,6 @@ def entropy_loss(
 ) -> Array:
     """SAC v2 dual loss for the entropy multiplier (rlkit form).
 
-    Minimises ``−log entropy_mult · sg(log_prob + entropy_target)`` in
-    log-space. Gradient w.r.t. ``log entropy_mult`` is constant in the
-    multiplier itself, which keeps updates well-scaled when the
-    multiplier drifts; both ``log_prob`` and ``entropy_target`` are
-    treated as constants via ``stop_gradient``.
-
     Args:
         entropy_mult: EntropyMult
             Entropy-multiplier module holding ``log_value``.
@@ -151,9 +144,6 @@ def update_entropy(
     log_prob: Array,
 ) -> Array:
     """One Adam step on ``log entropy_mult`` against the SAC v2 dual loss.
-
-    ``entropy_target`` is passed as a JAX scalar so its value can change
-    per epoch (annealing) without triggering a recompile.
 
     Args:
         entropy_mult: EntropyMult

@@ -1,25 +1,22 @@
-"""
-Score-climbing history-based policy for the linear BA-MDP with closed-form
-Kalman belief updates.
-"""
+"""Policy-gradient history-based policy for the linear BA-MDP with closed-form Kalman belief updates."""
 
 import argparse
 
 from distrax import Block
 from flax import nnx
-import jax
 from jax import random
 import jax.numpy as jnp
 import matplotlib.pyplot as plt
 
-from rsed.bamdp import score_climbing
+from rsed.bamdp import policy_gradient
 from rsed.bamdp import smc_for_bamdp
 from rsed.envs import create_pendulum_kalman_bamdp
 from rsed.policy import GaussDecoder
-from rsed.policy import GruHistoryEncoder
+from rsed.policy import GaussRecurrentPolicy
 from rsed.policy import MultiHeadGaussDecoder
-from rsed.policy import RecurrentHistoryGaussPolicy
+from rsed.policy import RecurrentEncoder
 from rsed.policy import Tanh
+from rsed.utils import enable_compilation_cache
 
 # jax.config.update("jax_enable_x64", True)
 
@@ -33,53 +30,57 @@ def main():
 
     p.add_argument("--alpha", type=float, default=1.65)
     p.add_argument("--slew-rate", type=float, default=0.01)
+
     p.add_argument("--ess-threshold", type=float, default=0.75)
 
-    p.add_argument("--encoder-hidden", type=int, nargs="+", default=(256, 256))
-    p.add_argument("--encoder-cells", type=int, nargs="+", default=(64, 64))
-    p.add_argument("--head-hidden", type=int, nargs="+", default=(256, 256))
-    p.add_argument("--init-log-std", type=float, default=0.0)
-    p.add_argument("--min-log-std", type=float, default=-5.0)
-    p.add_argument("--max-log-std", type=float, default=2.0)
+    p.add_argument("--policy-encoder-hidden", type=int, nargs="+", default=(256, 256))
+    p.add_argument("--policy-encoder-cells", type=int, nargs="+", default=(64, 64))
+    p.add_argument("--policy-head-hidden", type=int, nargs="+", default=(256, 256))
+    p.add_argument("--policy-init-log-std", type=float, default=0.0)
+    p.add_argument("--policy-min-log-std", type=float, default=-5.0)
+    p.add_argument("--policy-max-log-std", type=float, default=2.0)
 
     p.add_argument("--num-epochs", type=int, default=100)
-    p.add_argument("--batch-size", type=int, default=64)
-    p.add_argument("--learning-rate", type=float, default=1e-3)
+    p.add_argument("--max-gradient-norm", type=float, default=10.0)
 
-    p.add_argument("--num-eval-episodes", type=int, default=1024)
+    p.add_argument("--policy-batch-size", type=int, default=64)
+    p.add_argument("--policy-learning-rate", type=float, default=1e-3)
+
+    p.add_argument("--num-eval-history-particles", type=int, default=1024)
     p.add_argument("--no-plot", action="store_true")
 
     args = p.parse_args()
 
-    env = create_pendulum_kalman_bamdp(num_time_steps=args.num_time_steps)
+    # enable_compilation_cache()
+    env = create_pendulum_kalman_bamdp()
 
     rngs = nnx.Rngs(args.seed)
-    encoder = GruHistoryEncoder(
+    encoder = RecurrentEncoder(
         obs_dim=env.obs_dim,
         design_dim=env.design_dim,
-        hidden_dim=args.encoder_hidden,
-        cell_dim=args.encoder_cells,
+        hidden_dim=args.policy_encoder_hidden,
+        cell_dim=args.policy_encoder_cells,
         rngs=rngs,
     )
     # decoder = GaussDecoder(
-    #     input_dim=args.encoder_cells[-1],
-    #     hidden_dim=args.head_hidden,
+    #     input_dim=args.policy_encoder_cells[-1],
+    #     hidden_dim=args.policy_head_hidden,
     #     output_dim=env.design_dim,
-    #     init_log_std=args.init_log_std,
-    #     min_log_std=args.min_log_std,
-    #     max_log_std=args.max_log_std,
+    #     init_log_std=args.policy_init_log_std,
+    #     min_log_std=args.policy_min_log_std,
+    #     max_log_std=args.policy_max_log_std,
     #     rngs=rngs,
     # )
     decoder = MultiHeadGaussDecoder(
-        input_dim=args.encoder_cells[-1],
-        hidden_dim=args.head_hidden,
+        input_dim=args.policy_encoder_cells[-1],
+        hidden_dim=args.policy_head_hidden,
         output_dim=env.design_dim,
-        init_log_std=args.init_log_std,
-        min_log_std=args.min_log_std,
-        max_log_std=args.max_log_std,
+        init_log_std=args.policy_init_log_std,
+        min_log_std=args.policy_min_log_std,
+        max_log_std=args.policy_max_log_std,
         rngs=rngs,
     )
-    policy = RecurrentHistoryGaussPolicy(
+    policy = GaussRecurrentPolicy(
         encoder=encoder,
         decoder=decoder,
         bijector=Block(Tanh(), ndims=1),
@@ -87,16 +88,16 @@ def main():
 
     rng_key = random.PRNGKey(args.seed)
 
-    def callback(epoch, diagnostics=None):
+    def callback(epoch, diagnostics):
         history, _, log_evidence, _, _ = smc_for_bamdp(
             rng_key=random.fold_in(rng_key, epoch),
-            num_time_steps=env.num_time_steps,
-            num_particles=args.num_eval_episodes,
-            alpha=args.alpha,
             policy=policy,
             dynamics=env.dynamics,
             reward_fn=env.reward_fn,
+            alpha=args.alpha,
             slew_rate=0.0,
+            num_time_steps=args.num_time_steps,
+            num_particles=args.num_eval_history_particles,
             ess_threshold=0.0,
             stochastic=False,
         )
@@ -113,19 +114,19 @@ def main():
         )
 
     rng_key, sub_key = random.split(rng_key)
-    policy = score_climbing(
+    policy = policy_gradient(
         rng_key=sub_key,
-        num_time_steps=env.num_time_steps,
-        num_particles=args.num_history_particles,
-        alpha=args.alpha,
         policy=policy,
         dynamics=env.dynamics,
         reward_fn=env.reward_fn,
+        alpha=args.alpha,
         slew_rate=args.slew_rate,
-        num_epochs=args.num_epochs,
-        batch_size=args.batch_size,
-        learning_rate=args.learning_rate,
+        num_time_steps=args.num_time_steps,
+        num_particles=args.num_history_particles,
         ess_threshold=args.ess_threshold,
+        num_epochs=args.num_epochs,
+        policy_batch_size=args.policy_batch_size,
+        policy_learning_rate=args.policy_learning_rate,
         callback=callback,
     )
     print("\nTraining complete.")

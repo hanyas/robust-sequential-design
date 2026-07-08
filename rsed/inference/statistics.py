@@ -5,6 +5,7 @@ from __future__ import annotations
 import jax
 from jax import Array
 import jax.numpy as jnp
+from jax.scipy.linalg import solve_triangular
 
 
 def weighted_mean(values: Array, weights: Array) -> Array:
@@ -77,3 +78,98 @@ def weighted_quantiles(values: Array, weights: Array, probs: Array) -> Array:
 
     flat_quants = jax.vmap(per_batch)(flat_values, flat_weights)
     return flat_quants.reshape(batch_shape + (num_dims, probs.shape[0]))
+
+
+def weighted_covariance(values: Array, weights: Array) -> Array:
+    """Weighted covariance over the particle axis with an ESS-unbiased divisor.
+
+    Args:
+        values: Array
+            Particle values, shape (..., M, D).
+        weights: Array
+            Normalised weights, shape (..., M).
+
+    Returns:
+        Array
+            Covariance, shape (..., D, D).
+    """
+    mean = weighted_mean(values, weights)
+    centered = values - mean[..., None, :]
+    total = jnp.sum(weights, axis=-1)
+    divisor = total - jnp.sum(weights**2, axis=-1) / total
+    cov = jnp.einsum("...m,...mi,...mj->...ij", weights, centered, centered)
+    return cov / divisor[..., None, None]
+
+
+def weighted_moments(
+    particles: Array,
+    weights: Array,
+    scale: float,
+    jitter: float,
+) -> tuple[Array, Array]:
+    """Weighted Gaussian moment-match of a particle cloud.
+
+    Args:
+        particles: Array
+            Particle cloud, shape (M, dim).
+        weights: Array
+            Normalised particle weights, shape (M,).
+        scale: float
+            Multiplier on the matched standard deviations.
+        jitter: float
+            Diagonal regulariser added to the covariance before the
+            Cholesky factorisation.
+
+    Returns:
+        tuple[Array, Array]
+            ``(mean, chol)`` of the matched Gaussian.
+    """
+    dim = particles.shape[-1]
+    mu = weighted_mean(particles, weights)
+    covar = scale**2 * weighted_covariance(particles, weights) + jitter * jnp.eye(dim)
+    return mu, jnp.linalg.cholesky(covar)
+
+
+def full_gaussian_log_prob(x: Array, mean: Array, chol: Array) -> Array:
+    """Multivariate Gaussian log-density from a Cholesky factor.
+
+    Args:
+        x: Array
+            Evaluation points, shape (..., dim).
+        mean: Array
+            Mean, shape (dim,).
+        chol: Array
+            Lower-triangular Cholesky factor of the covariance,
+            shape (dim, dim).
+
+    Returns:
+        Array
+            Log-density, shape (...).
+    """
+    dim = x.shape[-1]
+    diff = x - mean
+    solved = solve_triangular(chol, diff.reshape(-1, dim).T, lower=True)
+    quadratic = jnp.sum(jnp.square(solved), axis=0).reshape(diff.shape[:-1])
+    log_det = 2.0 * jnp.sum(jnp.log(jnp.diagonal(chol)))
+    return -0.5 * (quadratic + log_det + dim * jnp.log(2.0 * jnp.pi))
+
+
+def gaussian_log_prob(x: Array, mean: Array, step_size: float) -> Array:
+    """Isotropic Gaussian log-density with standard deviation ``step_size``.
+
+    Args:
+        x: Array
+            Evaluation point, shape (..., dim).
+        mean: Array
+            Mean, shape (..., dim).
+        step_size: float
+            Standard deviation shared by all dimensions.
+
+    Returns:
+        Array
+            Log-density, shape (...).
+    """
+    dim = x.shape[-1]
+    variance = step_size**2
+    quadratic = jnp.sum(jnp.square(x - mean), axis=-1) / variance
+    return -0.5 * (quadratic + dim * jnp.log(2.0 * jnp.pi * variance))

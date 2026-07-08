@@ -23,19 +23,14 @@ from rsed.inference.weights import systematic_resampling
 from rsed.types import BeliefInfo
 from rsed.types import GaussianLikelihood
 from rsed.types import KalmanBelief
-from rsed.types import Kernel
+from rsed.inference.types import Kernel
 from rsed.types import Likelihood
 from rsed.types import Prior
 from rsed.types import SMCBelief
 
 
 class ParametricDynamics(NamedTuple):
-    r"""Transition obtained by fixing $\theta$ in a :class:`Likelihood`.
-
-    Implements the :class:`rsed.types.Dynamics` protocol: ``sample`` and
-    ``log_prob`` over $(x_t, \xi_t) \mapsto x_{t+1}$, with the parameter
-    bound at construction time.
-    """
+    r"""Transition obtained by fixing $\theta$ in a :class:`Likelihood`."""
 
     likelihood: Likelihood
     theta: Array
@@ -56,9 +51,8 @@ class ParametricDynamics(NamedTuple):
 
 
 def _smc_flatten(x):
-    return (x.prior,), (
+    return (x.prior, x.kernel), (
         x.likelihood,
-        x.kernel,
         x.ess_threshold,
         x.resample_fn,
         x.num_particles,
@@ -66,9 +60,10 @@ def _smc_flatten(x):
 
 
 def _smc_unflatten(aux, children):
-    likelihood, kernel, ess_threshold, resample_fn, num_particles = aux
+    likelihood, ess_threshold, resample_fn, num_particles = aux
+    prior, kernel = children
     return SMCBeliefDynamics(
-        prior=children[0],
+        prior=prior,
         likelihood=likelihood,
         kernel=kernel,
         ess_threshold=ess_threshold,
@@ -78,15 +73,7 @@ def _smc_unflatten(aux, children):
 
 
 class SMCBeliefDynamics(NamedTuple):
-    r"""Belief-conditioned transition with $\alpha$-tilted posterior sampling.
-
-    Implements :class:`rsed.types.BeliefDynamics`. Holds the likelihood,
-    the prior used to initialise the SMC belief, the refresh kernel, and
-    the resampling configuration. The robustness parameter $\alpha$ is
-    **not** stored on the object: it is supplied by the caller at every
-    method invocation so the same dynamics can be reused across
-    robustness levels.
-    """
+    r"""Belief-conditioned transition with $\alpha$-tilted posterior sampling."""
 
     prior: Prior
     likelihood: Likelihood

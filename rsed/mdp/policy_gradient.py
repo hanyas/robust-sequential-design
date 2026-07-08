@@ -1,7 +1,4 @@
-"""
-Score climbing for fully-observed MDPs: SMC E-step and policy-gradient
-M-step on the tempered path measure.
-"""
+"""Policy gradient for fully-observed MDPs: SMC E-step and policy-gradient M-step on the tempered path measure."""
 
 from __future__ import annotations
 
@@ -16,41 +13,35 @@ import optax
 from rsed.inference.weights import systematic_resampling
 from rsed.mdp._smc_core import backward_tracing
 from rsed.mdp._smc_core import smc_for_mdp
-from rsed.policy import RecurrentHistoryGaussPolicy
-from rsed.policy import train_recurrent_history_gauss_policy
+from rsed.policy import GaussRecurrentPolicy
+from rsed.policy import train_gauss_recurrent_policy
 from rsed.types import Dynamics
 from rsed.types import MDPReward
 from rsed.utils import batch_data
 
 
-def score_climbing(
+def policy_gradient(
     rng_key: Array,
-    num_time_steps: int,
-    num_particles: int,
-    policy: RecurrentHistoryGaussPolicy,
+    policy: GaussRecurrentPolicy,
     dynamics: Dynamics,
     reward_fn: MDPReward,
+    *,
     temperature: float,
-    num_epochs: int,
-    batch_size: int,
-    learning_rate: float = 3e-4,
+    num_time_steps: int,
+    num_particles: int,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
+    num_epochs: int,
+    policy_batch_size: int,
+    policy_learning_rate: float = 3e-4,
     callback: Callable | None = None,
-) -> RecurrentHistoryGaussPolicy:
-    """Score-climbing loop: alternate SMC (E) and policy gradient (M).
-
-    The policy is mutated in place by the M-step updates; the same module is
-    returned for convenience.
+) -> GaussRecurrentPolicy:
+    """Policy-gradient loop (score-climbing / inclusive-KL M-step): alternate SMC (E) and policy gradient (M).
 
     Args:
         rng_key: Array
             Random key.
-        num_time_steps: int
-            Trajectory length T.
-        num_particles: int
-            SMC particle count N.
-        policy: RecurrentHistoryGaussPolicy
+        policy: GaussRecurrentPolicy
             Recurrent policy, updated in place.
         dynamics: Dynamics
             Sample-able transition.
@@ -58,25 +49,29 @@ def score_climbing(
             ``reward_fn(obs, design) -> reward``.
         temperature: float
             Inverse temperature.
-        num_epochs: int
-            Number of E-M iterations.
-        batch_size: int
-            Mini-batch size for M-step gradient updates.
-        learning_rate: float
-            Adam learning rate used for the M-step.
+        num_time_steps: int
+            Trajectory length T.
+        num_particles: int
+            SMC particle count N.
         ess_threshold: float
             Adaptive resampling threshold.
         resample_fn: Callable
             Resampling strategy.
+        num_epochs: int
+            Number of E-M iterations.
+        policy_batch_size: int
+            Mini-batch size for M-step gradient updates.
+        policy_learning_rate: float
+            Adam learning rate for the policy M-step.
         callback: Callable | None
             Optional ``fn(epoch)`` called at the start of every epoch and
             once more after the final epoch.
 
     Returns:
-        RecurrentHistoryGaussPolicy
+        GaussRecurrentPolicy
             The updated policy module.
     """
-    optimizer = nnx.Optimizer(policy, optax.adamw(learning_rate), wrt=nnx.Param)
+    optimizer = nnx.Optimizer(policy, optax.adamw(policy_learning_rate), wrt=nnx.Param)
 
     if callback is not None:
         callback(0)
@@ -86,12 +81,12 @@ def score_climbing(
         rng_key, sub_key = random.split(rng_key, 2)
         history = smc_for_mdp(
             rng_key=sub_key,
-            num_time_steps=num_time_steps,
-            num_particles=num_particles,
             policy=policy,
             dynamics=dynamics,
             reward_fn=reward_fn,
             temperature=temperature,
+            num_time_steps=num_time_steps,
+            num_particles=num_particles,
             ess_threshold=ess_threshold,
             resample_fn=resample_fn,
         )
@@ -101,12 +96,12 @@ def score_climbing(
 
         # --- M-step: maximise policy log-prob on sampled data ---
         rng_key, sub_key = random.split(rng_key)
-        batch_indices = batch_data(sub_key, num_particles, batch_size)
+        batch_indices = batch_data(sub_key, num_particles, policy_batch_size)
         for batch_idx in batch_indices:
             designs = jax.tree.map(lambda x: x[:, batch_idx], particles.designs)
             observations = jax.tree.map(lambda x: x[:, batch_idx], particles.observations)
 
-            train_recurrent_history_gauss_policy(
+            train_gauss_recurrent_policy(
                 policy=policy,
                 optimizer=optimizer,
                 observations=observations,

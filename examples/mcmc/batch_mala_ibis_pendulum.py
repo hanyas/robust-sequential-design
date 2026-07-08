@@ -1,6 +1,4 @@
-"""
-Batched IBIS (MALA kernel) on the pendulum model.
-"""
+"""Batched IBIS (MALA kernel) on the pendulum model."""
 
 from __future__ import annotations
 
@@ -17,9 +15,9 @@ from rsed.inference import resample_smc_belief
 from rsed.inference import systematic_resampling
 from rsed.inference import update_smc_belief
 from rsed.inference.mala import create_mala_kernel
-from rsed.policy import RecurrentHistoryUniformPolicy
+from rsed.inference.types import Kernel
+from rsed.policy import UniformRecurrentPolicy
 from rsed.types import BeliefInfo
-from rsed.types import Kernel
 from rsed.types import Likelihood
 from rsed.types import Prior
 from rsed.types import SMCBelief
@@ -29,7 +27,7 @@ def generate_trajectory(
     rng_key: Array,
     prior: Prior,
     likelihood: Likelihood,
-    policy: RecurrentHistoryUniformPolicy,
+    policy: UniformRecurrentPolicy,
     init_obs: Array,
     num_time_steps: int,
 ) -> tuple[Array, Array, Array]:
@@ -145,9 +143,9 @@ if __name__ == "__main__":
     prior = ssm.prior
     likelihood = ssm.likelihood
     init_obs = likelihood.init(random.PRNGKey(0))
-    num_time_steps = ssm.num_time_steps
+    num_time_steps = 50
 
-    policy = RecurrentHistoryUniformPolicy(
+    policy = UniformRecurrentPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )

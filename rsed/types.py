@@ -1,6 +1,4 @@
-"""Cross-cutting types: distributions, dynamics, beliefs, kernels, and
-SMC bookkeeping containers / per-step diagnostics.
-"""
+"""Distributions, dynamics, beliefs, and SMC containers / per-step diagnostics."""
 
 from __future__ import annotations
 
@@ -26,12 +24,7 @@ class Prior(Protocol):
 
 @runtime_checkable
 class Likelihood(Protocol):
-    r"""Generative observation model $p(x_{t+1} \mid x_t, \xi_t, \theta)$.
-
-    The generic surface that SMC-based inference relies on: sampling and
-    pointwise log-density, plus the shape attributes needed to allocate
-    particles and trajectories.
-    """
+    r"""Generative observation model $p(x_{t+1} \mid x_t, \xi_t, \theta)$."""
 
     obs_dim: int
     design_dim: int
@@ -58,14 +51,7 @@ class Likelihood(Protocol):
 
 @runtime_checkable
 class GaussianLikelihood(Likelihood, Protocol):
-    r"""Linear-Gaussian likelihood whose observation conditional is
-
-    $x_{t+1} \mid x_t, \xi_t, \theta \sim \mathcal{N}(H\theta + h, R)$.
-
-    Exposing ``statistics`` lets the conjugate (Kalman) filter do closed-form
-    updates instead of SMC. Any likelihood that admits this decomposition
-    satisfies this Protocol and can be consumed by ``update_kalman_belief``.
-    """
+    r"""Linear-Gaussian likelihood whose observation conditional is"""
 
     def statistics(
         self,
@@ -76,14 +62,7 @@ class GaussianLikelihood(Likelihood, Protocol):
 
 @runtime_checkable
 class Dynamics(Protocol):
-    r"""Sample-able transition $p(x_{t+1} \mid x_t, \xi_t)$ with no exposed
-    parameter.
-
-    Produced by binding a :class:`Likelihood` to a concrete $\theta$ (see
-    :class:`rsed.envs.dynamics.ParametricDynamics`). Mirrors the surface of
-    ``Prior`` / ``Likelihood`` so the transition can be passed around as a
-    first-class object with ``sample`` / ``log_prob``.
-    """
+    r"""Sample-able transition $p(x_{t+1} \mid x_t, \xi_t)$."""
 
     obs_dim: int
     design_dim: int
@@ -105,23 +84,7 @@ class Dynamics(Protocol):
 
 @runtime_checkable
 class BeliefDynamics(Protocol):
-    r"""Belief-conditioned transition for a Bayes-adaptive MDP.
-
-    The transition conditions on the current belief over $\theta$ — the
-    ``sample`` call draws a $\theta$ from the *nominal* posterior
-    (recovered from the alpha-tilted belief by deterministic
-    reweighting, matching the objective's nominal path measure) and
-    pushes the state forward through the underlying likelihood. The
-    belief itself evolves via ``init_belief`` / ``update_belief``.
-
-    ``alpha`` is **not** stored on the implementation; it is threaded
-    through the call sites by the algorithm so the same dynamics object
-    can be reused across robustness levels.
-
-    The concrete belief type is implementation-defined: SMC particle clouds
-    (:class:`SMCBelief`) for nonparametric posteriors or Gaussian moments
-    (:class:`KalmanBelief`) for the conjugate linear-Gaussian case.
-    """
+    r"""Belief-conditioned transition for a Bayes-adaptive MDP."""
 
     obs_dim: int
     design_dim: int
@@ -161,6 +124,19 @@ class BeliefDynamics(Protocol):
     ) -> tuple["SMCBelief | KalmanBelief", "BeliefInfo"]: ...
 
 
+@runtime_checkable
+class Tokenizer(Protocol):
+    """Turns raw inputs into a weighted set of per-element tokens."""
+
+    @property
+    def raw_dim(self) -> int: ...
+
+    @property
+    def num_weights(self) -> int: ...
+
+    def __call__(self, *raw: Array) -> tuple[Array, Array]: ...
+
+
 class SMCBelief(NamedTuple):
     """Particle approximation of an alpha-tilted posterior belief.
 
@@ -193,8 +169,6 @@ class SMCBelief(NamedTuple):
 class KalmanBelief(NamedTuple):
     """Gaussian approximation of a posterior belief.
 
-    Used in the conjugate (Kalman) filter as a closed-form alternative to SMC.
-
     Attributes:
         mean: Array
             Posterior mean.
@@ -209,31 +183,8 @@ class KalmanBelief(NamedTuple):
 Belief = Union[SMCBelief, KalmanBelief]
 
 
-@runtime_checkable
-class Kernel(Protocol):
-    """An MCMC move kernel that refreshes particles after resampling."""
-
-    name: str
-
-    def apply(
-        self,
-        rng_key: Array,
-        alpha: float,
-        prior: Prior,
-        likelihood: Likelihood,
-        belief: SMCBelief,
-        observations: Array,
-        designs: Array,
-        time_index: int,
-    ) -> tuple[SMCBelief, Array]: ...
-
-
 class Cache(NamedTuple):
     """Pre-allocated buffers for the full observation and design histories.
-
-    Used to avoid repeated memory allocation during the SMC forward sweep.
-    Layout is particle-major so per-particle history slices are contiguous;
-    this matches what both the belief update and history-set policy consume.
 
     Attributes:
         observations: Array
@@ -248,9 +199,6 @@ class Cache(NamedTuple):
 
 class Particles(NamedTuple):
     """Collection of trajectory particles for SMC-based MDP control.
-
-    Each particle carries the recurrent policy state, the current observation,
-    and the most recent design.
 
     Attributes:
         carry: list[Array]
@@ -269,10 +217,6 @@ class Particles(NamedTuple):
 
 class History(NamedTuple):
     """Weighted particle cloud produced by the SMC forward sweep.
-
-    Accumulates one entry per time step. After ``smc_for_mdp`` /
-    ``smc_for_bamdp`` every field has leading length T+1; index 0 holds
-    the initial entry prepended by the sweep.
 
     Attributes:
         particles: Particles

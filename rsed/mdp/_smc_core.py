@@ -1,6 +1,4 @@
-"""
-SMC-based trajectory sampling for MDP control.
-"""
+"""SMC-based trajectory sampling for MDP control."""
 
 from __future__ import annotations
 
@@ -14,7 +12,7 @@ import jax.numpy as jnp
 from rsed.inference.weights import effective_sample_size
 from rsed.inference.weights import normalize_log_weights
 from rsed.inference.weights import systematic_resampling
-from rsed.policy import RecurrentHistoryGaussPolicy
+from rsed.policy import GaussRecurrentPolicy
 from rsed.types import Dynamics
 from rsed.types import History
 from rsed.types import MDPReward
@@ -71,7 +69,7 @@ def resample_history(
 def smc_step(
     rng_key: Array,
     history: History,
-    policy: RecurrentHistoryGaussPolicy,
+    policy: GaussRecurrentPolicy,
     dynamics: Dynamics,
     reward_fn: MDPReward,
     temperature: float,
@@ -86,7 +84,7 @@ def smc_step(
             Random key.
         history: History
             Current particle cloud.
-        policy: RecurrentHistoryGaussPolicy
+        policy: GaussRecurrentPolicy
             Recurrent policy.
         dynamics: Dynamics
             Sample-able transition.
@@ -155,12 +153,13 @@ def smc_step(
 
 def smc_for_mdp(
     rng_key: Array,
-    num_time_steps: int,
-    num_particles: int,
-    policy: RecurrentHistoryGaussPolicy,
+    policy: GaussRecurrentPolicy,
     dynamics: Dynamics,
     reward_fn: MDPReward,
+    *,
     temperature: float = 0.1,
+    num_time_steps: int,
+    num_particles: int,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
     stochastic: bool = True,
@@ -170,11 +169,7 @@ def smc_for_mdp(
     Args:
         rng_key: Array
             Random key.
-        num_time_steps: int
-            Number of time steps T.
-        num_particles: int
-            Number of trajectory particles N.
-        policy: RecurrentHistoryGaussPolicy
+        policy: GaussRecurrentPolicy
             Recurrent policy (frozen during the sweep).
         dynamics: Dynamics
             Sample-able transition.
@@ -182,6 +177,10 @@ def smc_for_mdp(
             ``reward_fn(obs, design) -> reward``.
         temperature: float
             Inverse temperature on reward.
+        num_time_steps: int
+            Number of time steps T.
+        num_particles: int
+            Number of trajectory particles N.
         ess_threshold: float
             ESS fraction below which we resample. Pass ``0.0`` to disable.
         resample_fn: Callable

@@ -5,44 +5,16 @@ from jax import Array
 from jax import random
 import jax.numpy as jnp
 
+from rsed.inference.statistics import gaussian_log_prob
 from rsed.inference.tilting import log_alpha_target
-from rsed.types import Kernel
+from rsed.inference.types import Kernel
 from rsed.types import Likelihood
 from rsed.types import Prior
 from rsed.types import SMCBelief
 
 
-def gaussian_log_prob(x: Array, mean: Array, step_size: float) -> Array:
-    """Isotropic Gaussian log-density with standard deviation ``step_size``.
-
-    Used for the forward/reverse proposal terms of the MALA acceptance
-    ratio.
-
-    Args:
-        x: Array
-            Evaluation point, shape (..., dim).
-        mean: Array
-            Mean, shape (..., dim).
-        step_size: float
-            Standard deviation shared by all dimensions.
-
-    Returns:
-        Array
-            Log-density, shape (...).
-    """
-    dim = x.shape[-1]
-    variance = step_size**2
-    quadratic = jnp.sum(jnp.square(x - mean), axis=-1) / variance
-    return -0.5 * (quadratic + dim * jnp.log(2.0 * jnp.pi * variance))
-
-
 class MALAKernel:
-    """Metropolis-adjusted Langevin rejuvenation kernel.
-
-    Proposes along the gradient of the alpha-tilted log-target and
-    corrects with the asymmetric-proposal MH ratio built from
-    ``gaussian_log_prob``.
-    """
+    """Metropolis-adjusted Langevin rejuvenation kernel."""
 
     name = "mala"
 
@@ -154,3 +126,15 @@ def create_mala_kernel(
             The move kernel consumed by ``SMCBeliefDynamics``.
     """
     return MALAKernel(step_size=step_size, num_moves=num_moves)
+
+
+def _mala_flatten(kernel: MALAKernel):
+    return (), (kernel.step_size, kernel.num_moves)
+
+
+def _mala_unflatten(aux, children):
+    step_size, num_moves = aux
+    return MALAKernel(step_size=step_size, num_moves=num_moves)
+
+
+jax.tree_util.register_pytree_node(MALAKernel, _mala_flatten, _mala_unflatten)

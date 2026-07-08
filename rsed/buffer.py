@@ -1,23 +1,4 @@
-"""
-Replay buffers for the rsac variants.
-
-- ``EpisodeBuffer`` stores fixed-length episodes and samples R2D2-style
-  sub-windows; consumed by the recurrent variant (and the MDP trainer).
-- ``PooledBuffer`` stores flat transitions, each carrying the
-  full padded history at the moment it was generated; consumed by the
-  pooled variant. The encoder's ``mask`` selects current-state
-  pairs and ``next_mask`` the next-state pairs (one extra valid pair).
-- ``BeliefBuffer`` stores flat belief-space transitions; consumed by
-  the belief variant.
-
-Indexing convention for the pooled buffer (0-indexed decision time ``t``):
-- ``observations[t]`` is the observation entering decision time ``t``.
-- ``designs[t]`` is the design chosen at decision time ``t``.
-- The encoder's pair at index ``k`` is
-  ``(designs[k], observations[k + 1])``.
-- For a transition recorded at decision time ``t`` (after the env step):
-  ``mask[k] = 1`` iff ``k < t``; ``next_mask[k] = 1`` iff ``k < t + 1``.
-"""
+"""Replay buffers for the rsac variants."""
 
 from __future__ import annotations
 
@@ -143,11 +124,6 @@ class EpisodeBuffer:
     def push(self, episodes: dict) -> None:
         """Insert a batch of parallel episodes.
 
-        Internally the design track is stored shifted by one slot with a
-        zero design at index 0, so that windowed samples always carry
-        the design preceding each observation — the pair layout the
-        history encoders consume.
-
         Args:
             episodes: dict
                 ``observations`` of shape (N, T+1, obs_dim),
@@ -219,11 +195,6 @@ class EpisodeBuffer:
 
 class PooledBatch(NamedTuple):
     """A flat batch of transitions with per-row trajectory and masks.
-
-    The action chosen at the current step is not stored explicitly — it is
-    the design at slot ``next_mask - mask`` (a one-hot indicator of the
-    just-filled position) and can be recovered from ``designs`` when
-    needed at the loss callsite.
 
     Fields:
         observations: Array
@@ -368,11 +339,6 @@ class PooledBuffer:
 class BeliefBatch(NamedTuple):
     """A flat batch of belief-space transitions.
 
-    Each row is a single ``(belief, observation, design, reward,
-    next_belief, next_observation, terminal)`` tuple. Used by the
-    belief-conditioned RSAC variant where the network forward sees only
-    one decision time at a time, with no history dimension.
-
     Fields:
         belief: SMCBelief | KalmanBelief
             Belief at the current decision time. Each leaf has leading
@@ -405,12 +371,7 @@ class BeliefBatch(NamedTuple):
 
 
 class BeliefBuffer:
-    """Fixed-capacity numpy ring buffer over flat belief-space transitions.
-
-    Mirrors ``PooledBuffer``'s API (``ready`` / ``push`` / ``sample``)
-    plus tree-mapped allocation for the per-row belief leaves, copied
-    from the legacy ``BeliefEpisodeReplayBuffer``.
-    """
+    """Fixed-capacity numpy ring buffer over flat belief-space transitions."""
 
     def __init__(
         self,

@@ -1,10 +1,4 @@
-"""
-Risk-sensitive soft policy-critic on the BA-MDP, recurrent-history variant.
-
-Networks condition on a GRU encoding of the ``(observation, design)``
-history. The replay buffer stores whole episodes and samples R2D2-style
-windows, so gradient updates see time-major sequences.
-"""
+"""Risk-sensitive soft policy-critic on the BA-MDP, recurrent-history variant."""
 
 from __future__ import annotations
 
@@ -27,9 +21,9 @@ from rsed.bamdp._rsac_core import update_entropy
 from rsed.bamdp._rsac_core import update_target
 from rsed.buffer import EpisodeBatch
 from rsed.buffer import EpisodeBuffer
-from rsed.critic import RecurrentHistoryCriticEnsemble
+from rsed.critic import RecurrentCriticEnsemble
 from rsed.inference import Cache
-from rsed.policy import RecurrentHistoryGaussPolicy
+from rsed.policy import GaussRecurrentPolicy
 from rsed.types import BAMDPReward
 from rsed.types import Belief
 from rsed.types import BeliefDynamics
@@ -42,7 +36,7 @@ def step_policy(
     carry: list[Array],
     *,
     alpha: float,
-    policy: RecurrentHistoryGaussPolicy,
+    policy: GaussRecurrentPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     num_sim_envs: int,
@@ -50,13 +44,6 @@ def step_policy(
     time_index: int,
 ) -> tuple[Cache, Belief, list[Array], Array]:
     """A single BA-MDP recurrent rollout step (analogue of ``smc_step``).
-
-    1-indexed ``time_index`` runs from ``1`` to ``num_time_steps``: the
-    current observation lives at cache slot ``time_index - 1``, the
-    previous design at slot ``time_index - 2`` (wraps to ``T - 1`` at
-    ``time_index = 1`` — still zero, since that slot is only written at
-    the final step), the new design lands at slot ``time_index - 1``,
-    and the new observation at slot ``time_index``.
 
     Args:
         rng_key: Array
@@ -70,7 +57,7 @@ def step_policy(
         alpha: float
             Sibson robustness parameter threaded into ``dynamics`` and
             ``reward_fn``.
-        policy: RecurrentHistoryGaussPolicy
+        policy: GaussRecurrentPolicy
             Recurrent Gaussian policy.
         dynamics: BeliefDynamics
             Belief-conditioned transition.
@@ -139,37 +126,30 @@ def step_policy(
 )
 def execute_policy(
     rng_key: Array,
-    alpha: float,
-    policy: RecurrentHistoryGaussPolicy,
+    policy: GaussRecurrentPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     *,
+    alpha: float,
     num_time_steps: int,
     num_sim_envs: int,
     stochastic: bool = True,
 ) -> dict:
     """Roll out ``num_sim_envs`` parallel BA-MDP episodes under ``policy``.
 
-    Each episode carries an inner SMC / Kalman belief cloud. The per-step
-    reward is the robust one-step log-potential ``rho_t = log Psi_t``
-    computed by ``reward_fn`` from the current belief. Belief is held
-    only inside the rollout — the returned dict carries
-    ``observations`` / ``designs`` / ``rewards`` so the (history-only)
-    replay buffer can consume it directly.
-
     Args:
         rng_key: Array
             Random key.
-        alpha: float
-            Sibson robustness parameter threaded into ``dynamics`` and
-            ``reward_fn``.
-        policy: RecurrentHistoryGaussPolicy
+        policy: GaussRecurrentPolicy
             Recurrent Gaussian sampler used at every step.
         dynamics: BeliefDynamics
             Belief-conditioned transition providing ``sample`` /
             ``init_belief`` / ``update_belief``.
         reward_fn: BAMDPReward
             ``reward_fn(alpha, next_obs, belief, obs, design) -> reward``.
+        alpha: float
+            Sibson robustness parameter threaded into ``dynamics`` and
+            ``reward_fn``.
         num_time_steps: int
             Number of time steps per episode (T).
         num_sim_envs: int
@@ -237,8 +217,8 @@ def execute_policy(
 def compute_td_targets(
     rng_key: Array,
     batch: EpisodeBatch,
-    policy: RecurrentHistoryGaussPolicy,
-    targets: RecurrentHistoryCriticEnsemble,
+    policy: GaussRecurrentPolicy,
+    targets: RecurrentCriticEnsemble,
     *,
     discount: float,
     risk_param: float,
@@ -252,9 +232,9 @@ def compute_td_targets(
             Random key for sampling next designs.
         batch: EpisodeBatch
             Sampled window.
-        policy: RecurrentHistoryGaussPolicy
+        policy: GaussRecurrentPolicy
             Current online policy. Used to sample next-state designs.
-        targets: RecurrentHistoryCriticEnsemble
+        targets: RecurrentCriticEnsemble
             Target critic ensemble providing the bootstrap Q-values.
         discount: float
             Reward discount.
@@ -292,7 +272,7 @@ def compute_td_targets(
 def critic_loss(
     values: Array,
     batch: EpisodeBatch,
-    critics: RecurrentHistoryCriticEnsemble,
+    critics: RecurrentCriticEnsemble,
     risk_param: float,
 ) -> tuple[Array, Array]:
     """MSE in ``T_eta``-space between per-head Q and shared values.
@@ -302,7 +282,7 @@ def critic_loss(
             Pre-computed TD values in ``T_eta``-space, shape ``(T, N)``.
         batch: EpisodeBatch
             Sampled window.
-        critics: RecurrentHistoryCriticEnsemble
+        critics: RecurrentCriticEnsemble
             Online critic ensemble.
         risk_param: float
             Risk parameter.
@@ -329,8 +309,8 @@ def policy_loss(
     rng_key: Array,
     batch: EpisodeBatch,
     hidden: Array,
-    policy: RecurrentHistoryGaussPolicy,
-    critics: RecurrentHistoryCriticEnsemble,
+    policy: GaussRecurrentPolicy,
+    critics: RecurrentCriticEnsemble,
     *,
     risk_param: float,
     entropy_mult: Array,
@@ -346,9 +326,9 @@ def policy_loss(
         hidden: Array
             Stop-gradient'd critic hidden states from the preceding
             ``critic_loss`` forward, shape ``(T, N, hidden_dim)``.
-        policy: RecurrentHistoryGaussPolicy
+        policy: GaussRecurrentPolicy
             Online policy whose parameters receive the gradient.
-        critics: RecurrentHistoryCriticEnsemble
+        critics: RecurrentCriticEnsemble
             Online critic ensemble (post-update; treated as constant
             w.r.t. its own params via ``argnums=0`` in the calling
             ``value_and_grad``).
@@ -384,24 +364,19 @@ def policy_loss(
 def update_critic(
     values: Array,
     batch: EpisodeBatch,
-    critics: RecurrentHistoryCriticEnsemble,
+    critics: RecurrentCriticEnsemble,
     critic_opt: nnx.Optimizer,
     *,
     risk_param: float,
 ) -> tuple[Array, Array]:
     """One critic gradient step.
 
-    Takes pre-computed ``values`` (produced by a separately-jit'd
-    ``compute_td_targets`` call) and runs a single Adam step on
-    ``critics``. Returns the loss alongside the stop-gradient'd critic
-    hidden states from this forward pass, reusable by the policy update.
-
     Args:
         values: Array
             Pre-computed TD values in ``T_eta``-space, shape ``(T, N)``.
         batch: EpisodeBatch
             Sampled window.
-        critics: RecurrentHistoryCriticEnsemble
+        critics: RecurrentCriticEnsemble
             Online critic ensemble, mutated in place.
         critic_opt: nnx.Optimizer
             Optimizer wrapping ``critics``.
@@ -430,26 +405,15 @@ def update_policy(
     rng_key: Array,
     batch: EpisodeBatch,
     hidden: Array,
-    policy: RecurrentHistoryGaussPolicy,
+    policy: GaussRecurrentPolicy,
     policy_opt: nnx.Optimizer,
-    critics: RecurrentHistoryCriticEnsemble,
+    critics: RecurrentCriticEnsemble,
     *,
     risk_param: float,
     entropy_mult: Array,
     num_design_samples: int,
 ) -> tuple[Array, Array]:
     """One policy gradient step using the post-update critic.
-
-    Both ``policy`` and ``critics`` are passed to ``nnx.value_and_grad``;
-    ``argnums=0`` takes the gradient w.r.t. the policy only. Passing
-    ``critics`` explicitly (rather than closing over it) keeps its
-    Param trace level consistent with ``policy``'s, which is required
-    for the inner ``nnx.vmap`` over the critic ensemble axis.
-
-    Returns the policy loss alongside ``log_prob_mean``: the masked mean
-    log-probability of the sampled designs, supplied as an aux output of
-    ``policy_loss`` so the SAC v2 entropy update can consume it without a
-    second forward pass.
 
     Args:
         rng_key: Array
@@ -459,11 +423,11 @@ def update_policy(
         hidden: Array
             Stop-gradient'd critic hidden states from the critic
             update, shape ``(T, N, hidden_dim)``.
-        policy: RecurrentHistoryGaussPolicy
+        policy: GaussRecurrentPolicy
             Online policy, mutated in place.
         policy_opt: nnx.Optimizer
             Optimizer wrapping ``policy``.
-        critics: RecurrentHistoryCriticEnsemble
+        critics: RecurrentCriticEnsemble
             Online critic ensemble (held constant in this update).
         risk_param: float
             Risk parameter.
@@ -498,53 +462,36 @@ def update_policy(
 
 def actor_critic(
     rng_key: Array,
-    alpha: float,
-    policy: RecurrentHistoryGaussPolicy,
-    critics: RecurrentHistoryCriticEnsemble,
-    targets: RecurrentHistoryCriticEnsemble,
+    policy: GaussRecurrentPolicy,
+    critics: RecurrentCriticEnsemble,
+    targets: RecurrentCriticEnsemble,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     *,
-    num_epochs: int,
-    num_sim_envs: int,
+    alpha: float,
+    discount: float = 0.99,
+    entropy_mult: float = 1.0,
     num_time_steps: int,
-    num_updates_per_epoch: int,
-    num_design_samples: int,
+    num_sim_envs: int,
     max_buffer_size: int,
     min_buffer_size: int,
+    window_length: int = 0,
+    burn_in_length: int = 0,
+    num_epochs: int,
+    num_updates_per_epoch: int,
     batch_size: int,
-    discount: float = 0.99,
+    num_design_samples: int,
     policy_lr: float = 3e-4,
     critic_lr: float = 3e-4,
     polyak_lr: float = 0.005,
     entropy_lr: float | None = 3e-4,
-    entropy_mult: float = 1.0,
     entropy_decay: float = 0.0,
-    window_length: int = 0,
-    burn_in_length: int = 0,
     callback: Callable | None = None,
-) -> RecurrentHistoryGaussPolicy:
+) -> GaussRecurrentPolicy:
     """Risk-sensitive SAC training loop on the BA-MDP, recurrent variant.
 
-    - Warm-up: before the first epoch, run rollouts under the current
-      ``policy`` repeatedly until the buffer holds at least
-      ``min_buffer_size`` episodes.
-    - Per epoch: collect one rollout of ``num_sim_envs`` parallel
-      episodes for ``T`` decisions, push them into the buffer, then take
-      ``num_updates_per_epoch`` SAC updates (target eval -> critic step
-      -> policy step -> entropy step -> polyak step) on freshly sampled
-      windows.
-
-    Policy and critics must be pre-constructed by the caller; ``targets``
-    should be an independent copy of ``critics`` (e.g.
-    ``nnx.clone(critics)``).
-
-    See ``rsed.bamdp.actor_critic.actor_critic`` for the shared argument
-    documentation; this variant is the only one that consumes
-    ``window_length`` / ``burn_in_length``.
-
     Returns:
-        RecurrentHistoryGaussPolicy
+        GaussRecurrentPolicy
             The trained online policy.
     """
     risk_param = (alpha - 1.0) / alpha
@@ -577,10 +524,10 @@ def actor_critic(
         rng_key, sub_key = random.split(rng_key)
         episodes = execute_policy(
             rng_key=sub_key,
-            alpha=alpha,
             policy=policy,
             dynamics=dynamics,
             reward_fn=reward_fn,
+            alpha=alpha,
             num_time_steps=num_time_steps,
             num_sim_envs=num_sim_envs,
         )
@@ -593,10 +540,10 @@ def actor_critic(
         rng_key, sub_key = random.split(rng_key)
         episodes = execute_policy(
             rng_key=sub_key,
-            alpha=alpha,
             policy=policy,
             dynamics=dynamics,
             reward_fn=reward_fn,
+            alpha=alpha,
             num_time_steps=num_time_steps,
             num_sim_envs=num_sim_envs,
         )

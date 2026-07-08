@@ -13,7 +13,7 @@ import jax.numpy as jnp
 
 from rsed.envs.models.pendulum import GaussianPrior
 from rsed.inference.weights import systematic_resampling
-from rsed.types import Kernel
+from rsed.inference.types import Kernel
 
 _DESIGN_SHIFT = 0.0
 _DESIGN_SCALE = 4.0
@@ -23,22 +23,7 @@ _OBSERVATION_HIGH = 10.0
 
 
 class LocationLikelihood(NamedTuple):
-    r"""Foster-style location-finding likelihood.
-
-    Each step the experimenter places a probe at $\xi \in [-c, c]^d$ and hears
-    a noisy reading $y \sim \mathcal{N}(\log \mu(\xi, \theta), \sigma^2)$ where
-
-    $\mu(\xi, \theta) = b + \sum_{i=1}^{k} a / (m + \|\theta_i - \xi\|^2)$
-
-    with per-source amplitude $a$, background $b$, and smoothing $m$.
-
-    is the aggregate intensity from $k$ unknown source locations
-    $\theta = (\theta_1, \ldots, \theta_k) \in \mathbb{R}^{k \times d}$,
-    flattened to a $(kd,)$ parameter vector for the BA-MDP plumbing.
-
-    The previous-observation argument is ignored: observations are i.i.d.
-    given $\theta$ and the design.
-    """
+    r"""Foster-style location-finding likelihood."""
 
     obs_dim: int = 1
     param_dim: int = 4
@@ -82,29 +67,23 @@ _DEFAULT_PRIOR_MEAN = jnp.zeros(_DEFAULT_PARAM_DIM)
 _DEFAULT_PRIOR_COV = jnp.eye(_DEFAULT_PARAM_DIM)
 
 
-def create_location_ssm(num_time_steps: int = 10):
+def create_location_ssm():
     """Location-finding state-space model with the default Gaussian prior.
-
-    Args:
-        num_time_steps: int
-            Episode horizon ``T``.
 
     Returns:
         SSM
-            Likelihood, prior, and horizon bundled for inference-only use.
+            Likelihood and prior bundled for inference-only use.
     """
     from rsed.envs.types import SSM
 
     return SSM(
         likelihood=LocationLikelihood(),
         prior=GaussianPrior(mean=_DEFAULT_PRIOR_MEAN, cov=_DEFAULT_PRIOR_COV),
-        num_time_steps=num_time_steps,
     )
 
 
 def create_location_bamdp(
     kernel: Kernel,
-    num_time_steps: int = 10,
     num_particles: int = 128,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
@@ -114,8 +93,6 @@ def create_location_bamdp(
     Args:
         kernel: Kernel
             Rejuvenation move kernel for the inner SMC belief.
-        num_time_steps: int
-            Episode horizon ``T``.
         num_particles: int
             Inner belief particles ``M``.
         ess_threshold: float
@@ -125,7 +102,7 @@ def create_location_bamdp(
 
     Returns:
         BAMDP
-            Belief dynamics, robust info-gain reward, and horizon bundled
+            Belief dynamics and robust info-gain reward bundled
             for training.
     """
     from rsed.envs.dynamics import SMCBeliefDynamics
@@ -149,6 +126,5 @@ def create_location_bamdp(
     return BAMDP(
         dynamics=dynamics,
         reward_fn=reward_fn,
-        num_time_steps=num_time_steps,
         normalizer=normalizer,
     )

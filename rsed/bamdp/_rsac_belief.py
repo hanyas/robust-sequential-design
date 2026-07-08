@@ -1,14 +1,4 @@
-"""
-Risk-sensitive soft policy-critic on the BA-MDP, belief-conditioned variant.
-
-Networks condition on the particle belief directly: the "state" of the
-underlying MDP is ``(belief, observation)`` and networks see one decision
-time at a time, with no history dimension. The replay buffer stores flat
-belief-space transitions. Unlike the pooled / recurrent variants, the
-epoch's gradient updates are interleaved with its env steps (classic
-off-policy SAC cadence): after each of the ``T`` env steps of an epoch,
-``num_updates_per_epoch / T`` updates run on freshly sampled batches.
-"""
+"""Risk-sensitive soft policy-critic on the BA-MDP, belief-conditioned variant."""
 
 from __future__ import annotations
 
@@ -30,8 +20,8 @@ from rsed.bamdp._rsac_core import update_entropy
 from rsed.bamdp._rsac_core import update_target
 from rsed.buffer import BeliefBatch
 from rsed.buffer import BeliefBuffer
-from rsed.critic import BeliefCriticEnsemble
-from rsed.policy import BeliefGaussPolicy
+from rsed.critic import SetCriticEnsemble
+from rsed.policy import GaussSetPolicy
 from rsed.types import BAMDPReward
 from rsed.types import Belief
 from rsed.types import BeliefDynamics
@@ -40,7 +30,7 @@ from rsed.types import BeliefDynamics
 def _step_base(
     rng_key: Array,
     alpha: float,
-    policy: BeliefGaussPolicy,
+    policy: GaussSetPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     belief: Belief,
@@ -54,17 +44,13 @@ def _step_base(
 ) -> tuple[BeliefBatch, Array, Array]:
     """Sample a design, advance dynamics, update belief.
 
-    Returns the populated ``BeliefBatch`` for the freshly-taken
-    transition plus the updated ``(obs_cache, design_cache)``. Shared
-    between ``init_episode`` and ``step_episode``.
-
     Args:
         rng_key: Array
             Random key.
         alpha: float
             Sibson robustness parameter threaded into ``dynamics`` and
             ``reward_fn``.
-        policy: BeliefGaussPolicy
+        policy: GaussSetPolicy
             Belief-conditioned Gaussian policy.
         dynamics: BeliefDynamics
             Belief-conditioned transition.
@@ -147,7 +133,7 @@ def _step_base(
 def init_episode(
     rng_key: Array,
     alpha: float,
-    policy: BeliefGaussPolicy,
+    policy: GaussSetPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     num_sim_envs: int,
@@ -156,26 +142,22 @@ def init_episode(
 ) -> tuple[BeliefBatch, Array, Array, Array]:
     """Initialise a fresh episode and take the first step.
 
-    Returns ``(batch, obs_cache, design_cache, time_idx)`` for the
-    first transition (``time_idx=0``). ``batch.terminal`` is ``1.0``
-    only in the degenerate ``num_time_steps == 1`` case.
-
     Args:
         rng_key: Array
             Random key.
-        alpha: float
-            Sibson robustness parameter threaded into ``dynamics`` and
-            ``reward_fn``.
-        policy: BeliefGaussPolicy
+        policy: GaussSetPolicy
             Belief-conditioned Gaussian policy.
         dynamics: BeliefDynamics
             Belief-conditioned transition.
         reward_fn: BAMDPReward
             Per-step reward.
-        num_sim_envs: int
-            Parallel simulation environments ``N``.
+        alpha: float
+            Sibson robustness parameter threaded into ``dynamics`` and
+            ``reward_fn``.
         num_time_steps: int
             Episode horizon ``T``.
+        num_sim_envs: int
+            Parallel simulation environments ``N``.
         stochastic: bool
             If ``True``, sample from the policy; otherwise use the mean.
 
@@ -218,7 +200,7 @@ def init_episode(
 def step_episode(
     rng_key: Array,
     alpha: float,
-    policy: BeliefGaussPolicy,
+    policy: GaussSetPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     batch: BeliefBatch,
@@ -231,24 +213,13 @@ def step_episode(
 ) -> tuple[BeliefBatch, Array, Array, Array]:
     """Advance one env step, auto-resetting at episode boundaries.
 
-    Branches on ``batch.terminal[0]``: a 0 routes to the in-episode
-    step (rotate ``next -> curr`` and take a new step from the rotated
-    state); a 1 routes to a fresh ``init_episode``. Single source of
-    truth for the episode lifecycle — callers never need to think
-    about boundaries.
-
-    Returns ``(next_batch, next_obs_cache, next_design_cache,
-    next_time_idx)``. Not ``nnx.jit``-decorated so it traces cleanly
-    inside an outer jit or scan; the trainer wraps it with ``nnx.jit``
-    locally inside ``actor_critic``.
-
     Args:
         rng_key: Array
             Random key.
         alpha: float
             Sibson robustness parameter threaded into ``dynamics`` and
             ``reward_fn``.
-        policy: BeliefGaussPolicy
+        policy: GaussSetPolicy
             Belief-conditioned Gaussian policy.
         dynamics: BeliefDynamics
             Belief-conditioned transition.
@@ -317,30 +288,28 @@ def step_episode(
 )
 def execute_policy(
     rng_key: Array,
-    alpha: float,
-    policy: BeliefGaussPolicy,
+    policy: GaussSetPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     *,
+    alpha: float,
     num_time_steps: int,
     num_sim_envs: int,
     stochastic: bool = True,
 ) -> dict:
     """Eval-only rollout — ``init_episode`` then ``lax.scan(step_episode)``.
 
-    Same kernel as the trainer; no buffer, no gradient updates.
-
     Args:
         rng_key: Array
             Random key.
-        alpha: float
-            Sibson robustness parameter.
-        policy: BeliefGaussPolicy
+        policy: GaussSetPolicy
             Belief-conditioned Gaussian policy.
         dynamics: BeliefDynamics
             Belief-conditioned transition.
         reward_fn: BAMDPReward
             ``reward_fn(alpha, next_obs, belief, obs, design) -> reward``.
+        alpha: float
+            Sibson robustness parameter.
         num_time_steps: int
             Episode horizon T.
         num_sim_envs: int
@@ -411,8 +380,8 @@ def execute_policy(
 def compute_td_targets(
     rng_key: Array,
     batch: BeliefBatch,
-    policy: BeliefGaussPolicy,
-    targets: BeliefCriticEnsemble,
+    policy: GaussSetPolicy,
+    targets: SetCriticEnsemble,
     *,
     discount: float,
     risk_param: float,
@@ -426,9 +395,9 @@ def compute_td_targets(
             Random key for sampling next designs.
         batch: BeliefBatch
             Sampled flat-transition batch.
-        policy: BeliefGaussPolicy
+        policy: GaussSetPolicy
             Current online policy. Used to sample next-state designs.
-        targets: BeliefCriticEnsemble
+        targets: SetCriticEnsemble
             Target critic ensemble providing the bootstrap Q-values.
         discount: float
             Reward discount.
@@ -463,7 +432,7 @@ def compute_td_targets(
 def critic_loss(
     values: Array,
     batch: BeliefBatch,
-    critics: BeliefCriticEnsemble,
+    critics: SetCriticEnsemble,
     risk_param: float,
 ) -> Array:
     """MSE in ``T_eta``-space between per-head Q and shared values.
@@ -473,7 +442,7 @@ def critic_loss(
             Pre-computed TD values in ``T_eta``-space, shape ``(B,)``.
         batch: BeliefBatch
             Sampled flat-transition batch.
-        critics: BeliefCriticEnsemble
+        critics: SetCriticEnsemble
             Online critic ensemble.
         risk_param: float
             Risk parameter.
@@ -491,8 +460,8 @@ def critic_loss(
 def policy_loss(
     rng_key: Array,
     batch: BeliefBatch,
-    policy: BeliefGaussPolicy,
-    critics: BeliefCriticEnsemble,
+    policy: GaussSetPolicy,
+    critics: SetCriticEnsemble,
     *,
     risk_param: float,
     entropy_mult: Array,
@@ -505,9 +474,9 @@ def policy_loss(
             Random key for design sampling.
         batch: BeliefBatch
             Sampled flat-transition batch.
-        policy: BeliefGaussPolicy
+        policy: GaussSetPolicy
             Online policy whose parameters receive the gradient.
-        critics: BeliefCriticEnsemble
+        critics: SetCriticEnsemble
             Online critic ensemble (post-update; treated as constant
             w.r.t. its own params via ``argnums=0`` in the calling
             ``value_and_grad``).
@@ -541,23 +510,19 @@ def policy_loss(
 def update_critic(
     values: Array,
     batch: BeliefBatch,
-    critics: BeliefCriticEnsemble,
+    critics: SetCriticEnsemble,
     critic_opt: nnx.Optimizer,
     *,
     risk_param: float,
 ) -> Array:
     """One critic gradient step.
 
-    Takes pre-computed ``values`` (produced by a separately-jit'd
-    ``compute_td_targets`` call) and runs a single Adam step on
-    ``critics``.
-
     Args:
         values: Array
             Pre-computed TD values in ``T_eta``-space, shape ``(B,)``.
         batch: BeliefBatch
             Sampled flat-transition batch.
-        critics: BeliefCriticEnsemble
+        critics: SetCriticEnsemble
             Online critic ensemble, mutated in place.
         critic_opt: nnx.Optimizer
             Optimizer wrapping ``critics``.
@@ -584,9 +549,9 @@ def update_critic(
 def update_policy(
     rng_key: Array,
     batch: BeliefBatch,
-    policy: BeliefGaussPolicy,
+    policy: GaussSetPolicy,
     policy_opt: nnx.Optimizer,
-    critics: BeliefCriticEnsemble,
+    critics: SetCriticEnsemble,
     *,
     risk_param: float,
     entropy_mult: Array,
@@ -594,21 +559,16 @@ def update_policy(
 ) -> tuple[Array, Array]:
     """One policy gradient step using the post-update critic.
 
-    Returns the policy loss alongside ``log_prob_mean``: the mean
-    log-probability of the sampled designs, supplied as an aux output
-    of ``policy_loss`` so the SAC v2 entropy update can consume it
-    without a second forward pass.
-
     Args:
         rng_key: Array
             Random key for design sampling.
         batch: BeliefBatch
             Sampled flat-transition batch.
-        policy: BeliefGaussPolicy
+        policy: GaussSetPolicy
             Online policy, mutated in place.
         policy_opt: nnx.Optimizer
             Optimizer wrapping ``policy``.
-        critics: BeliefCriticEnsemble
+        critics: SetCriticEnsemble
             Online critic ensemble (held constant in this update).
         risk_param: float
             Risk parameter.
@@ -642,55 +602,36 @@ def update_policy(
 
 def actor_critic(
     rng_key: Array,
-    alpha: float,
-    policy: BeliefGaussPolicy,
-    critics: BeliefCriticEnsemble,
-    targets: BeliefCriticEnsemble,
+    policy: GaussSetPolicy,
+    critics: SetCriticEnsemble,
+    targets: SetCriticEnsemble,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     *,
-    num_epochs: int,
-    num_sim_envs: int,
+    alpha: float,
+    discount: float = 0.99,
+    entropy_mult: float = 1.0,
     num_time_steps: int,
-    num_updates_per_epoch: int,
-    num_design_samples: int,
+    num_sim_envs: int,
     max_buffer_size: int,
     min_buffer_size: int,
+    window_length: int = 0,
+    burn_in_length: int = 0,
+    num_epochs: int,
+    num_updates_per_epoch: int,
     batch_size: int,
-    discount: float = 0.99,
+    num_design_samples: int,
     policy_lr: float = 3e-4,
     critic_lr: float = 3e-4,
     polyak_lr: float = 0.005,
     entropy_lr: float | None = 3e-4,
-    entropy_mult: float = 1.0,
     entropy_decay: float = 0.0,
-    window_length: int = 0,
-    burn_in_length: int = 0,
     callback: Callable | None = None,
-) -> BeliefGaussPolicy:
+) -> GaussSetPolicy:
     """Risk-sensitive SAC training loop on the BA-MDP, belief variant.
 
-    - Warm-up: step the auto-resetting env kernel (no gradient updates)
-      until the buffer holds at least ``min_buffer_size`` episodes'
-      worth of transitions.
-    - Per epoch: take ``T`` env steps of ``num_sim_envs`` parallel envs,
-      pushing ``num_sim_envs`` transitions per step; after each env step
-      run ``num_updates_per_epoch / T`` SAC updates (target eval ->
-      critic step -> policy step -> entropy step -> polyak step) on
-      freshly sampled batches. ``num_updates_per_epoch`` must therefore
-      be a positive multiple of ``num_time_steps``; the classic SAC
-      cadence of one update per env step corresponds to
-      ``num_updates_per_epoch = num_time_steps``.
-
-    Policy and critics must be pre-constructed by the caller; ``targets``
-    should be an independent copy of ``critics`` (e.g.
-    ``nnx.clone(critics)``).
-
-    See ``rsed.bamdp.actor_critic.actor_critic`` for the shared argument
-    documentation.
-
     Returns:
-        BeliefGaussPolicy
+        GaussSetPolicy
             The trained online policy.
     """
     if window_length != 0 or burn_in_length != 0:

@@ -461,3 +461,6 @@ dmypy.json
 # Pyre type checker
 .pyre/
 
+
+# JAX persistent compilation cache
+.jax_cache/

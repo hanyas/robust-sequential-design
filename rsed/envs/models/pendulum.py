@@ -12,9 +12,9 @@ from distrax import ScalarAffine
 from jax import Array
 import jax.numpy as jnp
 
+from rsed.inference.types import Kernel
 from rsed.inference.weights import systematic_resampling
 from rsed.types import KalmanBelief
-from rsed.types import Kernel
 
 _DESIGN_SHIFT = 0.0
 _DESIGN_SCALE = 1.0
@@ -48,6 +48,7 @@ class PendulumLikelihood(NamedTuple):
     design_dim: int = 1
     step_size: float = 0.05
     noise_scale: float = 0.1
+    jitter_scale: float = 1e-4
 
     def _bijector(self):
         return Block(ScalarAffine(shift=_DESIGN_SHIFT, scale=_DESIGN_SCALE), ndims=1)
@@ -63,7 +64,7 @@ class PendulumLikelihood(NamedTuple):
 
     def _noise_std(self) -> Array:
         base = jnp.array([0.0, self.noise_scale])
-        return jnp.sqrt(self.step_size) * base + 1e-4
+        return jnp.sqrt(self.step_size) * base + self.jitter_scale
 
     def _dist(self, theta: Array, obs: Array, design: Array) -> MultivariateNormalDiag:
         loc = obs + self._drift(theta, obs, design)
@@ -97,16 +98,12 @@ _DEFAULT_GOAL_COST = jnp.array([1.0, 0.1])
 _DEFAULT_DESIGN_COST = jnp.array([1e-3])
 
 
-def create_pendulum_ssm(num_time_steps: int = 50):
+def create_pendulum_ssm():
     """Pendulum state-space model with the default Gaussian prior.
-
-    Args:
-        num_time_steps: int
-            Episode horizon ``T``.
 
     Returns:
         SSM
-            Likelihood, prior, and horizon bundled for inference-only use.
+            Likelihood and prior bundled for inference-only use.
     """
     from rsed.envs.types import SSM
 
@@ -116,13 +113,11 @@ def create_pendulum_ssm(num_time_steps: int = 50):
             mean=_DEFAULT_PRIOR_MEAN,
             cov=jnp.diag(_DEFAULT_PRIOR_SCALE**2),
         ),
-        num_time_steps=num_time_steps,
     )
 
 
 def create_pendulum_mdp(
     theta: Array,
-    num_time_steps: int = 100,
     goal: Array = _DEFAULT_GOAL,
     goal_cost: Array = _DEFAULT_GOAL_COST,
     design_cost: Array = _DEFAULT_DESIGN_COST,
@@ -132,8 +127,6 @@ def create_pendulum_mdp(
     Args:
         theta: Array
             True system parameters bound into the dynamics.
-        num_time_steps: int
-            Episode horizon ``T``.
         goal: Array
             Target state of the quadratic reward.
         goal_cost: Array
@@ -143,7 +136,7 @@ def create_pendulum_mdp(
 
     Returns:
         MDP
-            Dynamics, reward, and horizon bundled for training.
+            Dynamics and reward bundled for training.
     """
     from rsed.envs.dynamics import ParametricDynamics
     from rsed.envs.rewards import quadratic_reward
@@ -156,13 +149,11 @@ def create_pendulum_mdp(
     return MDP(
         dynamics=dynamics,
         reward_fn=reward_fn,
-        num_time_steps=num_time_steps,
     )
 
 
 def create_pendulum_bamdp(
     kernel: Kernel,
-    num_time_steps: int = 50,
     num_particles: int = 128,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
@@ -172,8 +163,6 @@ def create_pendulum_bamdp(
     Args:
         kernel: Kernel
             Rejuvenation move kernel for the inner SMC belief.
-        num_time_steps: int
-            Episode horizon ``T``.
         num_particles: int
             Inner belief particles ``M``.
         ess_threshold: float
@@ -183,7 +172,7 @@ def create_pendulum_bamdp(
 
     Returns:
         BAMDP
-            Belief dynamics, robust info-gain reward, and horizon bundled
+            Belief dynamics and robust info-gain reward bundled
             for training.
     """
     from rsed.envs.dynamics import SMCBeliefDynamics
@@ -208,21 +197,16 @@ def create_pendulum_bamdp(
     return BAMDP(
         dynamics=dynamics,
         reward_fn=reward_fn,
-        num_time_steps=num_time_steps,
     )
 
 
-def create_pendulum_kalman_bamdp(num_time_steps: int = 50):
+def create_pendulum_kalman_bamdp():
     """Pendulum BA-MDP with closed-form Kalman beliefs and rewards.
-
-    Args:
-        num_time_steps: int
-            Episode horizon ``T``.
 
     Returns:
         BAMDP
-            Kalman belief dynamics, closed-form robust info-gain reward,
-            and horizon bundled for training.
+            Kalman belief dynamics and closed-form robust info-gain reward
+            bundled for training.
     """
     from rsed.envs.dynamics import KalmanBeliefDynamics
     from rsed.envs.rewards import kalman_robust_info_gain_reward
@@ -239,5 +223,4 @@ def create_pendulum_kalman_bamdp(num_time_steps: int = 50):
     return BAMDP(
         dynamics=dynamics,
         reward_fn=reward_fn,
-        num_time_steps=num_time_steps,
     )

@@ -1,6 +1,4 @@
-"""
-NNX permutation-invariant deep-set Gaussian policy over (design, observation) history pairs.
-"""
+"""NNX permutation-invariant deep-set Gaussian policy over (design, observation) history pairs."""
 
 from __future__ import annotations
 
@@ -13,35 +11,29 @@ from jax import random
 import jax.numpy as jnp
 import optax
 
-from rsed.arch import PooledHistoryEncoder
+from rsed.arch import PoolingEncoder
 from rsed.policy.decoder import GaussDecoder
 
 
-class PooledHistoryGaussPolicy(nnx.Module):
-    """Permutation-invariant deep-set policy: history encoder -> Gaussian + bijector.
-
-    Mirrors RL-BOED's ``AdaptiveTanhGaussianPolicy``: a per-pair MLP encodes
-    each ``(design, observation)`` pair, the encodings are masked and
-    sum-pooled, and an emitter MLP produces ``(mean, log_std)`` of a base
-    Gaussian which is squashed by the bijector. Stateless across timesteps:
-    the policy reads the full cached history at every call rather than
-    maintaining a recurrent carry.
-    """
+class GaussPoolingPolicy(nnx.Module):
+    """Permutation-invariant deep-set policy: history encoder -> Gaussian + bijector."""
 
     def __init__(
         self,
-        encoder: PooledHistoryEncoder,
+        encoder: PoolingEncoder,
         decoder: GaussDecoder,
         bijector: Bijector,
     ):
         """Store the encoder, Gaussian decoder, and output bijector.
 
         Args:
-            encoder: PooledHistoryEncoder
+            encoder: PoolingEncoder
                 Permutation-invariant deep-set encoder over history pairs.
             decoder: GaussDecoder
-                Maps the pooled history encoding to (mean, log_std) of the
-                base Gaussian.
+                Maps the pooled history encoding (concatenated with the current
+                observation and last design) to (mean, log_std) of the base
+                Gaussian. Its ``input_dim`` must be
+                ``pooling_dim + obs_dim + design_dim``.
             bijector: Bijector
                 Invertible map applied to the base Gaussian (e.g. Tanh
                 squash) to produce the sampling distribution.
@@ -56,9 +48,6 @@ class PooledHistoryGaussPolicy(nnx.Module):
 
     def reset(self, batch_size: int) -> None:
         """Return ``None`` to match the recurrent-policy carry interface.
-
-        The set policy is stateless across timesteps; the SMC loop holds the
-        full history in its cache and feeds it back at every step.
 
         Args:
             batch_size: int
@@ -75,12 +64,7 @@ class PooledHistoryGaussPolicy(nnx.Module):
         designs: Array,
         mask: Array,
     ) -> Array:
-        """Encode the cached history into a fixed-size pooled vector.
-
-        Pair ``k`` is ``(designs[..., k, :], observations[..., k + 1, :])``,
-        i.e. the design chosen at step ``k`` and the observation it produced.
-        ``mask`` selects which of those pairs are valid (1.0) vs padding
-        (0.0).
+        """Encode the cached history into a fixed-size decoder input.
 
         Args:
             observations: Array
@@ -92,10 +76,23 @@ class PooledHistoryGaussPolicy(nnx.Module):
 
         Returns:
             Array
-                Sum-pooled history encoding, shape ``(..., pooling_dim)``.
+                Pooled history encoding concatenated with the current
+                observation and last design, shape
+                ``(..., pooling_dim + obs_dim + design_dim)``.
         """
         pair_obs = observations[..., 1:, :]
-        return self.encoder(pair_obs, designs, mask.astype(designs.dtype))
+        pooled = self.encoder(pair_obs, designs, mask.astype(designs.dtype))
+
+        k = mask.sum(-1).astype(jnp.int32)
+        k = jnp.broadcast_to(k, observations.shape[:-2])
+
+        current_obs = jnp.take_along_axis(observations, k[..., None, None], axis=-2)[..., 0, :]
+
+        prev = jnp.maximum(k - 1, 0)
+        last_design = jnp.take_along_axis(designs, prev[..., None, None], axis=-2)[..., 0, :]
+        last_design = jnp.where((k > 0)[..., None], last_design, 0.0)
+
+        return jnp.concatenate([pooled, current_obs, last_design], axis=-1)
 
     def _dist(self, hidden: Array) -> tuple[Transformed, Array]:
         mean, log_std = self.decoder(hidden)
@@ -211,33 +208,20 @@ class PooledHistoryGaussPolicy(nnx.Module):
         return None, self.bijector.forward(m)
 
     def entropy(self) -> Array:
-        """Return the entropy of the base Gaussian at zero encoder output.
-
-        Routing through ``decoder(zeros)`` rather than reading a fixed
-        ``log_std`` Param keeps the method correct for both
-        ``GaussDecoder`` (state-independent log-std) and
-        ``MultiHeadGaussDecoder`` (state-dependent log-std). For the
-        former this is identical to the previous behaviour; for the
-        latter it reports the log-std at zero hidden — i.e. the bias of
-        the log-std head, which is also the value at initialisation.
+        """Return the entropy of the base Gaussian at zero decoder input.
 
         Returns:
             Array
                 Scalar base entropy.
         """
-        zero_hidden = jnp.zeros((self.encoder.dim,))
+        zero_hidden = jnp.zeros((self.decoder.input_dim,))
         _, log_std = self.decoder(zero_hidden)
         base = MultivariateNormalDiag(loc=jnp.zeros_like(log_std), scale_diag=jnp.exp(log_std))
         return base.entropy()
 
 
-class PooledHistoryUniformPolicy(nnx.Module):
-    """Paramless uniform sampler over ``[low, high]`` for warm-start collection.
-
-    Exposes the same ``reset`` / ``sample`` signatures as
-    ``PooledHistoryGaussPolicy`` so the collector can consume either. Holds no
-    Variables.
-    """
+class UniformPoolingPolicy(nnx.Module):
+    """Paramless uniform sampler over ``[low, high]`` for warm-start collection."""
 
     def __init__(self, low: Array, high: Array):
         """Store the output range.
@@ -293,7 +277,7 @@ class PooledHistoryUniformPolicy(nnx.Module):
             tuple[None, Array, Array]
                 ``(None, sampled_design, sampled_design)``. The last entry
                 mirrors the "deterministic design" slot of
-                ``PooledHistoryGaussPolicy.sample``.
+                ``GaussPoolingPolicy.sample``.
         """
         del designs, mask
         batch_shape = observations.shape[:-2]
@@ -308,8 +292,8 @@ class PooledHistoryUniformPolicy(nnx.Module):
 
 
 @nnx.jit
-def train_pooled_history_gauss_policy(
-    policy: PooledHistoryGaussPolicy,
+def train_gauss_pooling_policy(
+    policy: GaussPoolingPolicy,
     optimizer: nnx.Optimizer,
     observations: Array,
     designs: Array,
@@ -319,14 +303,8 @@ def train_pooled_history_gauss_policy(
 ) -> tuple[Array, Array]:
     """Take a single Adam step on a batch of decision triples.
 
-    Each row is one ``(trajectory, step)`` decision triple: the encoder sees
-    the row's full observation/design cache plus its row-specific ``mask``,
-    and the loss is the mean log-probability of the row's ``target``.
-
-    The policy and optimizer state are mutated in place.
-
     Args:
-        policy: PooledHistoryGaussPolicy
+        policy: GaussPoolingPolicy
             Policy whose parameters will be updated.
         optimizer: nnx.Optimizer
             Optimiser wrapping ``policy``.
@@ -349,7 +327,7 @@ def train_pooled_history_gauss_policy(
             optimizer update (``optax.global_norm``).
     """
 
-    def loss_fn(p: PooledHistoryGaussPolicy) -> Array:
+    def loss_fn(p: GaussPoolingPolicy) -> Array:
         log_probs = p.log_prob(targets, observations, designs, masks)
         return -1.0 * sign * jnp.mean(log_probs)
 

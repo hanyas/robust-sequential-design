@@ -8,6 +8,7 @@ import jax.numpy as jnp
 from rsed.envs import create_pendulum_ssm
 from rsed.inference import effective_sample_size
 from rsed.inference import initialize_smc_belief
+from rsed.inference import make_cov_proposal
 from rsed.inference import nominal_log_weights_from_alpha
 from rsed.inference import prepend_tree
 from rsed.inference import resample_smc_belief
@@ -17,9 +18,8 @@ from rsed.inference import weighted_mean
 from rsed.inference import weighted_quantiles
 from rsed.inference import weighted_variance
 from rsed.inference.rwmh import create_random_walk_kernel
-from rsed.inference.rwmh import make_cov_proposal
-from rsed.policy import RecurrentHistoryUniformPolicy
-from rsed.types import Kernel
+from rsed.policy import UniformRecurrentPolicy
+from rsed.inference.types import Kernel
 from rsed.types import Likelihood
 from rsed.types import Prior
 from rsed.types import SMCBelief
@@ -29,7 +29,7 @@ def _generate_trajectory(
     rng_key: Array,
     prior: Prior,
     likelihood: Likelihood,
-    policy: RecurrentHistoryUniformPolicy,
+    policy: UniformRecurrentPolicy,
     init_obs: Array,
     num_time_steps: int,
 ) -> tuple[Array, Array, Array]:
@@ -156,9 +156,10 @@ def test_smc_nominal_belief_deterministic_reweighting() -> None:
     alpha = 0.35
     num_particles = 1024
 
-    ssm = create_pendulum_ssm(num_time_steps=5)
+    num_time_steps = 5
+    ssm = create_pendulum_ssm()
 
-    policy = RecurrentHistoryUniformPolicy(
+    policy = UniformRecurrentPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )
@@ -176,7 +177,7 @@ def test_smc_nominal_belief_deterministic_reweighting() -> None:
         likelihood=ssm.likelihood,
         policy=policy,
         init_obs=ssm.likelihood.init(random.PRNGKey(0)),
-        num_time_steps=ssm.num_time_steps,
+        num_time_steps=num_time_steps,
     )
 
     alpha_beliefs = _run_ibis(
@@ -188,14 +189,14 @@ def test_smc_nominal_belief_deterministic_reweighting() -> None:
         observations=observations,
         designs=designs,
         init_obs=ssm.likelihood.init(random.PRNGKey(0)),
-        num_time_steps=ssm.num_time_steps,
+        num_time_steps=num_time_steps,
         num_particles=num_particles,
         ess_threshold=0.75,
     )
 
-    assert alpha_beliefs.particles.shape[0] == ssm.num_time_steps + 1
+    assert alpha_beliefs.particles.shape[0] == num_time_steps + 1
 
-    for time_index in range(ssm.num_time_steps + 1):
+    for time_index in range(num_time_steps + 1):
         alpha_belief = jax.tree.map(lambda x: x[time_index], alpha_beliefs)
         _, recovered_nominal_weights = nominal_log_weights_from_alpha(alpha_belief, alpha)
         direct_nominal_weights = _direct_nominal_weights(

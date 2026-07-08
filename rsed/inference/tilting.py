@@ -1,8 +1,4 @@
-"""
-The alpha-tilting machinery: the tempered posterior target and the
-de-tilting identity that recovers nominal quantities from a single
-alpha-tilted particle cloud.
-"""
+"""The alpha-tilting machinery: the tempered posterior target and the de-tilting identity that recovers nominal quantities from a single alpha-tilted particle cloud."""
 
 from __future__ import annotations
 
@@ -42,27 +38,11 @@ def log_path_likelihood(
             Scalar accumulated log-likelihood.
     """
     num_steps = designs.shape[0]
-
-    def body(acc, args) -> tuple[Array, None]:
-        t, next_obs, prev_obs, design = args
-
-        def active_fn(_):
-            return acc + likelihood.log_prob(next_obs, theta, prev_obs, design)
-
-        next_acc = jax.lax.cond(t < time_index, active_fn, lambda _: acc, None)
-        return next_acc, None
-
-    acc_log_lik, _ = jax.lax.scan(
-        f=body,
-        init=jnp.array(0.0),
-        xs=(
-            jnp.arange(num_steps),
-            observations[1:],
-            observations[:-1],
-            designs,
-        ),
+    per_step = jax.vmap(likelihood.log_prob, in_axes=(0, None, 0, 0))(
+        observations[1:], theta, observations[:-1], designs
     )
-    return acc_log_lik
+    mask = jnp.arange(num_steps) < time_index
+    return jnp.sum(jnp.where(mask, per_step, 0.0))
 
 
 def log_alpha_target(
@@ -75,10 +55,6 @@ def log_alpha_target(
     time_index: int,
 ) -> tuple[Array, Array, Array]:
     r"""Unnormalised log-density of the alpha-tilted posterior at ``theta``.
-
-    Evaluates $\log p(\theta) + \alpha\,\ell_t(\theta)$ with
-    $\ell_t(\theta) = \sum_{s<t} \log f(x_{s+1} \mid x_s, \xi_s, \theta)$
-    — the stationary target of the SMC rejuvenation kernels.
 
     Args:
         alpha: float
@@ -117,12 +93,6 @@ def nominal_log_weights_from_alpha(
     alpha: float,
 ) -> tuple[Array, Array]:
     r"""Recover nominal posterior weights from an alpha-tilted cloud.
-
-    Applies the de-tilting identity: with per-particle cumulative
-    log-likelihood $\ell^{(i)}$, the same particles reweighted by
-    $\bar{w}^{(i)} \propto w^{(i)} \exp\{(1 - \alpha)\,\ell^{(i)}\}$
-    approximate the nominal posterior $b_t$, so no second filter under
-    the unpowered likelihood is needed.
 
     Args:
         belief: SMCBelief
@@ -164,10 +134,6 @@ def alpha_expectation(belief: SMCBelief, values: Array) -> Array:
 
 def nominal_expectation(belief: SMCBelief, values: Array, alpha: float) -> Array:
     r"""Expectation under the nominal belief, $\mathbb{E}_{b_t}[v]$.
-
-    De-tilts the belief weights via
-    :func:`nominal_log_weights_from_alpha` before averaging, so nominal
-    and tilted expectations come from one particle cloud.
 
     Args:
         belief: SMCBelief

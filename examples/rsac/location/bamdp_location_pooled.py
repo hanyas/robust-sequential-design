@@ -34,8 +34,8 @@ def main():
     p.add_argument("--discount", type=float, default=0.9)
 
     p.add_argument("--mala-step-size", type=float, default=0.05)
-    p.add_argument("--mala-num-moves", type=int, default=3)
     p.add_argument("--ess-threshold", type=float, default=0.75)
+    p.add_argument("--num-mcmc-moves", type=int, default=3)
 
     p.add_argument("--num-epochs", type=int, default=10_000)
     p.add_argument("--num-sim-envs", type=int, default=100)
@@ -53,13 +53,17 @@ def main():
     p.add_argument("--entropy-mult", type=float, default=1.0)
     p.add_argument("--entropy-decay", type=float, default=1.0 / 2e4)
 
-    p.add_argument("--encoder-pooling", type=int, default=64)
-    p.add_argument("--encoder-hidden", type=int, nargs="+", default=(128, 128))
-    p.add_argument("--head-hidden", type=int, nargs="+", default=(128, 128))
-    p.add_argument("--init-log-std", type=float, default=-0.5)
-    p.add_argument("--min-log-std", type=float, default=-20.0)
-    p.add_argument("--max-log-std", type=float, default=0.0)
-    p.add_argument("--num-heads", type=int, default=2)
+    p.add_argument("--policy-encoder-pooling", type=int, default=64)
+    p.add_argument("--policy-encoder-hidden", type=int, nargs="+", default=(128, 128))
+    p.add_argument("--policy-head-hidden", type=int, nargs="+", default=(128, 128))
+    p.add_argument("--policy-init-log-std", type=float, default=-0.5)
+    p.add_argument("--policy-min-log-std", type=float, default=-20.0)
+    p.add_argument("--policy-max-log-std", type=float, default=0.0)
+
+    p.add_argument("--critic-encoder-pooling", type=int, default=64)
+    p.add_argument("--critic-encoder-hidden", type=int, nargs="+", default=(128, 128))
+    p.add_argument("--critic-head-hidden", type=int, nargs="+", default=(128, 128))
+    p.add_argument("--critic-ensemble-size", type=int, default=2)
 
     p.add_argument("--eval-every", type=int, default=10)
     p.add_argument("--num-eval-episodes", type=int, default=1024)
@@ -68,54 +72,60 @@ def main():
 
     kernel = create_mala_kernel(
         step_size=args.mala_step_size,
-        num_moves=args.mala_num_moves,
+        num_moves=args.num_mcmc_moves,
     )
     env = create_location_bamdp(
         kernel=kernel,
-        num_time_steps=args.num_time_steps,
         num_particles=args.num_belief_particles,
         ess_threshold=args.ess_threshold,
     )
 
     rngs = nnx.Rngs(args.seed)
 
-    def make_encoder(rngs):
+    def make_critic_encoder(rngs):
         return PooledHistoryEncoder(
             obs_dim=env.obs_dim,
             design_dim=env.design_dim,
-            hidden_dim=args.encoder_hidden,
-            pooling_dim=args.encoder_pooling,
+            hidden_dim=args.critic_encoder_hidden,
+            pooling_dim=args.critic_encoder_pooling,
             normalizer=env.normalizer,
             rngs=rngs,
         )
 
-    def make_head(rngs):
+    def make_critic_head(rngs):
         return QHead(
             decoder=MLP(
-                input_dim=args.encoder_pooling + env.design_dim,
-                hidden_dim=args.head_hidden,
+                input_dim=args.critic_encoder_pooling + env.design_dim,
+                hidden_dim=args.critic_head_hidden,
                 output_dim=1,
                 rngs=rngs,
             )
         )
 
     policy = PooledHistoryGaussPolicy(
-        encoder=make_encoder(rngs),
+        encoder=PooledHistoryEncoder(
+            obs_dim=env.obs_dim,
+            design_dim=env.design_dim,
+            hidden_dim=args.policy_encoder_hidden,
+            pooling_dim=args.policy_encoder_pooling,
+            normalizer=env.normalizer,
+            rngs=rngs,
+        ),
         decoder=MultiHeadGaussDecoder(
-            input_dim=args.encoder_pooling,
-            hidden_dim=args.head_hidden,
+            input_dim=args.policy_encoder_pooling,
+            hidden_dim=args.policy_head_hidden,
             output_dim=env.design_dim,
-            init_log_std=args.init_log_std,
-            min_log_std=args.min_log_std,
-            max_log_std=args.max_log_std,
+            init_log_std=args.policy_init_log_std,
+            min_log_std=args.policy_min_log_std,
+            max_log_std=args.policy_max_log_std,
             rngs=rngs,
         ),
         bijector=Block(Tanh(), ndims=1),
     )
     critics = create_pooled_history_critic_ensemble(
-        encoder_factory=make_encoder,
-        head_factory=make_head,
-        num_heads=args.num_heads,
+        encoder_factory=make_critic_encoder,
+        head_factory=make_critic_head,
+        num_heads=args.critic_ensemble_size,
         rngs=rngs,
     )
     targets = nnx.clone(critics)
@@ -127,11 +137,11 @@ def main():
             return
         results = execute_policy(
             rng_key=random.fold_in(rng_key, epoch),
-            alpha=args.alpha,
             policy=policy,
             dynamics=env.dynamics,
             reward_fn=env.reward_fn,
-            num_time_steps=env.num_time_steps,
+            alpha=args.alpha,
+            num_time_steps=args.num_time_steps,
             num_sim_envs=args.num_eval_episodes,
             stochastic=True,
         )
@@ -152,26 +162,26 @@ def main():
     rng_key, sub_key = random.split(rng_key)
     policy = actor_critic(
         rng_key=sub_key,
-        alpha=args.alpha,
         policy=policy,
         critics=critics,
         targets=targets,
         dynamics=env.dynamics,
         reward_fn=env.reward_fn,
-        num_epochs=args.num_epochs,
+        alpha=args.alpha,
+        discount=args.discount,
+        entropy_mult=args.entropy_mult,
+        num_time_steps=args.num_time_steps,
         num_sim_envs=args.num_sim_envs,
-        num_time_steps=env.num_time_steps,
-        num_design_samples=args.num_design_samples,
-        num_updates_per_epoch=args.num_updates_per_epoch,
         max_buffer_size=args.max_buffer_size,
         min_buffer_size=args.min_buffer_size,
+        num_epochs=args.num_epochs,
+        num_updates_per_epoch=args.num_updates_per_epoch,
         batch_size=args.batch_size,
-        discount=args.discount,
+        num_design_samples=args.num_design_samples,
         policy_lr=args.policy_lr,
         critic_lr=args.critic_lr,
         polyak_lr=args.polyak_lr,
         entropy_lr=args.entropy_lr if args.entropy_lr > 0.0 else None,
-        entropy_mult=args.entropy_mult,
         entropy_decay=args.entropy_decay,
         callback=callback,
     )
