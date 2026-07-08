@@ -11,7 +11,7 @@ from .actor_critic import compute_td_targets
 from .actor_critic import execute_policy
 from .actor_critic import update_critic
 from .actor_critic import update_policy
-from .score_climbing import score_climbing
+from .policy_gradient import policy_gradient
 
 __all__ = [
     "actor_critic",
@@ -21,7 +21,7 @@ __all__ = [
     "execute_policy",
     "exp_transform",
     "resample_history",
-    "score_climbing",
+    "policy_gradient",
     "smc_for_mdp",
     "soft_value",
     "update_critic",

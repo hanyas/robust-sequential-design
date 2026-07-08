@@ -1,4 +1,4 @@
-"""Score climbing for fully-observed MDPs: SMC E-step and policy-gradient M-step on the tempered path measure."""
+"""Policy gradient for fully-observed MDPs: SMC E-step and policy-gradient M-step on the tempered path measure."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from rsed.types import MDPReward
 from rsed.utils import batch_data
 
 
-def score_climbing(
+def policy_gradient(
     rng_key: Array,
     policy: GaussRecurrentPolicy,
     dynamics: Dynamics,
@@ -36,7 +36,7 @@ def score_climbing(
     policy_learning_rate: float = 3e-4,
     callback: Callable | None = None,
 ) -> GaussRecurrentPolicy:
-    """Score-climbing loop: alternate SMC (E) and policy gradient (M).
+    """Policy-gradient loop (score-climbing / inclusive-KL M-step): alternate SMC (E) and policy gradient (M).
 
     Args:
         rng_key: Array

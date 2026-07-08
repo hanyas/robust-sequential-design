@@ -6,7 +6,7 @@ from .actor_critic import actor_critic
 from .actor_critic import execute_policy
 from .diagnostics import estimate_inference_gap
 from .diagnostics import relative_variance_gap
-from .score_climbing import score_climbing
+from .policy_gradient import policy_gradient
 
 __all__ = [
     "actor_critic",
@@ -15,7 +15,7 @@ __all__ = [
     "execute_policy",
     "relative_variance_gap",
     "resample_history",
-    "score_climbing",
+    "policy_gradient",
     "smc_for_bamdp",
     "smc_step",
 ]

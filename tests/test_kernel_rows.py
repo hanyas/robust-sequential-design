@@ -9,7 +9,7 @@ from jax import random
 import jax.numpy as jnp
 
 from rsed.bamdp import smc_for_bamdp
-from rsed.bamdp.score_climbing import flatten_kernel_rows
+from rsed.bamdp.policy_gradient import flatten_kernel_rows
 from rsed.envs import create_pendulum_bamdp
 from rsed.inference import create_random_walk_kernel
 from rsed.inference import log_path_likelihood

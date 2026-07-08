@@ -1,15 +1,15 @@
-"""score_climbing must refuse alpha == 1."""
+"""policy_gradient must refuse alpha == 1."""
 
 from __future__ import annotations
 
 import pytest
 
-from rsed.bamdp import score_climbing
+from rsed.bamdp import policy_gradient
 
 
-def test_score_climbing_rejects_alpha_one() -> None:
+def test_policy_gradient_rejects_alpha_one() -> None:
     with pytest.raises(ValueError, match="alpha == 1"):
-        score_climbing(
+        policy_gradient(
             rng_key=None,
             policy=None,
             dynamics=None,

@@ -1,4 +1,4 @@
-"""Score-climbing control of the linear MDP."""
+"""Policy-gradient control of the linear MDP."""
 
 import argparse
 
@@ -9,7 +9,7 @@ import jax.numpy as jnp
 import matplotlib.pyplot as plt
 
 from rsed.envs import create_pendulum_mdp
-from rsed.mdp import score_climbing
+from rsed.mdp import policy_gradient
 from rsed.mdp import smc_for_mdp
 from rsed.policy import GaussDecoder
 from rsed.policy import GaussRecurrentPolicy
@@ -38,7 +38,7 @@ def plot_trajectories(observations, designs):
         axes[obs_dim + i].grid(True)
 
     axes[-1].set_xlabel("time step")
-    fig.suptitle(f"MDP score-climbing policy", fontsize=10)
+    fig.suptitle(f"MDP policy-gradient policy", fontsize=10)
     fig.tight_layout()
     plt.show()
 
@@ -129,7 +129,7 @@ def main():
         )
 
     rng_key, sub_key = random.split(rng_key)
-    policy = score_climbing(
+    policy = policy_gradient(
         rng_key=sub_key,
         policy=policy,
         dynamics=mdp.dynamics,

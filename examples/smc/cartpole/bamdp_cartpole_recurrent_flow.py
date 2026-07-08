@@ -1,4 +1,4 @@
-"""Score-climbing history-based policy for the cartpole BA-MDP."""
+"""Policy-gradient history-based policy for the cartpole BA-MDP."""
 
 import argparse
 
@@ -9,7 +9,7 @@ from jax import random
 import jax.numpy as jnp
 import matplotlib.pyplot as plt
 
-from rsed.bamdp import score_climbing
+from rsed.bamdp import policy_gradient
 from rsed.bamdp import smc_for_bamdp
 from rsed.envs import create_cartpole_bamdp
 from rsed.envs import create_cartpole_ssm
@@ -219,7 +219,7 @@ def main():
         )
 
     rng_key, sub_key = random.split(rng_key)
-    policy = score_climbing(
+    policy = policy_gradient(
         rng_key=sub_key,
         policy=policy,
         dynamics=train_env.dynamics,

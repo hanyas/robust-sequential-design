@@ -1,4 +1,4 @@
-"""Score climbing for the BA-MDP: nested-SMC E-step and policy-gradient M-step on the twisted path measure."""
+"""Policy gradient for the BA-MDP: nested-SMC E-step and policy-gradient M-step on the twisted path measure."""
 
 from __future__ import annotations
 
@@ -157,7 +157,7 @@ def flatten_kernel_rows(
     return flat_beliefs.particles, flat_beliefs.weights, flat_obs, flat_designs, masks
 
 
-def score_climbing(
+def policy_gradient(
     rng_key: Array,
     policy: RecurrentPolicy,
     dynamics: BeliefDynamics,
@@ -178,7 +178,7 @@ def score_climbing(
     max_gradient_norm: float = 10.0,
     callback: Callable | None = None,
 ) -> RecurrentPolicy:
-    r"""Score-climbing loop for the BA-MDP: alternate nested SMC (E) and policy gradient (M).
+    r"""Policy-gradient loop for the BA-MDP (score-climbing / inclusive-KL M-step): alternate nested SMC (E) and policy gradient (M).
 
     Args:
         rng_key: Array
@@ -229,7 +229,7 @@ def score_climbing(
     """
     if alpha == 1.0:
         raise ValueError(
-            "score_climbing is degenerate at alpha == 1: the Feynman-Kac "
+            "policy_gradient is degenerate at alpha == 1: the Feynman-Kac "
             "potentials are uniform, so the twisted path measure carries no "
             "design signal and the M-step sign flips into minimising the "
             "policy's own log-likelihood; choose alpha != 1."
