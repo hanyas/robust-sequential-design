@@ -362,16 +362,17 @@ class WeightedPMA(nnx.Module):
                 Pooled encoding, shape ``(B, hidden_dim)`` or ``(hidden_dim,)``
                 depending on whether the input had a leading batch axis.
         """
-        squeeze_batch = x.ndim == 2
-        if squeeze_batch:
-            x = x[None]
-            log_weights = log_weights[None]
-
-        B, M, D = x.shape
+        leading_shape = x.shape[:-2]
+        M, D = x.shape[-2:]
         H = self.num_heads
         Dh = self.head_dim
 
-        x_n = self.norm_x(x)
+        x_flat = x.reshape((-1, M, D))
+        lw_flat = log_weights.reshape((-1, M))
+        B = x_flat.shape[0]
+
+        x_n = self.norm_x(x_flat)
+
         q = jnp.broadcast_to(self.seed.value, (B, 1, D))
         q_n = self.norm_q(q)
 
@@ -380,7 +381,8 @@ class WeightedPMA(nnx.Module):
         V = self.v_proj(x_n).reshape(B, M, H, Dh)
 
         logits = jnp.einsum("bqhd,bkhd->bhqk", Q, K) / jnp.sqrt(Dh)
-        logits = logits + log_weights[:, None, None, :]
+        logits = logits + lw_flat[:, None, None, :]
+
         attn = jax.nn.softmax(logits, axis=-1)
 
         pooled = jnp.einsum("bhqk,bkhd->bqhd", attn, V).reshape(B, 1, D)
@@ -389,9 +391,8 @@ class WeightedPMA(nnx.Module):
         out = q + pooled
         out = out + nnx.relu(self.ff(self.norm_ff(out)))
         out = out.squeeze(1)
-        if squeeze_batch:
-            out = out.squeeze(0)
-        return out
+
+        return out.reshape((*leading_shape, D))
 
 
 class SetEncoder(nnx.Module):
@@ -426,15 +427,49 @@ class SetEncoder(nnx.Module):
         """
         self.tokenizer = tokenizer
         self.output_dim = int(output_dim)
-        self.input_proj = nnx.Linear(tokenizer.raw_dim, hidden_dim, rngs=rngs)
-        blocks = [SetAttentionBlock(hidden_dim=hidden_dim, num_heads=num_heads, rngs=rngs) for _ in range(num_blocks)]
-        self.blocks = nnx.List(blocks)
-        self.final_norm = nnx.LayerNorm(hidden_dim, rngs=rngs)
-        num_weights = tokenizer.num_weights
-        self.pmas = nnx.List(
-            [WeightedPMA(hidden_dim=hidden_dim, num_heads=num_heads, rngs=rngs) for _ in range(num_weights)]
+
+        attention_kwargs = dict(
+            hidden_dim=hidden_dim,
+            num_heads=num_heads,
+            rngs=rngs,
         )
-        self.output_proj = nnx.Linear(num_weights * hidden_dim, output_dim, rngs=rngs)
+
+        self.input_proj = nnx.Linear(tokenizer.raw_dim, hidden_dim, rngs=rngs)
+        self.blocks = nnx.List([SetAttentionBlock(**attention_kwargs) for _ in range(num_blocks)])
+        self.final_norm = nnx.LayerNorm(hidden_dim, rngs=rngs)
+        self.pmas = nnx.List([WeightedPMA(**attention_kwargs) for _ in range(tokenizer.num_weights)])
+        self.output_proj = nnx.Linear(tokenizer.num_weights * hidden_dim, output_dim, rngs=rngs)
+
+    @staticmethod
+    def _attention_mask_from_log_weights(log_weights: Array) -> Array:
+        # log_weights: (..., M, K)
+        # Returns mask broadcastable to attention logits: (..., 1, 1, M)
+
+        valid_token = jnp.isfinite(log_weights).any(axis=-1)  # (..., M)
+        any_valid_token = valid_token.any(axis=-1, keepdims=True)  # (..., 1)
+
+        key_mask = valid_token[..., None, None, :]  # (..., 1, 1, M)
+
+        return jnp.where(
+            any_valid_token[..., None, None],
+            key_mask,
+            jnp.ones_like(key_mask),
+        )
+
+    @staticmethod
+    def _safe_channel_log_weights(log_weights: Array) -> Array:
+        # log_weights: (..., M, K)
+        # If a whole channel is invalid, replace that channel with zeros,
+        # giving uniform PMA weights instead of all -inf softmax logits.
+
+        valid = jnp.isfinite(log_weights)  # (..., M, K)
+        any_valid = valid.any(axis=-2, keepdims=True)  # (..., 1, K)
+
+        return jnp.where(
+            any_valid,
+            log_weights,
+            jnp.zeros_like(log_weights),
+        )
 
     def __call__(self, *raw: Array) -> Array:
         """Encode and attention-pool a batch of token sets.
@@ -451,26 +486,17 @@ class SetEncoder(nnx.Module):
         tokens, log_weights = self.tokenizer(*raw)  # log_weights (..., M, K)
         x = self.input_proj(tokens)
 
-        valid = jnp.isfinite(log_weights).any(axis=-1)  # (..., M): finite in any channel
-        any_valid = valid.any(axis=-1, keepdims=True)
-        # Each query attends to finite-weight (valid) tokens. A row with no
-        # valid token falls back to attending everywhere, and its pool
-        # weights fall back to uniform, so the softmax never sees an all
-        # -inf row (which would be NaN).
-        key_mask = valid[..., None, None, :]
-        attn_mask = jnp.where(any_valid[..., None, None], key_mask, jnp.ones_like(key_mask))
+        attn_mask = self._attention_mask_from_log_weights(log_weights)
 
         for block in self.blocks:
             x = block(x, mask=attn_mask)
         x = self.final_norm(x)
 
-        # One WeightedPMA head per weight channel (e.g. alpha-tilted and
-        # nominal), each pooling the shared trunk under its own weighting.
+        safe_log_weights = self._safe_channel_log_weights(log_weights)
+
+        # One WeightedPMA head per weight channel
         pooled = jnp.concatenate(
-            [
-                pma(x, jnp.where(any_valid, log_weights[..., k], jnp.zeros_like(log_weights[..., k])))
-                for k, pma in enumerate(self.pmas)
-            ],
+            tuple(pma(x, safe_log_weights[..., k]) for k, pma in enumerate(self.pmas)),
             axis=-1,
         )
         return self.output_proj(pooled)
