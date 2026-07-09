@@ -86,7 +86,7 @@ def main():
     rng_key = random.PRNGKey(args.seed)
 
     if args.proposal_type == "custom-rwmh":
-        train_kernel = create_random_walk_kernel(
+        env_kernel = create_random_walk_kernel(
             proposal_fn=make_cov_proposal(scale=args.custom_rwmh_scale),
             num_moves=args.num_mcmc_moves,
         )
@@ -119,40 +119,40 @@ def main():
             rngs=rngs,
         )
         proposal = PoolingProposal(encoder=encoder, head=head)
-        train_kernel = create_kernel(
+        env_kernel = create_kernel(
             proposal=proposal,
             num_moves=args.num_mcmc_moves,
         )
-    train_env = create_pendulum_bamdp(
-        kernel=train_kernel,
+    env = create_pendulum_bamdp(
+        kernel=env_kernel,
         num_particles=args.num_belief_particles,
         ess_threshold=args.ess_threshold,
     )
 
-    eval_kernel = create_random_walk_kernel(
+    clone_kernel = create_random_walk_kernel(
         proposal_fn=make_cov_proposal(scale=args.custom_rwmh_scale),
         num_moves=args.num_mcmc_moves,
     )
-    eval_env = create_pendulum_bamdp(
-        kernel=eval_kernel,
+    clone = create_pendulum_bamdp(
+        kernel=clone_kernel,
         num_particles=args.num_eval_belief_particles,
         ess_threshold=args.ess_threshold,
     )
 
     encoder = PoolingEncoder(
         tokenizer=PairTokenizer(
-            obs_dim=train_env.obs_dim,
-            design_dim=train_env.design_dim,
-            normalizer=train_env.normalizer,
+            obs_dim=env.obs_dim,
+            design_dim=env.design_dim,
+            normalizer=env.normalizer,
         ),
         hidden_dim=args.policy_encoder_hidden,
         pooling_dim=args.policy_encoder_pooling,
         rngs=rngs,
     )
     decoder = MultiHeadGaussDecoder(
-        input_dim=args.policy_encoder_pooling + train_env.obs_dim + train_env.design_dim,
+        input_dim=args.policy_encoder_pooling + env.obs_dim + env.design_dim,
         hidden_dim=args.policy_head_hidden,
-        output_dim=train_env.design_dim,
+        output_dim=env.design_dim,
         init_log_std=args.policy_init_log_std,
         min_log_std=args.policy_min_log_std,
         max_log_std=args.policy_max_log_std,
@@ -168,8 +168,8 @@ def main():
         history, _, log_evidence, _, _ = smc_for_bamdp(
             rng_key=random.fold_in(rng_key, epoch),
             policy=policy,
-            dynamics=eval_env.dynamics,
-            reward_fn=eval_env.reward_fn,
+            dynamics=clone.dynamics,
+            reward_fn=clone.reward_fn,
             alpha=args.alpha,
             slew_rate=0.0,
             num_time_steps=args.num_time_steps,
@@ -202,8 +202,8 @@ def main():
     policy = policy_gradient(
         rng_key=sub_key,
         policy=policy,
-        dynamics=train_env.dynamics,
-        reward_fn=train_env.reward_fn,
+        dynamics=env.dynamics,
+        reward_fn=env.reward_fn,
         alpha=args.alpha,
         slew_rate=args.slew_rate,
         num_time_steps=args.num_time_steps,
