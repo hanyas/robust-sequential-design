@@ -46,7 +46,8 @@ class PairTokenizer(nnx.Module):
 
         Args:
             observations: Array
-                Per-pair observations, shape ``(..., T, obs_dim)``.
+                Full observation cache, shape ``(..., T + 1, obs_dim)``. Each
+                pair uses the post-step observation, so only ``[1:]`` is kept.
             designs: Array
                 Chosen designs, shape ``(..., T, design_dim)``.
             mask: Array
@@ -56,6 +57,7 @@ class PairTokenizer(nnx.Module):
             tuple[Array, Array]
                 Tokens ``(..., T, raw_dim)`` and log-weights ``(..., T)``.
         """
+        observations = observations[..., 1:, :]
         if self.normalizer is not None:
             observations = self.normalizer(observations)
         tokens = jnp.concatenate([designs, observations], axis=-1)

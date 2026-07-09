@@ -78,8 +78,7 @@ class GaussPoolingPolicy(nnx.Module):
                 observation and last design, shape
                 ``(..., pooling_dim + obs_dim + design_dim)``.
         """
-        pair_obs = observations[..., 1:, :]
-        pooled = self.encoder(pair_obs, designs, mask.astype(designs.dtype))
+        pooled = self.encoder(observations, designs, mask.astype(designs.dtype))
 
         k = mask.sum(-1).astype(jnp.int32)
         k = jnp.broadcast_to(k, observations.shape[:-2])

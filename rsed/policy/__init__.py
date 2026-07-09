@@ -19,6 +19,7 @@ from rsed.policy.recurrent import UniformRecurrentPolicy
 from rsed.policy.recurrent import train_gauss_recurrent_policy
 from rsed.tokenizer import BeliefTokenizer
 from rsed.tokenizer import PairTokenizer
+from rsed.tokenizer import TransitionTokenizer
 
 __all__ = [
     "GaussSetPolicy",
@@ -33,6 +34,7 @@ __all__ = [
     "MultiHeadGaussDecoder",
     "GaussPoolingPolicy",
     "PairTokenizer",
+    "TransitionTokenizer",
     "PoolingEncoder",
     "SetEncoder",
     "UniformPoolingPolicy",

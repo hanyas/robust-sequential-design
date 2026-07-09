@@ -51,8 +51,7 @@ class PoolingCriticEnsemble(nnx.Module):
             Array
                 Pooled history encoding, shape ``(..., pooling_dim)``.
         """
-        pair_obs = observations[..., 1:, :]
-        return self.encoder(pair_obs, designs, mask.astype(designs.dtype))
+        return self.encoder(observations, designs, mask.astype(designs.dtype))
 
     def evaluate(self, hidden: Array, design: Array) -> Array:
         """Evaluate every head at the same (hidden, design).
