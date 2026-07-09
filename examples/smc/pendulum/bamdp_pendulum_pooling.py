@@ -22,7 +22,6 @@ from rsed.inference import create_random_walk_kernel
 from rsed.inference import make_cov_proposal
 from rsed.policy import GaussPoolingPolicy
 from rsed.policy import MultiHeadGaussDecoder
-from rsed.policy import PairTokenizer
 from rsed.policy import Tanh
 from rsed.utils import enable_compilation_cache
 
@@ -140,7 +139,7 @@ def main():
     )
 
     encoder = PoolingEncoder(
-        tokenizer=PairTokenizer(
+        tokenizer=TransitionTokenizer(
             obs_dim=env.obs_dim,
             design_dim=env.design_dim,
             normalizer=env.normalizer,

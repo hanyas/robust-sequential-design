@@ -1,4 +1,4 @@
-"""Policy-gradient history-based policy for the linear BA-MDP with closed-form Kalman belief updates."""
+"""Policy-gradient permutation-invariant deep-set history policy for the linear BA-MDP with closed-form Kalman belief updates."""
 
 import argparse
 
@@ -11,11 +11,11 @@ import matplotlib.pyplot as plt
 from rsed.bamdp import policy_gradient
 from rsed.bamdp import smc_for_bamdp
 from rsed.envs import create_pendulum_kalman_bamdp
-from rsed.policy import GaussDecoder
-from rsed.policy import GaussRecurrentPolicy
+from rsed.policy import GaussPoolingPolicy
 from rsed.policy import MultiHeadGaussDecoder
-from rsed.policy import RecurrentEncoder
+from rsed.policy import PoolingEncoder
 from rsed.policy import Tanh
+from rsed.policy import TransitionTokenizer
 from rsed.utils import enable_compilation_cache
 
 # jax.config.update("jax_enable_x64", True)
@@ -34,7 +34,7 @@ def main():
     p.add_argument("--ess-threshold", type=float, default=0.75)
 
     p.add_argument("--policy-encoder-hidden", type=int, nargs="+", default=(256, 256))
-    p.add_argument("--policy-encoder-cells", type=int, nargs="+", default=(64, 64))
+    p.add_argument("--policy-encoder-pooling", type=int, default=64)
     p.add_argument("--policy-head-hidden", type=int, nargs="+", default=(256, 256))
     p.add_argument("--policy-init-log-std", type=float, default=0.0)
     p.add_argument("--policy-min-log-std", type=float, default=-5.0)
@@ -55,24 +55,18 @@ def main():
     env = create_pendulum_kalman_bamdp()
 
     rngs = nnx.Rngs(args.seed)
-    encoder = RecurrentEncoder(
-        obs_dim=env.obs_dim,
-        design_dim=env.design_dim,
+    encoder = PoolingEncoder(
+        tokenizer=TransitionTokenizer(
+            obs_dim=env.obs_dim,
+            design_dim=env.design_dim,
+            normalizer=env.normalizer,
+        ),
         hidden_dim=args.policy_encoder_hidden,
-        cell_dim=args.policy_encoder_cells,
+        pooling_dim=args.policy_encoder_pooling,
         rngs=rngs,
     )
-    # decoder = GaussDecoder(
-    #     input_dim=args.policy_encoder_cells[-1],
-    #     hidden_dim=args.policy_head_hidden,
-    #     output_dim=env.design_dim,
-    #     init_log_std=args.policy_init_log_std,
-    #     min_log_std=args.policy_min_log_std,
-    #     max_log_std=args.policy_max_log_std,
-    #     rngs=rngs,
-    # )
     decoder = MultiHeadGaussDecoder(
-        input_dim=args.policy_encoder_cells[-1],
+        input_dim=args.policy_encoder_pooling + env.obs_dim + env.design_dim,
         hidden_dim=args.policy_head_hidden,
         output_dim=env.design_dim,
         init_log_std=args.policy_init_log_std,
@@ -80,7 +74,7 @@ def main():
         max_log_std=args.policy_max_log_std,
         rngs=rngs,
     )
-    policy = GaussRecurrentPolicy(
+    policy = GaussPoolingPolicy(
         encoder=encoder,
         decoder=decoder,
         bijector=Block(Tanh(), ndims=1),
