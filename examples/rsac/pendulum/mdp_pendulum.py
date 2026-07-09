@@ -9,7 +9,7 @@ import jax.numpy as jnp
 from jax.scipy.special import logsumexp
 import matplotlib.pyplot as plt
 
-from rsed.critic import QHead
+from rsed.critic import CriticHead
 from rsed.critic import create_recurrent_critic_ensemble
 from rsed.envs import create_pendulum_mdp
 from rsed.mdp import actor_critic
@@ -49,15 +49,16 @@ def plot_trajectories(observations, designs):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--seed", type=int, default=42)
-    p.add_argument("--num-sim-envs", type=int, default=32)
+
+    p.add_argument("--num-sim-envs", type=int, default=64)
     p.add_argument("--num-time-steps", type=int, default=100)
 
     p.add_argument("--risk-param", type=float, default=0.01)
     p.add_argument("--discount", type=float, default=0.99)
 
     p.add_argument("--num-epochs", type=int, default=100)
-    p.add_argument("--batch-size", type=int, default=64)
-    p.add_argument("--num-updates", type=int, default=512)
+    p.add_argument("--num-updates", type=int, default=64)
+    p.add_argument("--batch-size", type=int, default=32)
     p.add_argument("--max-buffer-size", type=int, default=10_000)
     p.add_argument("--min-buffer-size", type=int, default=1000)
     p.add_argument("--num-design-samples", type=int, default=16)
@@ -106,7 +107,7 @@ def main():
         )
 
     def make_critic_head(rngs):
-        return QHead(
+        return CriticHead(
             decoder=MLP(
                 input_dim=args.critic_encoder_cells[-1] + mdp.design_dim,
                 hidden_dim=args.critic_head_hidden,
