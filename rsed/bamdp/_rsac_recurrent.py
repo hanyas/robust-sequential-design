@@ -121,7 +121,12 @@ def step_policy(
 
 @partial(
     nnx.jit,
-    static_argnames=("reward_fn", "num_time_steps", "num_sim_envs", "stochastic"),
+    static_argnames=(
+        "reward_fn",
+        "num_time_steps",
+        "num_sim_envs",
+        "stochastic",
+    ),
 )
 def execute_policy(
     rng_key: Array,
@@ -211,7 +216,11 @@ def execute_policy(
 
 @partial(
     nnx.jit,
-    static_argnames=("discount", "num_design_samples", "risk_param"),
+    static_argnames=(
+        "discount",
+        "num_design_samples",
+        "risk_param",
+    ),
 )
 def compute_td_targets(
     rng_key: Array,
@@ -249,23 +258,25 @@ def compute_td_targets(
         Array
             TD values in ``T_eta``-space, shape ``(T, N)``.
     """
-    h_target_all = targets.encode_pathwise(batch.observations, batch.designs)
-    h_policy_all = policy.encode_pathwise(batch.observations, batch.designs)
+    target_hidden_states = targets.encode_pathwise(batch.observations, batch.designs)
+    policy_hidden_states = policy.encode_pathwise(batch.observations, batch.designs)
 
-    h_target_next = h_target_all[1:]
-    h_policy_next = h_policy_all[1:]
+    next_target_hidden = target_hidden_states[1:]
+    next_policy_hidden = policy_hidden_states[1:]
 
-    dist_next, _ = policy.head.dist(h_policy_next)
-    design_next, log_prob_next = dist_next.sample_and_log_prob(seed=rng_key, sample_shape=(num_design_samples,))
+    next_design_dist, _ = policy.head.dist(next_policy_hidden)
+    sampled_next_designs, sampled_next_log_probs = next_design_dist.sample_and_log_prob(
+        seed=rng_key, sample_shape=(num_design_samples,)
+    )
 
-    q_all_next = targets.evaluate_batched(h_target_next, design_next)
-    q_min_next = jnp.min(q_all_next, axis=0)
+    q_values = targets.evaluate_batched(next_target_hidden, sampled_next_designs)
+    q_min = jnp.min(q_values, axis=0)
 
-    Y_next = q_min_next - entropy_init_mult * log_prob_next
-    V_next = soft_value(Y_next, risk_param)
+    soft_q = q_min - entropy_init_mult * sampled_next_log_probs
+    next_value = soft_value(soft_q, risk_param)
 
-    td = batch.rewards + discount * batch.continuation * V_next
-    return exp_transform(td, risk_param)
+    td_values = batch.rewards + discount * batch.continuation * next_value
+    return exp_transform(td_values, risk_param)
 
 
 def critic_loss(
@@ -288,26 +299,26 @@ def critic_loss(
 
     Returns:
         tuple[Array, Array]
-            ``(loss, stop_gradient(h_curr))``. The hidden states have
-            shape ``(T, N, hidden_dim)`` and are reused by the policy
+            ``(loss, stop_gradient(current_hidden))``. The hidden states
+            have shape ``(T, N, hidden_dim)`` and are reused by the policy
             update to skip a second critic GRU scan.
     """
-    h_all = critics.encode_pathwise(batch.observations, batch.designs)
-    h_curr = h_all[:-1]
-    designs_curr = batch.designs[1:]
+    critic_hidden = critics.encode_pathwise(batch.observations, batch.designs)
+    current_hidden = critic_hidden[:-1]
+    current_designs = batch.designs[1:]
 
-    q_all = critics.evaluate(h_curr, designs_curr)
-    pred = exp_transform(q_all, risk_param)
-    sq = (pred - values[None, :, :]) ** 2
+    q_values = critics.evaluate(current_hidden, current_designs)
+    q_transformed = exp_transform(q_values, risk_param)
+    squared_errors = (q_transformed - values[None, :, :]) ** 2
 
-    loss = masked_mean(sq, batch.loss_mask)
-    return loss, jax.lax.stop_gradient(h_curr)
+    loss = masked_mean(squared_errors, batch.loss_mask)
+    return loss, jax.lax.stop_gradient(current_hidden)
 
 
 def policy_loss(
     rng_key: Array,
     batch: EpisodeBatch,
-    hidden: Array,
+    hidden: Array,  # critic_hidden
     policy: GaussRecurrentPolicy,
     critics: RecurrentCriticEnsemble,
     *,
@@ -344,18 +355,20 @@ def policy_loss(
             mean log-probability of the sampled designs, used by the
             entropy update.
     """
-    h_policy_all = policy.encode_pathwise(batch.observations, batch.designs)
-    h_policy = h_policy_all[:-1]
+    policy_hidden = policy.encode_pathwise(batch.observations, batch.designs)
+    current_policy_hidden = policy_hidden[:-1]
 
-    dist, _ = policy.head.dist(h_policy)
-    design_curr, log_prob_curr = dist.sample_and_log_prob(seed=rng_key, sample_shape=(num_design_samples,))
+    design_dist, _ = policy.head.dist(current_policy_hidden)
+    sampled_designs, sampled_log_probs = design_dist.sample_and_log_prob(
+        seed=rng_key, sample_shape=(num_design_samples,)
+    )
 
-    q_all = critics.evaluate_batched(hidden, design_curr)
-    q_min = jnp.min(q_all, axis=0)
+    q_values = critics.evaluate_batched(hidden, sampled_designs)
+    q_min = jnp.min(q_values, axis=0)
 
-    Y = q_min - entropy_init_mult * log_prob_curr
-    loss = -masked_mean(exp_transform(Y, risk_param), batch.loss_mask)
-    log_prob_mean = masked_mean(log_prob_curr, batch.loss_mask)
+    soft_q = q_min - entropy_init_mult * sampled_log_probs
+    loss = -masked_mean(exp_transform(soft_q, risk_param), batch.loss_mask)
+    log_prob_mean = masked_mean(sampled_log_probs, batch.loss_mask)
     return loss, log_prob_mean
 
 

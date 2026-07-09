@@ -8,9 +8,9 @@ from flax import nnx
 from jax import Array
 import jax.numpy as jnp
 
+from rsed.arch import SetEncoder
 from rsed.critic.head import CriticHead
 from rsed.inference.tilting import nominal_log_weights_from_alpha
-from rsed.arch import SetEncoder
 from rsed.types import SMCBelief
 
 
@@ -44,7 +44,20 @@ class SetCriticEnsemble(nnx.Module):
         self.num_heads = num_heads
         self.alpha = float(alpha)
 
-    def _hidden(self, belief: SMCBelief, observation: Array) -> Array:
+    def encode(self, belief: SMCBelief, observation: Array) -> Array:
+        """Encode the belief and current observation into a decoder input.
+
+        Args:
+            belief: SMCBelief
+                Current particle approximation of the posterior.
+            observation: Array
+                Current observation, shape (..., obs_dim).
+
+        Returns:
+            Array
+                Belief encoding concatenated with the observation, shape
+                (..., encoder.out_dim + obs_dim).
+        """
         _, nominal_weights = nominal_log_weights_from_alpha(belief, self.alpha)
         belief_hidden = self.encoder(belief.particles, belief.weights, nominal_weights)
         return jnp.concatenate([belief_hidden, observation], axis=-1)

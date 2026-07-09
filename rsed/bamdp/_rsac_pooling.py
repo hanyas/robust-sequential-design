@@ -144,7 +144,7 @@ def step_policy(
         "stochastic",
     ),
 )
-def rollout_policy(
+def collect_rollout(
     rng_key: Array,
     alpha: float,
     policy: GaussPoolingPolicy,
@@ -260,7 +260,7 @@ def execute_policy(
             ``designs[:, t]`` is the design chosen at decision time
             ``t``, and ``rewards`` of shape ``(N, T)``.
     """
-    cache, transitions = rollout_policy(
+    cache, transitions = collect_rollout(
         rng_key=rng_key,
         alpha=alpha,
         policy=policy,
@@ -317,27 +317,33 @@ def compute_td_targets(
         Array
             TD values in ``T_eta``-space, shape ``(B,)``.
     """
-    h_policy_next = policy.encode(
+    next_policy_hidden = policy.encode(
         observations=batch.observations,
         designs=batch.designs,
         mask=batch.next_mask,
     )
-    dist_next, _ = policy.head.dist(h_policy_next)
-    design_next, log_prob_next = dist_next.sample_and_log_prob(seed=rng_key, sample_shape=(num_design_samples,))
+    next_design_dist, _ = policy.head.dist(next_policy_hidden)
+    (
+        sampled_next_designs,
+        sampled_next_log_probs,
+    ) = next_design_dist.sample_and_log_prob(
+        seed=rng_key,
+        sample_shape=(num_design_samples,),
+    )
 
-    h_target_next = targets.encode(
+    next_target_hidden = targets.encode(
         observations=batch.observations,
         designs=batch.designs,
         mask=batch.next_mask,
     )
-    q_all_next = targets.evaluate_batched(hidden=h_target_next, designs=design_next)
-    q_min_next = jnp.min(q_all_next, axis=0)
+    q_values = targets.evaluate_batched(hidden=next_target_hidden, designs=sampled_next_designs)
+    q_min = jnp.min(q_values, axis=0)
 
-    Y_next = q_min_next - entropy_init_mult * log_prob_next
-    V_next = soft_value(Y_next, risk_param)
+    soft_q = q_min - entropy_init_mult * sampled_next_log_probs
+    next_value = soft_value(soft_q, risk_param)
 
-    td = batch.reward + discount * (1.0 - batch.terminal) * V_next
-    return exp_transform(td, risk_param)
+    td_values = batch.reward + discount * (1.0 - batch.terminal) * next_value
+    return exp_transform(td_values, risk_param)
 
 
 def critic_loss(
@@ -345,7 +351,7 @@ def critic_loss(
     batch: PoolingBatch,
     critics: PoolingCriticEnsemble,
     risk_param: float,
-) -> Array:
+) -> tuple[Array, Array]:
     """MSE in ``T_eta``-space between per-head Q and shared values.
 
     Args:
@@ -359,19 +365,28 @@ def critic_loss(
             Risk parameter.
 
     Returns:
-        Array
-            Scalar critic loss.
+        tuple[Array, Array]
+            ``(loss, stop_gradient(current_hidden))``. The pooled hidden
+            states, shape ``(B, hidden_dim)``, are reused by the policy
+            update to skip a second critic encode.
     """
-    h_curr = critics.encode(observations=batch.observations, designs=batch.designs, mask=batch.mask)
-    design = jnp.sum((batch.next_mask - batch.mask)[..., None] * batch.designs, axis=-2)
-    q_pred = critics.evaluate(hidden=h_curr, design=design)
-    pred_T = exp_transform(q_pred, risk_param)
-    return jnp.mean((pred_T - values[None, :]) ** 2)
+    current_hidden = critics.encode(
+        observations=batch.observations,
+        designs=batch.designs,
+        mask=batch.mask,
+    )
+    current_design = jnp.sum((batch.next_mask - batch.mask)[..., None] * batch.designs, axis=-2)
+    q_values = critics.evaluate(hidden=current_hidden, design=current_design)
+    q_transformed = exp_transform(q_values, risk_param)
+    squared_errors = (q_transformed - values[None, :]) ** 2
+    loss = jnp.mean(squared_errors)
+    return loss, jax.lax.stop_gradient(current_hidden)
 
 
 def policy_loss(
     rng_key: Array,
     batch: PoolingBatch,
+    hidden: Array,
     policy: GaussPoolingPolicy,
     critics: PoolingCriticEnsemble,
     *,
@@ -386,6 +401,9 @@ def policy_loss(
             Random key for design sampling.
         batch: PoolingBatch
             Sampled transitions.
+        hidden: Array
+            Stop-gradient'd critic hidden states from the preceding
+            ``critic_loss`` forward, shape ``(B, hidden_dim)``.
         policy: GaussPoolingPolicy
             Online policy whose parameters receive the gradient.
         critics: PoolingCriticEnsemble
@@ -405,17 +423,23 @@ def policy_loss(
             log-probability of the sampled designs, used by the entropy
             update.
     """
-    h_policy = policy.encode(observations=batch.observations, designs=batch.designs, mask=batch.mask)
-    dist, _ = policy.head.dist(h_policy)
-    design_curr, log_prob_curr = dist.sample_and_log_prob(seed=rng_key, sample_shape=(num_design_samples,))
+    current_policy_hidden = policy.encode(
+        observations=batch.observations,
+        designs=batch.designs,
+        mask=batch.mask,
+    )
+    design_dist, _ = policy.head.dist(current_policy_hidden)
+    sampled_designs, sampled_log_probs = design_dist.sample_and_log_prob(
+        seed=rng_key, sample_shape=(num_design_samples,)
+    )
 
-    h_crit = critics.encode(observations=batch.observations, designs=batch.designs, mask=batch.mask)
-    q_all = critics.evaluate_batched(hidden=h_crit, designs=design_curr)
-    q_min = jnp.min(q_all, axis=0)
+    q_values = critics.evaluate_batched(hidden=hidden, designs=sampled_designs)
+    q_min = jnp.min(q_values, axis=0)
 
-    Y = q_min - entropy_init_mult * log_prob_curr
-    loss = -jnp.mean(exp_transform(Y, risk_param))
-    return loss, jnp.mean(log_prob_curr)
+    soft_q = q_min - entropy_init_mult * sampled_log_probs
+    loss = -jnp.mean(exp_transform(soft_q, risk_param))
+    log_prob_mean = jnp.mean(sampled_log_probs)
+    return loss, log_prob_mean
 
 
 @partial(nnx.jit, static_argnames=("risk_param",))
@@ -426,7 +450,7 @@ def update_critic(
     critic_opt: nnx.Optimizer,
     *,
     risk_param: float,
-) -> Array:
+) -> tuple[Array, Array]:
     """One critic gradient step.
 
     Args:
@@ -442,16 +466,22 @@ def update_critic(
             Risk parameter.
 
     Returns:
-        Array
-            Scalar critic loss.
+        tuple[Array, Array]
+            ``(loss, hidden)`` — scalar critic loss and the stop-gradient'd
+            critic hidden states reused by the policy update.
     """
 
     def _loss(_critics):
-        return critic_loss(values=values, batch=batch, critics=_critics, risk_param=risk_param)
+        return critic_loss(
+            values=values,
+            batch=batch,
+            critics=_critics,
+            risk_param=risk_param,
+        )
 
-    loss, grads = nnx.value_and_grad(_loss)(critics)
+    (loss, hidden), grads = nnx.value_and_grad(_loss, has_aux=True)(critics)
     critic_opt.update(critics, grads)
-    return loss
+    return loss, hidden
 
 
 @partial(
@@ -461,6 +491,7 @@ def update_critic(
 def update_policy(
     rng_key: Array,
     batch: PoolingBatch,
+    hidden: Array,
     policy: GaussPoolingPolicy,
     policy_opt: nnx.Optimizer,
     critics: PoolingCriticEnsemble,
@@ -476,6 +507,9 @@ def update_policy(
             Random key for design sampling.
         batch: PoolingBatch
             Sampled transitions.
+        hidden: Array
+            Stop-gradient'd critic hidden states from the critic update,
+            shape ``(B, hidden_dim)``.
         policy: GaussPoolingPolicy
             Online policy, mutated in place.
         policy_opt: nnx.Optimizer
@@ -500,6 +534,7 @@ def update_policy(
         return policy_loss(
             rng_key=rng_key,
             batch=batch,
+            hidden=hidden,
             policy=_policy,
             critics=_critics,
             risk_param=risk_param,
@@ -573,7 +608,7 @@ def actor_critic(
 
     while not bool(buffer.ready(buf_state, min_buffer_size * num_time_steps)):
         rng_key, rollout_key = random.split(rng_key)
-        _, transitions = rollout_policy(
+        _, transitions = collect_rollout(
             rng_key=rollout_key,
             alpha=alpha,
             policy=policy,
@@ -590,7 +625,7 @@ def actor_critic(
             callback(epoch)
 
         rng_key, rollout_key = random.split(rng_key)
-        _, transitions = rollout_policy(
+        _, transitions = collect_rollout(
             rng_key=rollout_key,
             alpha=alpha,
             policy=policy,
@@ -615,7 +650,7 @@ def actor_critic(
                 entropy_init_mult=entropy_init_mult.value,
                 num_design_samples=num_design_samples,
             )
-            update_critic(
+            _, hidden = update_critic(
                 values=values,
                 batch=batch,
                 critics=critics,
@@ -625,6 +660,7 @@ def actor_critic(
             _, log_prob = update_policy(
                 rng_key=policy_key,
                 batch=batch,
+                hidden=hidden,
                 policy=policy,
                 critics=critics,
                 policy_opt=policy_opt,
