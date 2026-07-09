@@ -1,4 +1,4 @@
-"""Risk-sensitive soft actor-critic with a recurrent history encoder on the pendulum BA-MDP with closed-form Kalman belief updates."""
+"""Risk-sensitive soft actor-critic with a permutation-invariant deep-set encoder on the pendulum BA-MDP with closed-form Kalman belief updates."""
 
 import argparse
 
@@ -6,97 +6,118 @@ from distrax import Block
 from flax import nnx
 from jax import random
 import jax.numpy as jnp
-from jax.scipy.special import logsumexp
 
 from rsed.bamdp import actor_critic
-from rsed.bamdp import execute_policy
-from rsed.critic import QHead
-from rsed.critic import create_recurrent_critic_ensemble
+from rsed.bamdp import smc_for_bamdp
+from rsed.critic import CriticHead
+from rsed.critic import create_pooling_critic_ensemble
+from rsed.envs import create_pendulum_bamdp
 from rsed.envs import create_pendulum_kalman_bamdp
+from rsed.inference import create_random_walk_kernel
+from rsed.inference import make_cov_proposal
 from rsed.policy import MLP
-from rsed.policy import GaussRecurrentPolicy
+from rsed.policy import GaussPoolingPolicy
 from rsed.policy import MultiHeadGaussDecoder
-from rsed.policy import RecurrentEncoder
+from rsed.policy import PoolingEncoder
 from rsed.policy import Tanh
+from rsed.policy import TransitionTokenizer
 
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--seed", type=int, default=42)
 
-    p.add_argument("--num-sim-envs", type=int, default=32)
+    p.add_argument("--num-sim-envs", type=int, default=64)
     p.add_argument("--num-time-steps", type=int, default=50)
 
     p.add_argument("--alpha", type=float, default=1.65)
     p.add_argument("--discount", type=float, default=0.99)
 
+    p.add_argument("--custom-rwmh-scale", type=float, default=1.25)
+    p.add_argument("--num-mcmc-moves", type=int, default=3)
+    p.add_argument("--ess-threshold", type=float, default=0.75)
+
     p.add_argument("--num-epochs", type=int, default=1000)
-    p.add_argument("--num-updates", type=int, default=128)
+    p.add_argument("--num-updates", type=int, default=64)
     p.add_argument("--batch-size", type=int, default=64)
-    p.add_argument("--max-buffer-size", type=int, default=10_000)
-    p.add_argument("--min-buffer-size", type=int, default=1000)
+    p.add_argument("--max-buffer-size", type=int, default=100_000)
+    p.add_argument("--min-buffer-size", type=int, default=5_000)
     p.add_argument("--num-design-samples", type=int, default=16)
 
     p.add_argument("--policy-learning-rate", type=float, default=1e-4)
     p.add_argument("--critic-learning-rate", type=float, default=3e-4)
-    p.add_argument("--polyak-learning-rate", type=float, default=0.001)
+    p.add_argument("--polyak-learning-rate", type=float, default=0.005)
 
-    p.add_argument("--entropy-learning-rate", type=float, default=0.0)
+    p.add_argument("--entropy-learning-rate", type=float, default=1e-4)
     p.add_argument("--entropy-init-mult", type=float, default=0.1)
     p.add_argument("--entropy-decay-rate", type=float, default=1.0 / 2e4)
 
     p.add_argument("--policy-encoder-hidden", type=int, nargs="+", default=(256, 256))
-    p.add_argument("--policy-encoder-cells", type=int, nargs="+", default=(64, 64))
+    p.add_argument("--policy-encoder-pooling", type=int, default=64)
     p.add_argument("--policy-head-hidden", type=int, nargs="+", default=(256, 256))
     p.add_argument("--policy-init-log-std", type=float, default=0.0)
     p.add_argument("--policy-min-log-std", type=float, default=-5.0)
     p.add_argument("--policy-max-log-std", type=float, default=2.0)
 
     p.add_argument("--critic-encoder-hidden", type=int, nargs="+", default=(256, 256))
-    p.add_argument("--critic-encoder-cells", type=int, nargs="+", default=(64, 64))
+    p.add_argument("--critic-encoder-pooling", type=int, default=64)
     p.add_argument("--critic-head-hidden", type=int, nargs="+", default=(256, 256))
     p.add_argument("--critic-ensemble-size", type=int, default=2)
 
-    p.add_argument("--window-length", type=int, default=50)
-    p.add_argument("--burn-in-length", type=int, default=0)
-
-    p.add_argument("--eval-every", type=int, default=10)
-    p.add_argument("--num-eval-episodes", type=int, default=1024)
+    p.add_argument("--eval-every", type=int, default=1)
+    p.add_argument("--num-eval-history-particles", type=int, default=1024)
+    p.add_argument("--num-eval-belief-particles", type=int, default=256)
 
     args = p.parse_args()
 
     env = create_pendulum_kalman_bamdp()
 
+    clone_kernel = create_random_walk_kernel(
+        proposal_fn=make_cov_proposal(scale=args.custom_rwmh_scale),
+        num_moves=args.num_mcmc_moves,
+    )
+    clone = create_pendulum_bamdp(
+        kernel=clone_kernel,
+        num_particles=args.num_eval_belief_particles,
+        ess_threshold=args.ess_threshold,
+    )
+
     rngs = nnx.Rngs(args.seed)
 
     def make_critic_encoder(rngs):
-        return RecurrentEncoder(
-            obs_dim=env.obs_dim,
-            design_dim=env.design_dim,
+        return PoolingEncoder(
+            tokenizer=TransitionTokenizer(
+                obs_dim=env.obs_dim,
+                design_dim=env.design_dim,
+                normalizer=env.normalizer,
+            ),
             hidden_dim=args.critic_encoder_hidden,
-            cell_dim=args.critic_encoder_cells,
+            pooling_dim=args.critic_encoder_pooling,
             rngs=rngs,
         )
 
     def make_critic_head(rngs):
-        return QHead(
+        return CriticHead(
             decoder=MLP(
-                input_dim=args.critic_encoder_cells[-1] + env.design_dim,
+                input_dim=args.critic_encoder_pooling + env.design_dim,
                 hidden_dim=args.critic_head_hidden,
                 output_dim=1,
                 rngs=rngs,
             )
         )
 
-    encoder = RecurrentEncoder(
-        obs_dim=env.obs_dim,
-        design_dim=env.design_dim,
+    encoder = PoolingEncoder(
+        tokenizer=TransitionTokenizer(
+            obs_dim=env.obs_dim,
+            design_dim=env.design_dim,
+            normalizer=env.normalizer,
+        ),
         hidden_dim=args.policy_encoder_hidden,
-        cell_dim=args.policy_encoder_cells,
+        pooling_dim=args.policy_encoder_pooling,
         rngs=rngs,
     )
     decoder = MultiHeadGaussDecoder(
-        input_dim=args.policy_encoder_cells[-1],
+        input_dim=args.policy_encoder_pooling + env.obs_dim + env.design_dim,
         hidden_dim=args.policy_head_hidden,
         output_dim=env.design_dim,
         init_log_std=args.policy_init_log_std,
@@ -104,12 +125,12 @@ def main():
         max_log_std=args.policy_max_log_std,
         rngs=rngs,
     )
-    policy = GaussRecurrentPolicy(
+    policy = GaussPoolingPolicy(
         encoder=encoder,
         decoder=decoder,
         bijector=Block(Tanh(), ndims=1),
     )
-    critics = create_recurrent_critic_ensemble(
+    critics = create_pooling_critic_ensemble(
         encoder_factory=make_critic_encoder,
         head_factory=make_critic_head,
         num_heads=args.critic_ensemble_size,
@@ -122,28 +143,31 @@ def main():
     def callback(epoch):
         if epoch % args.eval_every != 0:
             return
-        results = execute_policy(
+        history, _, log_evidence, _, belief_info = smc_for_bamdp(
             rng_key=random.fold_in(rng_key, epoch),
             policy=policy,
-            dynamics=env.dynamics,
-            reward_fn=env.reward_fn,
+            dynamics=clone.dynamics,
+            reward_fn=clone.reward_fn,
             alpha=args.alpha,
+            slew_rate=0.0,
             num_time_steps=args.num_time_steps,
-            num_sim_envs=args.num_eval_episodes,
+            num_particles=args.num_eval_history_particles,
+            ess_threshold=0.0,
             stochastic=False,
         )
-        returns = results["rewards"].sum(axis=1)
-        N = returns.shape[0]
         risk_param = (args.alpha - 1.0) / args.alpha
-        J_alpha = (logsumexp(risk_param * returns) - jnp.log(N)) / risk_param
+        J_alpha = log_evidence / risk_param
+        returns = jnp.sum(history.rewards, axis=0)
         base_entropy = policy.entropy()
+        move_acceptance = jnp.nanmean(belief_info.move_acceptance)
         print(
             f"Epoch {epoch:3d} | "
             f"J_alpha={float(J_alpha):.3f} | "
             f"mean_R={float(jnp.mean(returns)):.3f} | "
             f"min_R={float(jnp.min(returns)):.3f} | "
             f"max_R={float(jnp.max(returns)):.3f} | "
-            f"base_H={float(base_entropy):.3f}"
+            f"base_H={float(base_entropy):.3f} | "
+            f"move_accept={float(move_acceptance):.3f}"
         )
 
     rng_key, sub_key = random.split(rng_key)
@@ -161,8 +185,6 @@ def main():
         num_sim_envs=args.num_sim_envs,
         max_buffer_size=args.max_buffer_size,
         min_buffer_size=args.min_buffer_size,
-        window_length=args.window_length,
-        burn_in_length=args.burn_in_length,
         num_epochs=args.num_epochs,
         num_updates=args.num_updates,
         batch_size=args.batch_size,
