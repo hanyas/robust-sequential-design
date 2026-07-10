@@ -12,6 +12,13 @@ from rsed.bamdp import smc_for_bamdp
 from rsed.critic import CriticHead
 from rsed.critic import create_recurrent_critic_ensemble
 from rsed.envs import create_pendulum_bamdp
+from rsed.envs import create_pendulum_ssm
+from rsed.inference import FlowProposalHead
+from rsed.inference import PoolingEncoder
+from rsed.inference import PoolingProposal
+from rsed.inference import TransitionTokenizer
+from rsed.inference import create_learned_independent_kernel
+from rsed.inference import create_learned_random_walk_kernel
 from rsed.inference import create_random_walk_kernel
 from rsed.inference import make_cov_proposal
 from rsed.policy import MLP
@@ -19,6 +26,7 @@ from rsed.policy import GaussRecurrentPolicy
 from rsed.policy import MultiHeadGaussDecoder
 from rsed.policy import RecurrentEncoder
 from rsed.policy import Tanh
+from rsed.utils import format_metrics
 
 
 def main():
@@ -36,16 +44,33 @@ def main():
     p.add_argument("--num-mcmc-moves", type=int, default=3)
     p.add_argument("--ess-threshold", type=float, default=0.75)
 
-    p.add_argument("--num-epochs", type=int, default=1000)
-    p.add_argument("--num-updates", type=int, default=64)
-    p.add_argument("--batch-size", type=int, default=32)
+    p.add_argument(
+        "--proposal-type",
+        type=str,
+        default="learned-imh",
+        choices=("custom-rwmh", "learned-rwmh", "learned-imh"),
+    )
+    p.add_argument("--proposal-encoder-hidden", type=int, nargs="+", default=(128, 128))
+    p.add_argument("--proposal-encoder-pooling", type=int, default=64)
+    p.add_argument("--proposal-context-hidden", type=int, nargs="+", default=(128,))
+    p.add_argument("--proposal-flow-layers", type=int, default=4)
+    p.add_argument("--proposal-flow-conditioner-hidden", type=int, nargs="+", default=(128, 128))
+    p.add_argument("--proposal-flow-init-log-scale", type=float, default=0.0)
+    p.add_argument("--proposal-flow-log-scale-clip", type=float, default=3.0)
+
+    p.add_argument("--num-learning-epochs", type=int, default=1000)
+    p.add_argument("--num-shared-updates", type=int, default=64)
+    p.add_argument("--shared-batch-size", type=int, default=32)
+    p.add_argument("--proposal-batch-size", type=int, default=64)
     p.add_argument("--max-buffer-size", type=int, default=1_000_000)
     p.add_argument("--min-buffer-size", type=int, default=5_000)
     p.add_argument("--num-design-samples", type=int, default=16)
+    p.add_argument("--max-gradient-norm", type=float, default=10.0)
 
     p.add_argument("--policy-learning-rate", type=float, default=1e-4)
     p.add_argument("--critic-learning-rate", type=float, default=3e-4)
     p.add_argument("--polyak-learning-rate", type=float, default=0.005)
+    p.add_argument("--proposal-learning-rate", type=float, default=1e-4)
 
     p.add_argument("--entropy-learning-rate", type=float, default=1e-4)
     p.add_argument("--entropy-init-mult", type=float, default=0.1)
@@ -72,11 +97,51 @@ def main():
 
     args = p.parse_args()
 
-    env = create_pendulum_bamdp(
-        kernel=create_random_walk_kernel(
+    ssm = create_pendulum_ssm()
+    rngs = nnx.Rngs(args.seed)
+
+    if args.proposal_type == "custom-rwmh":
+        kernel = create_random_walk_kernel(
             proposal_fn=make_cov_proposal(scale=args.custom_rwmh_scale),
             num_moves=args.num_mcmc_moves,
-        ),
+        )
+    else:
+        if args.proposal_type == "learned-imh":
+            proposal_loc = ssm.prior.mean
+            create_kernel = create_learned_independent_kernel
+        else:
+            proposal_loc = jnp.zeros(ssm.param_dim)
+            create_kernel = create_learned_random_walk_kernel
+        proposal_encoder = PoolingEncoder(
+            tokenizer=TransitionTokenizer(
+                obs_dim=ssm.obs_dim,
+                design_dim=ssm.design_dim,
+                normalizer=ssm.normalizer,
+            ),
+            hidden_dim=args.proposal_encoder_hidden,
+            pooling_dim=args.proposal_encoder_pooling,
+            rngs=rngs,
+        )
+        proposal_head = FlowProposalHead(
+            in_dim=proposal_encoder.dim,
+            hidden_dim=args.proposal_context_hidden,
+            param_dim=ssm.param_dim,
+            loc=proposal_loc,
+            scale=jnp.sqrt(jnp.diag(ssm.prior.cov)),
+            num_layers=args.proposal_flow_layers,
+            conditioner_hidden=args.proposal_flow_conditioner_hidden,
+            init_log_scale=args.proposal_flow_init_log_scale,
+            log_scale_clip=args.proposal_flow_log_scale_clip,
+            rngs=rngs,
+        )
+        proposal = PoolingProposal(encoder=proposal_encoder, head=proposal_head)
+        kernel = create_kernel(
+            proposal=proposal,
+            num_moves=args.num_mcmc_moves,
+        )
+
+    env = create_pendulum_bamdp(
+        kernel=kernel,
         num_particles=args.num_belief_particles,
         ess_threshold=args.ess_threshold,
     )
@@ -89,8 +154,6 @@ def main():
         num_particles=args.num_eval_belief_particles,
         ess_threshold=args.ess_threshold,
     )
-
-    rngs = nnx.Rngs(args.seed)
 
     def make_critic_encoder(rngs):
         return RecurrentEncoder(
@@ -163,13 +226,17 @@ def main():
         base_entropy = policy.entropy()
         move_acceptance = jnp.nanmean(belief_info.move_acceptance)
         print(
-            f"Epoch {epoch:3d} | "
-            f"J_alpha={float(J_alpha):.3f} | "
-            f"mean_R={float(jnp.mean(returns)):.3f} | "
-            f"min_R={float(jnp.min(returns)):.3f} | "
-            f"max_R={float(jnp.max(returns)):.3f} | "
-            f"base_H={float(base_entropy):.3f} | "
-            f"move_accept={float(move_acceptance):.3f}"
+            format_metrics(
+                {
+                    "eval/J_alpha": float(J_alpha),
+                    "eval/return_mean": float(jnp.mean(returns)),
+                    "eval/return_min": float(jnp.min(returns)),
+                    "eval/return_max": float(jnp.max(returns)),
+                    "policy/base_entropy": float(base_entropy),
+                    "belief/move_accept": float(move_acceptance),
+                    "time/epoch": epoch,
+                }
+            )
         )
 
     rng_key, sub_key = random.split(rng_key)
@@ -189,15 +256,18 @@ def main():
         min_buffer_size=args.min_buffer_size,
         window_length=args.window_length,
         burn_in_length=args.burn_in_length,
-        num_epochs=args.num_epochs,
-        num_updates=args.num_updates,
-        batch_size=args.batch_size,
+        num_learning_epochs=args.num_learning_epochs,
+        num_shared_updates=args.num_shared_updates,
+        shared_batch_size=args.shared_batch_size,
         num_design_samples=args.num_design_samples,
         policy_learning_rate=args.policy_learning_rate,
         critic_learning_rate=args.critic_learning_rate,
         polyak_learning_rate=args.polyak_learning_rate,
         entropy_learning_rate=args.entropy_learning_rate if args.entropy_learning_rate > 0.0 else None,
         entropy_decay_rate=args.entropy_decay_rate,
+        max_gradient_norm=args.max_gradient_norm,
+        proposal_learning_rate=args.proposal_learning_rate,
+        proposal_batch_size=args.proposal_batch_size,
         callback=callback,
     )
     print("\nTraining complete.")

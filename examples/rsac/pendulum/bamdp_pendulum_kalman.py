@@ -21,6 +21,7 @@ from rsed.policy import MultiHeadGaussDecoder
 from rsed.policy import PoolingEncoder
 from rsed.policy import Tanh
 from rsed.policy import TransitionTokenizer
+from rsed.utils import format_metrics
 
 
 def main():
@@ -37,12 +38,13 @@ def main():
     p.add_argument("--num-mcmc-moves", type=int, default=3)
     p.add_argument("--ess-threshold", type=float, default=0.75)
 
-    p.add_argument("--num-epochs", type=int, default=1000)
-    p.add_argument("--num-updates", type=int, default=64)
-    p.add_argument("--batch-size", type=int, default=64)
+    p.add_argument("--num-learning-epochs", type=int, default=1000)
+    p.add_argument("--num-shared-updates", type=int, default=64)
+    p.add_argument("--shared-batch-size", type=int, default=64)
     p.add_argument("--max-buffer-size", type=int, default=100_000)
     p.add_argument("--min-buffer-size", type=int, default=5_000)
     p.add_argument("--num-design-samples", type=int, default=16)
+    p.add_argument("--max-gradient-norm", type=float, default=10.0)
 
     p.add_argument("--policy-learning-rate", type=float, default=1e-4)
     p.add_argument("--critic-learning-rate", type=float, default=3e-4)
@@ -98,7 +100,7 @@ def main():
     def make_critic_head(rngs):
         return CriticHead(
             decoder=MLP(
-                input_dim=args.critic_encoder_pooling + env.design_dim,
+                input_dim=args.critic_encoder_pooling + env.obs_dim + 2 * env.design_dim,
                 hidden_dim=args.critic_head_hidden,
                 output_dim=1,
                 rngs=rngs,
@@ -160,13 +162,17 @@ def main():
         base_entropy = policy.entropy()
         move_acceptance = jnp.nanmean(belief_info.move_acceptance)
         print(
-            f"Epoch {epoch:3d} | "
-            f"J_alpha={float(J_alpha):.3f} | "
-            f"mean_R={float(jnp.mean(returns)):.3f} | "
-            f"min_R={float(jnp.min(returns)):.3f} | "
-            f"max_R={float(jnp.max(returns)):.3f} | "
-            f"base_H={float(base_entropy):.3f} | "
-            f"move_accept={float(move_acceptance):.3f}"
+            format_metrics(
+                {
+                    "eval/J_alpha": float(J_alpha),
+                    "eval/return_mean": float(jnp.mean(returns)),
+                    "eval/return_min": float(jnp.min(returns)),
+                    "eval/return_max": float(jnp.max(returns)),
+                    "policy/base_entropy": float(base_entropy),
+                    "belief/move_accept": float(move_acceptance),
+                    "time/epoch": epoch,
+                }
+            )
         )
 
     rng_key, sub_key = random.split(rng_key)
@@ -184,15 +190,16 @@ def main():
         num_sim_envs=args.num_sim_envs,
         max_buffer_size=args.max_buffer_size,
         min_buffer_size=args.min_buffer_size,
-        num_epochs=args.num_epochs,
-        num_updates=args.num_updates,
-        batch_size=args.batch_size,
+        num_learning_epochs=args.num_learning_epochs,
+        num_shared_updates=args.num_shared_updates,
+        shared_batch_size=args.shared_batch_size,
         num_design_samples=args.num_design_samples,
         policy_learning_rate=args.policy_learning_rate,
         critic_learning_rate=args.critic_learning_rate,
         polyak_learning_rate=args.polyak_learning_rate,
         entropy_learning_rate=args.entropy_learning_rate if args.entropy_learning_rate > 0.0 else None,
         entropy_decay_rate=args.entropy_decay_rate,
+        max_gradient_norm=args.max_gradient_norm,
         callback=callback,
     )
     print("\nTraining complete.")

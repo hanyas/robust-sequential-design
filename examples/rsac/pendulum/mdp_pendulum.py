@@ -19,6 +19,7 @@ from rsed.policy import GaussRecurrentPolicy
 from rsed.policy import MultiHeadGaussDecoder
 from rsed.policy import RecurrentEncoder
 from rsed.policy import Tanh
+from rsed.utils import format_metrics
 
 
 def plot_trajectories(observations, designs):
@@ -56,12 +57,13 @@ def main():
     p.add_argument("--risk-param", type=float, default=0.01)
     p.add_argument("--discount", type=float, default=0.99)
 
-    p.add_argument("--num-epochs", type=int, default=100)
-    p.add_argument("--num-updates", type=int, default=64)
-    p.add_argument("--batch-size", type=int, default=32)
+    p.add_argument("--num-learning-epochs", type=int, default=100)
+    p.add_argument("--num-shared-updates", type=int, default=64)
+    p.add_argument("--shared-batch-size", type=int, default=32)
     p.add_argument("--max-buffer-size", type=int, default=10_000)
     p.add_argument("--min-buffer-size", type=int, default=1000)
     p.add_argument("--num-design-samples", type=int, default=16)
+    p.add_argument("--max-gradient-norm", type=float, default=10.0)
 
     p.add_argument("--policy-learning-rate", type=float, default=1e-4)
     p.add_argument("--critic-learning-rate", type=float, default=3e-4)
@@ -164,12 +166,16 @@ def main():
         J_eta = (logsumexp(args.risk_param * returns) - jnp.log(N)) / args.risk_param
         base_entropy = policy.entropy()
         print(
-            f"Epoch {epoch:3d} | "
-            f"J_eta={float(J_eta):.3f} | "
-            f"mean_R={float(jnp.mean(returns)):.3f} | "
-            f"min_R={float(jnp.min(returns)):.3f} | "
-            f"max_R={float(jnp.max(returns)):.3f} | "
-            f"base_H={float(base_entropy):.3f}"
+            format_metrics(
+                {
+                    "eval/J_eta": float(J_eta),
+                    "eval/return_mean": float(jnp.mean(returns)),
+                    "eval/return_min": float(jnp.min(returns)),
+                    "eval/return_max": float(jnp.max(returns)),
+                    "policy/base_entropy": float(base_entropy),
+                    "time/epoch": epoch,
+                }
+            )
         )
 
     rng_key, sub_key = random.split(rng_key)
@@ -189,15 +195,16 @@ def main():
         min_buffer_size=args.min_buffer_size,
         window_length=args.window_length,
         burn_in_length=args.burn_in_length,
-        num_epochs=args.num_epochs,
-        num_updates=args.num_updates,
-        batch_size=args.batch_size,
+        num_learning_epochs=args.num_learning_epochs,
+        num_shared_updates=args.num_shared_updates,
+        shared_batch_size=args.shared_batch_size,
         num_design_samples=args.num_design_samples,
         policy_learning_rate=args.policy_learning_rate,
         critic_learning_rate=args.critic_learning_rate,
         polyak_learning_rate=args.polyak_learning_rate,
         entropy_learning_rate=args.entropy_learning_rate if args.entropy_learning_rate > 0.0 else None,
         entropy_decay_rate=args.entropy_decay_rate,
+        max_gradient_norm=args.max_gradient_norm,
         callback=callback,
     )
     print("\nTraining complete.")
