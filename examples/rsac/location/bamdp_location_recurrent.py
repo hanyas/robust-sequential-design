@@ -12,6 +12,13 @@ from rsed.bamdp import smc_for_bamdp
 from rsed.critic import CriticHead
 from rsed.critic import create_recurrent_critic_ensemble
 from rsed.envs import create_location_bamdp
+from rsed.envs import create_location_ssm
+from rsed.inference import FlowProposalHead
+from rsed.inference import PoolingEncoder
+from rsed.inference import PoolingProposal
+from rsed.inference import TransitionTokenizer
+from rsed.inference import create_learned_independent_kernel
+from rsed.inference import create_learned_random_walk_kernel
 from rsed.inference import create_mala_kernel
 from rsed.inference import create_random_walk_kernel
 from rsed.inference import make_cov_proposal
@@ -38,9 +45,24 @@ def main():
     p.add_argument("--num-mcmc-moves", type=int, default=3)
     p.add_argument("--ess-threshold", type=float, default=0.75)
 
+    p.add_argument(
+        "--proposal-type",
+        type=str,
+        default="learned-imh",
+        choices=("custom-rwmh", "learned-rwmh", "learned-imh"),
+    )
+    p.add_argument("--proposal-encoder-hidden", type=int, nargs="+", default=(128, 128))
+    p.add_argument("--proposal-encoder-pooling", type=int, default=64)
+    p.add_argument("--proposal-context-hidden", type=int, nargs="+", default=(128,))
+    p.add_argument("--proposal-flow-layers", type=int, default=4)
+    p.add_argument("--proposal-flow-conditioner-hidden", type=int, nargs="+", default=(128, 128))
+    p.add_argument("--proposal-flow-init-log-scale", type=float, default=0.0)
+    p.add_argument("--proposal-flow-log-scale-clip", type=float, default=3.0)
+
     p.add_argument("--num-learning-epochs", type=int, default=10_000)
     p.add_argument("--num-shared-updates", type=int, default=64)
     p.add_argument("--shared-batch-size", type=int, default=1024)
+    p.add_argument("--proposal-batch-size", type=int, default=64)
     p.add_argument("--max-buffer-size", type=int, default=100_000)
     p.add_argument("--min-buffer-size", type=int, default=5_000)
     p.add_argument("--num-design-samples", type=int, default=32)
@@ -49,6 +71,7 @@ def main():
     p.add_argument("--policy-learning-rate", type=float, default=1e-4)
     p.add_argument("--critic-learning-rate", type=float, default=3e-4)
     p.add_argument("--polyak-learning-rate", type=float, default=0.001)
+    p.add_argument("--proposal-learning-rate", type=float, default=1e-4)
 
     p.add_argument("--entropy-learning-rate", type=float, default=1e-4)
     p.add_argument("--entropy-init-mult", type=float, default=1.0)
@@ -75,11 +98,51 @@ def main():
 
     args = p.parse_args()
 
-    env = create_location_bamdp(
-        kernel=create_random_walk_kernel(
+    ssm = create_location_ssm()
+    rngs = nnx.Rngs(args.seed)
+
+    if args.proposal_type == "custom-rwmh":
+        kernel = create_random_walk_kernel(
             proposal_fn=make_cov_proposal(scale=args.custom_rwmh_scale),
             num_moves=args.num_mcmc_moves,
-        ),
+        )
+    else:
+        if args.proposal_type == "learned-imh":
+            proposal_loc = ssm.prior.mean
+            create_kernel = create_learned_independent_kernel
+        else:
+            proposal_loc = jnp.zeros(ssm.param_dim)
+            create_kernel = create_learned_random_walk_kernel
+        proposal_encoder = PoolingEncoder(
+            tokenizer=TransitionTokenizer(
+                obs_dim=ssm.obs_dim,
+                design_dim=ssm.design_dim,
+                normalizer=ssm.normalizer,
+            ),
+            hidden_dim=args.proposal_encoder_hidden,
+            pooling_dim=args.proposal_encoder_pooling,
+            rngs=rngs,
+        )
+        proposal_head = FlowProposalHead(
+            in_dim=proposal_encoder.dim,
+            hidden_dim=args.proposal_context_hidden,
+            param_dim=ssm.param_dim,
+            loc=proposal_loc,
+            scale=jnp.sqrt(jnp.diag(ssm.prior.cov)),
+            num_layers=args.proposal_flow_layers,
+            conditioner_hidden=args.proposal_flow_conditioner_hidden,
+            init_log_scale=args.proposal_flow_init_log_scale,
+            log_scale_clip=args.proposal_flow_log_scale_clip,
+            rngs=rngs,
+        )
+        proposal = PoolingProposal(encoder=proposal_encoder, head=proposal_head)
+        kernel = create_kernel(
+            proposal=proposal,
+            num_moves=args.num_mcmc_moves,
+        )
+
+    env = create_location_bamdp(
+        kernel=kernel,
         num_particles=args.num_belief_particles,
         ess_threshold=args.ess_threshold,
     )
@@ -91,8 +154,6 @@ def main():
         num_particles=args.num_eval_belief_particles,
         ess_threshold=args.ess_threshold,
     )
-
-    rngs = nnx.Rngs(args.seed)
 
     def make_critic_encoder(rngs):
         return RecurrentEncoder(
@@ -201,6 +262,8 @@ def main():
         entropy_learning_rate=args.entropy_learning_rate if args.entropy_learning_rate > 0.0 else None,
         entropy_decay_rate=args.entropy_decay_rate,
         max_gradient_norm=args.max_gradient_norm,
+        proposal_learning_rate=args.proposal_learning_rate,
+        proposal_batch_size=args.proposal_batch_size,
         callback=callback,
     )
     print("\nTraining complete.")
