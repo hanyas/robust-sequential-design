@@ -37,7 +37,7 @@ class PoolingCriticEnsemble(nnx.Module):
         designs: Array,
         mask: Array,
     ) -> Array:
-        """Pooled history encoding at a single decision time.
+        """Encode the cached history at a single decision time.
 
         Args:
             observations: Array
@@ -49,16 +49,30 @@ class PoolingCriticEnsemble(nnx.Module):
 
         Returns:
             Array
-                Pooled history encoding, shape ``(..., pooling_dim)``.
+                Pooled history encoding concatenated with the current
+                observation and last design, shape
+                ``(..., pooling_dim + obs_dim + design_dim)``.
         """
-        return self.encoder(observations, designs, mask.astype(designs.dtype))
+        pooled = self.encoder(observations, designs, mask.astype(designs.dtype))
+
+        k = mask.sum(-1).astype(jnp.int32)
+        k = jnp.broadcast_to(k, observations.shape[:-2])
+
+        current_obs = jnp.take_along_axis(observations, k[..., None, None], axis=-2)[..., 0, :]
+
+        prev = jnp.maximum(k - 1, 0)
+        last_design = jnp.take_along_axis(designs, prev[..., None, None], axis=-2)[..., 0, :]
+        last_design = jnp.where((k > 0)[..., None], last_design, 0.0)
+
+        return jnp.concatenate([pooled, current_obs, last_design], axis=-1)
 
     def evaluate(self, hidden: Array, design: Array) -> Array:
         """Evaluate every head at the same (hidden, design).
 
         Args:
             hidden: Array
-                Hidden state, shape (..., pooling_dim).
+                Hidden state from ``encode``, shape
+                ``(..., pooling_dim + obs_dim + design_dim)``.
             design: Array
                 Design, shape (..., design_dim).
 
@@ -82,7 +96,8 @@ class PoolingCriticEnsemble(nnx.Module):
 
         Args:
             hidden: Array
-                Shared hidden states, shape (T, N, pooling_dim).
+                Shared hidden states from ``encode``, shape
+                ``(T, N, pooling_dim + obs_dim + design_dim)``.
             designs: Array
                 Designs with a leading batch axis B, shape
                 (M, T, N, design_dim).
