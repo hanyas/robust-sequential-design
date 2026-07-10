@@ -13,7 +13,7 @@ import jax.numpy as jnp
 from jax.scipy.special import logsumexp
 
 from rsed.buffer import EpisodeBatch
-from rsed.buffer import EpisodeBuffer
+from rsed.buffer import ReplayBuffer
 from rsed.critic import Critic
 from rsed.mdp._rsac_core import exp_transform
 from rsed.mdp._rsac_core import init_entropy_state
@@ -25,6 +25,7 @@ from rsed.mdp._rsac_core import update_target
 from rsed.policy import Policy
 from rsed.types import Dynamics
 from rsed.types import MDPReward
+from rsed.types import Rollout
 from rsed.utils import prepend_tree
 
 
@@ -163,7 +164,7 @@ def compute_td_targets(
     Y_next = q_min_next - entropy_init_mult * log_prob_next
     V_next = soft_value(Y_next, risk_param)
 
-    td = batch.rewards + discount * batch.continuation * V_next
+    td = batch.reward + discount * batch.continuation * V_next
     return exp_transform(td, risk_param)
 
 
@@ -473,7 +474,7 @@ def actor_critic(
         max_gradient_norm=max_gradient_norm,
     )
 
-    buffer = EpisodeBuffer(
+    buffer = ReplayBuffer(
         obs_dim=obs_dim,
         design_dim=design_dim,
         capacity=max_buffer_size,
@@ -493,7 +494,7 @@ def actor_critic(
             num_time_steps=num_time_steps,
             num_sim_envs=num_sim_envs,
         )
-        buf_state = buffer.insert(buf_state, episodes)
+        buf_state = buffer.insert(buf_state, Rollout(**episodes, beliefs=None))
 
     for epoch in range(num_epochs):
         if callback is not None:
@@ -508,11 +509,11 @@ def actor_critic(
             num_time_steps=num_time_steps,
             num_sim_envs=num_sim_envs,
         )
-        buf_state = buffer.insert(buf_state, episodes)
+        buf_state = buffer.insert(buf_state, Rollout(**episodes, beliefs=None))
 
         for _ in range(num_updates):
             rng_key, sample_key, target_key, policy_key = random.split(rng_key, 4)
-            batch = buffer.sample(buf_state, sample_key, batch_size)
+            batch = buffer.sample_windows(buf_state, sample_key, batch_size)
 
             values = compute_td_targets(
                 rng_key=target_key,

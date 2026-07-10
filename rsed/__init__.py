@@ -2,10 +2,10 @@ from rsed.arch import MomentsEncoder
 from rsed.arch import PoolingEncoder
 from rsed.arch import RecurrentEncoder
 from rsed.arch import SetEncoder
+from rsed.buffer import BeliefStepBatch
 from rsed.buffer import EpisodeBatch
-from rsed.buffer import EpisodeBuffer
-from rsed.buffer import PoolingBatch
-from rsed.buffer import PoolingBuffer
+from rsed.buffer import ReplayBuffer
+from rsed.buffer import StepBatch
 from rsed.critic import CriticHead
 from rsed.critic import PoolingCriticEnsemble
 from rsed.critic import RecurrentCriticEnsemble
@@ -88,6 +88,7 @@ from rsed.types import KalmanBelief
 from rsed.types import Likelihood
 from rsed.types import Particles
 from rsed.types import Prior
+from rsed.types import Rollout
 from rsed.types import SMCBelief
 from rsed.types import Tokenizer
 
@@ -103,7 +104,10 @@ __all__ = [
     "CartpoleLikelihood",
     "Dynamics",
     "EpisodeBatch",
-    "EpisodeBuffer",
+    "BeliefStepBatch",
+    "ReplayBuffer",
+    "StepBatch",
+    "Rollout",
     "GaussDecoder",
     "KalmanBelief",
     "GaussianLikelihood",
@@ -127,8 +131,6 @@ __all__ = [
     "Particles",
     "PoolingCriticEnsemble",
     "GaussPoolingPolicy",
-    "PoolingBatch",
-    "PoolingBuffer",
     "Prior",
     "CriticHead",
     "GaussPolicyHead",

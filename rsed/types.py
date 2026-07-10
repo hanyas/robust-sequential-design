@@ -197,6 +197,30 @@ class Cache(NamedTuple):
     designs: Array
 
 
+class Rollout(NamedTuple):
+    """Canonical batch-major record of one batch of collected episodes.
+
+    Attributes:
+        observations: Array
+            Full observation trajectories, (N, T+1, obs_dim).
+        designs: Array
+            Full design trajectories, (N, T, design_dim); ``designs[:, t]``
+            is the design chosen at decision time ``t``.
+        rewards: Array
+            Per-step rewards, (N, T).
+        beliefs: SMCBelief | KalmanBelief | None
+            Per-step beliefs with leaves of leading shape (N, T+1);
+            entry ``t`` is the belief after absorbing ``t`` transitions,
+            so entry ``0`` is the prior belief. ``None`` for belief-free
+            (fully observed) rollouts.
+    """
+
+    observations: Array
+    designs: Array
+    rewards: Array
+    beliefs: Union[SMCBelief, KalmanBelief, None]
+
+
 class Particles(NamedTuple):
     """Collection of trajectory particles for SMC-based MDP control.
 

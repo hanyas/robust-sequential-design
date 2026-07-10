@@ -6,9 +6,11 @@ from typing import Callable
 
 from jax import Array
 
-from rsed.bamdp import _rsac_belief
-from rsed.bamdp import _rsac_pooling
-from rsed.bamdp import _rsac_recurrent
+from rsed.bamdp import _rsac_loop
+from rsed.bamdp._rsac_belief import BeliefRepresentation
+from rsed.bamdp._rsac_core import Representation
+from rsed.bamdp._rsac_pooling import PoolingRepresentation
+from rsed.bamdp._rsac_recurrent import RecurrentRepresentation
 from rsed.critic import Critic
 from rsed.critic import PoolingCriticEnsemble
 from rsed.critic import RecurrentCriticEnsemble
@@ -21,8 +23,8 @@ from rsed.types import BAMDPReward
 from rsed.types import BeliefDynamics
 
 
-def _route(policy, critics):
-    """Pick the implementation module for a given ``(policy, critics)`` pair.
+def _route(policy, critics) -> Representation:
+    """Pick the state representation for a given ``(policy, critics)`` pair.
 
     Args:
         policy:
@@ -32,23 +34,23 @@ def _route(policy, critics):
             policy's variant when given.
 
     Returns:
-        module
-            The implementation module of the selected variant.
+        Representation
+            The state-representation strategy of the selected variant.
     """
     if isinstance(policy, GaussSetPolicy):
         if critics is not None and not isinstance(critics, SetCriticEnsemble):
             raise TypeError("GaussSetPolicy requires a SetCriticEnsemble; " f"got {type(critics).__name__}.")
-        return _rsac_belief
+        return BeliefRepresentation
     if isinstance(policy, GaussPoolingPolicy):
         if critics is not None and not isinstance(critics, PoolingCriticEnsemble):
             raise TypeError("GaussPoolingPolicy requires a PoolingCriticEnsemble; " f"got {type(critics).__name__}.")
-        return _rsac_pooling
+        return PoolingRepresentation
     if isinstance(policy, GaussRecurrentPolicy):
         if critics is not None and not isinstance(critics, RecurrentCriticEnsemble):
             raise TypeError(
                 "GaussRecurrentPolicy requires a RecurrentCriticEnsemble; " f"got {type(critics).__name__}."
             )
-        return _rsac_recurrent
+        return RecurrentRepresentation
     raise TypeError(
         f"unsupported policy type {type(policy).__name__}; expected one of "
         "GaussSetPolicy, GaussPoolingPolicy, GaussRecurrentPolicy."
@@ -120,8 +122,7 @@ def actor_critic(
         num_sim_envs: int
             Parallel envs ``N`` rolled out per epoch.
         max_buffer_size: int
-            Replay-buffer capacity in episodes (the flat-transition
-            variants allocate ``max_buffer_size * T`` rows).
+            Replay-buffer capacity in episodes.
         min_buffer_size: int
             Buffer fill in episodes at which the warm-up phase ends and
             gradient updates begin.
@@ -157,8 +158,8 @@ def actor_critic(
             effect when ``entropy_learning_rate`` is set.
         max_gradient_norm: float | None
             If set, clip the global gradient norm to this value before every
-            Adam step, applied identically to the policy, critic, and entropy
-            optimizers. ``None`` disables clipping.
+            Adam step, applied identically to the policy, critic, entropy,
+            and proposal optimizers. ``None`` disables clipping.
         proposal_learning_rate: float
             Adam learning rate for the belief kernel's proposal M-step. Only
             takes effect when ``dynamics.kernel`` is a ``TrainableKernel``
@@ -177,14 +178,15 @@ def actor_critic(
             The trained online policy (same concrete type as the input
             ``policy``).
     """
-    impl = _route(policy, critics)
-    return impl.actor_critic(
+    representation = _route(policy, critics)
+    return _rsac_loop.train(
         rng_key=rng_key,
         policy=policy,
         critics=critics,
         targets=targets,
         dynamics=dynamics,
         reward_fn=reward_fn,
+        representation=representation,
         alpha=alpha,
         discount=discount,
         entropy_init_mult=entropy_init_mult,
@@ -249,12 +251,13 @@ def execute_policy(
             ``designs[:, t]`` is the design chosen at decision time
             ``t``, and ``rewards`` of shape ``(N, T)``.
     """
-    impl = _route(policy, critics=None)
-    return impl.execute_policy(
+    representation = _route(policy, critics=None)
+    return _rsac_loop.execute_policy(
         rng_key=rng_key,
         policy=policy,
         dynamics=dynamics,
         reward_fn=reward_fn,
+        representation=representation,
         alpha=alpha,
         num_time_steps=num_time_steps,
         num_sim_envs=num_sim_envs,

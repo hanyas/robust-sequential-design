@@ -1,4 +1,4 @@
-"""Replay buffers for the rsac variants."""
+"""Episode-major replay buffer with windowed, per-step, and belief-step views."""
 
 from __future__ import annotations
 
@@ -8,10 +8,9 @@ import jax
 from jax import Array
 from jax import random
 import jax.numpy as jnp
-import numpy as np
 
-from rsed.types import KalmanBelief
-from rsed.types import SMCBelief
+from rsed.types import Belief
+from rsed.types import Rollout
 
 
 class EpisodeBatch(NamedTuple):
@@ -23,34 +22,109 @@ class EpisodeBatch(NamedTuple):
         designs: Array
             Shape (W + L + 1, N, design_dim). ``designs[t]`` is the
             design preceding ``observations[t]``; index 0 carries the
-            zero design prepended by ``EpisodeBuffer.push``.
-        rewards: Array
-            Shape (W + L, N).
-        loss_mask: Array
-            Shape (W + L, N). 1.0 on training positions, 0.0 on burn-in.
+            zero design prepended at insert.
+        reward: Array
+            Per-step reward, shape (W + L, N).
         continuation: Array
             Shape (W + L, N). 1.0 if the episode continues after transition t,
             0.0 at the episode's terminal transition.
+        loss_mask: Array
+            Shape (W + L, N). 1.0 on training positions, 0.0 on burn-in.
     """
 
     observations: Array
     designs: Array
-    rewards: Array
-    loss_mask: Array
+    reward: Array
     continuation: Array
+    loss_mask: Array
+
+    @property
+    def design(self) -> Array:
+        """Designs taken at each window step, shape (W + L, N, design_dim)."""
+        return self.designs[1:]
 
 
-class EpisodeBufferState(NamedTuple):
-    """Device-resident ring state of an ``EpisodeBuffer``.
+class StepBatch(NamedTuple):
+    """A flat batch of transitions, each viewed against its episode caches.
 
     Fields:
         observations: Array
-            Ring storage, shape ``(capacity, T + 1, obs_dim)``.
+            Per-row observation trajectory, shape (B, T + 1, obs_dim).
         designs: Array
-            Ring storage, shape ``(capacity, T + 1, design_dim)`` with a zero
+            Per-row design trajectory, shape (B, T, design_dim).
+        time_index: Array
+            Decision time of each row, shape (B,), int32. The current
+            state has ``time_index`` completed transitions.
+        design: Array
+            Design chosen at ``time_index``, shape (B, design_dim).
+        reward: Array
+            Per-step reward, shape (B,).
+        continuation: Array
+            Shape (B,). 1.0 if the episode continues after this step,
+            0.0 at the episode's terminal transition.
+        loss_mask: Array
+            Shape (B,), all ones.
+    """
+
+    observations: Array
+    designs: Array
+    time_index: Array
+    design: Array
+    reward: Array
+    continuation: Array
+    loss_mask: Array
+
+
+class BeliefStepBatch(NamedTuple):
+    """A flat batch of belief-space transitions.
+
+    Fields:
+        belief: SMCBelief | KalmanBelief
+            Belief at the current decision time, leaves with leading
+            shape (B, ...).
+        observation: Array
+            Observation entering the current decision time, shape
+            (B, obs_dim).
+        design: Array
+            Design chosen at the current decision time, shape
+            (B, design_dim).
+        reward: Array
+            Per-step reward, shape (B,).
+        next_belief: SMCBelief | KalmanBelief
+            Belief after the env step, leaves with leading shape (B, ...).
+        next_observation: Array
+            Observation after the env step, shape (B, obs_dim).
+        continuation: Array
+            Shape (B,). 1.0 if the episode continues after this step,
+            0.0 at the episode's terminal transition.
+        loss_mask: Array
+            Shape (B,), all ones.
+    """
+
+    belief: Belief
+    observation: Array
+    design: Array
+    reward: Array
+    next_belief: Belief
+    next_observation: Array
+    continuation: Array
+    loss_mask: Array
+
+
+class ReplayBufferState(NamedTuple):
+    """Device-resident ring state of a ``ReplayBuffer``.
+
+    Fields:
+        observations: Array
+            Ring storage, shape (capacity, T + 1, obs_dim).
+        designs: Array
+            Ring storage, shape (capacity, T + 1, design_dim) with a zero
             design prepended at index 0.
         rewards: Array
-            Ring storage, shape ``(capacity, T)``.
+            Ring storage, shape (capacity, T).
+        beliefs: SMCBelief | KalmanBelief | None
+            Per-step beliefs, leaves with leading shape (capacity, T + 1);
+            ``None`` when the buffer does not store beliefs.
         size: Array
             Episodes stored so far (scalar int32, capped at capacity).
         ptr: Array
@@ -60,12 +134,19 @@ class EpisodeBufferState(NamedTuple):
     observations: Array
     designs: Array
     rewards: Array
+    beliefs: Belief | None
     size: Array
     ptr: Array
 
 
-class EpisodeBuffer:
-    """Device-resident ring buffer over fixed-length episodes with windowed sampling."""
+class ReplayBuffer:
+    """Device-resident ring buffer over fixed-length episodes.
+
+    Stores whole episodes exactly as ``Rollout`` lays them out and serves
+    them through three views: time-major windows (``sample_windows``),
+    flat per-step transitions (``sample_steps``), and flat belief-space
+    transitions (``sample_belief_steps``, requires ``belief_template``).
+    """
 
     def __init__(
         self,
@@ -75,8 +156,9 @@ class EpisodeBuffer:
         num_time_steps: int,
         window_length: int = 0,
         burn_in_length: int = 0,
+        belief_template: Belief | None = None,
     ):
-        """Store the ring geometry and precompute the loss mask.
+        """Store the ring geometry, the loss mask, and the belief template.
 
         Args:
             obs_dim: int
@@ -88,11 +170,16 @@ class EpisodeBuffer:
             num_time_steps: int
                 Number of transitions per episode (T).
             window_length: int
-                L, size of the loss-contributing tail of each sample. Pass 0
-                or ``num_time_steps`` for full-episode mode.
+                L, size of the loss-contributing tail of each windowed
+                sample. Pass 0 or ``num_time_steps`` for full-episode mode.
             burn_in_length: int
                 W, size of the encoder-warmup prefix. Only valid when
                 ``window_length > 0`` and ``W + L <= num_time_steps``.
+            belief_template: SMCBelief | KalmanBelief | None
+                A single belief with no leading batch axis (e.g. from
+                ``dynamics.init_belief``); sizes the per-step belief
+                storage, preserving leaf shapes and dtypes. ``None``
+                disables belief storage.
         """
         self.capacity = int(capacity)
         self.num_time_steps = int(num_time_steps)
@@ -109,29 +196,36 @@ class EpisodeBuffer:
         self.total_window = W + L
         self.max_start = self.num_time_steps - self.total_window  # inclusive
         self._loss_mask = jnp.concatenate([jnp.zeros((W,)), jnp.ones((L,))])
+        self._belief_template = belief_template
 
-    def init(self) -> EpisodeBufferState:
+    def init(self) -> ReplayBufferState:
         """Allocate an empty device-resident ring state.
 
         Returns:
-            EpisodeBufferState
+            ReplayBufferState
                 Zero-filled ring with ``size = ptr = 0``.
         """
         cap = self.capacity
         num_time_steps = self.num_time_steps
-        return EpisodeBufferState(
+
+        def _alloc(leaf):
+            arr = jnp.asarray(leaf)
+            return jnp.zeros((cap, num_time_steps + 1, *arr.shape), arr.dtype)
+
+        return ReplayBufferState(
             observations=jnp.zeros((cap, num_time_steps + 1, self.obs_dim)),
             designs=jnp.zeros((cap, num_time_steps + 1, self.design_dim)),
             rewards=jnp.zeros((cap, num_time_steps)),
+            beliefs=jax.tree.map(_alloc, self._belief_template),
             size=jnp.zeros((), jnp.int32),
             ptr=jnp.zeros((), jnp.int32),
         )
 
-    def ready(self, state: EpisodeBufferState, min_episodes: int) -> Array:
+    def ready(self, state: ReplayBufferState, min_episodes: int) -> Array:
         """Whether the ring holds at least ``min_episodes`` episodes.
 
         Args:
-            state: EpisodeBufferState
+            state: ReplayBufferState
                 Current ring state.
             min_episodes: int
                 Required number of stored episodes.
@@ -142,40 +236,47 @@ class EpisodeBuffer:
         """
         return state.size >= min_episodes
 
-    def insert(self, state: EpisodeBufferState, episodes: dict) -> EpisodeBufferState:
+    def insert(self, state: ReplayBufferState, rollout: Rollout) -> ReplayBufferState:
         """Insert a batch of parallel episodes at the wrapped positions.
 
         Args:
-            state: EpisodeBufferState
+            state: ReplayBufferState
                 Current ring state.
-            episodes: dict
-                ``observations`` (N, T+1, obs_dim), ``designs`` (N, T,
-                design_dim), ``rewards`` (N, T).
+            rollout: Rollout
+                Batch-major episodes; ``beliefs`` is required when the
+                buffer stores beliefs and ignored otherwise.
 
         Returns:
-            EpisodeBufferState
+            ReplayBufferState
                 Ring state with the episodes written and ``size`` / ``ptr``
                 advanced.
         """
-        obs = episodes["observations"]
-        des = episodes["designs"]
-        rew = episodes["rewards"]
+        obs = rollout.observations
+        des = rollout.designs
         n = obs.shape[0]
         des_padded = jnp.concatenate([jnp.zeros((n, 1, self.design_dim), des.dtype), des], axis=1)
         idx = (state.ptr + jnp.arange(n)) % self.capacity
+
+        beliefs = state.beliefs
+        if self._belief_template is not None:
+            if rollout.beliefs is None:
+                raise ValueError("this buffer stores beliefs but the inserted rollout carries none.")
+            beliefs = jax.tree.map(lambda buf, new: buf.at[idx].set(new), state.beliefs, rollout.beliefs)
+
         return state._replace(
             observations=state.observations.at[idx].set(obs),
             designs=state.designs.at[idx].set(des_padded),
-            rewards=state.rewards.at[idx].set(rew),
+            rewards=state.rewards.at[idx].set(rollout.rewards),
+            beliefs=beliefs,
             ptr=(state.ptr + n) % self.capacity,
             size=jnp.minimum(state.size + n, self.capacity),
         )
 
-    def sample(self, state: EpisodeBufferState, key: Array, batch_size: int) -> EpisodeBatch:
+    def sample_windows(self, state: ReplayBufferState, key: Array, batch_size: int) -> EpisodeBatch:
         """Draw ``batch_size`` windows in time-major layout (device-resident gather).
 
         Args:
-            state: EpisodeBufferState
+            state: ReplayBufferState
                 Current ring state.
             key: Array
                 Sampling key for episode and start indices.
@@ -185,7 +286,7 @@ class EpisodeBuffer:
         Returns:
             EpisodeBatch
                 Time-major windows with observations, designs, rewards, the
-                loss mask, and the continuation indicator attached.
+                continuation indicator, and the loss mask attached.
         """
         ep_key, start_key = random.split(key)
         ep_idx = random.randint(ep_key, (batch_size,), 0, state.size)
@@ -209,379 +310,71 @@ class EpisodeBuffer:
         return EpisodeBatch(
             observations=jnp.swapaxes(obs, 0, 1),
             designs=jnp.swapaxes(des, 0, 1),
-            rewards=jnp.swapaxes(rew, 0, 1),
-            loss_mask=jnp.broadcast_to(self._loss_mask[:, None], (total, batch_size)),
+            reward=jnp.swapaxes(rew, 0, 1),
             continuation=continuation,
+            loss_mask=jnp.broadcast_to(self._loss_mask[:, None], (total, batch_size)),
         )
 
-
-class PoolingBatch(NamedTuple):
-    """A flat batch of transitions with per-row trajectory and masks.
-
-    Fields:
-        observations: Array
-            Observation trajectory, shape ``(B, T + 1, obs_dim)``. Valid
-            up to the latest filled slot per row; the rest is zero.
-            Shared by ``mask`` (current state) and ``next_mask`` (next
-            state).
-        designs: Array
-            Design trajectory, shape ``(B, T, design_dim)``. Same sharing
-            as ``observations``.
-        mask: Array
-            Per-row pair-validity mask for the *current* (pre-step) state,
-            shape ``(B, T)``.
-        next_mask: Array
-            Per-row pair-validity mask for the *next* (post-step) state,
-            shape ``(B, T)``.
-        reward: Array
-            Per-step reward, shape ``(B,)``.
-        terminal: Array
-            ``1.0`` if the episode terminates after this step, shape ``(B,)``.
-    """
-
-    observations: Array
-    designs: Array
-    mask: Array
-    next_mask: Array
-    reward: Array
-    terminal: Array
-
-
-class PoolingBufferState(NamedTuple):
-    """Device-resident ring state of a ``PoolingBuffer``.
-
-    Fields:
-        observations: Array
-            Ring storage, shape ``(capacity, T + 1, obs_dim)``.
-        designs: Array
-            Ring storage, shape ``(capacity, T, design_dim)``.
-        mask: Array
-            Current-state pair-validity masks, shape ``(capacity, T)``.
-        next_mask: Array
-            Next-state pair-validity masks, shape ``(capacity, T)``.
-        reward: Array
-            Per-transition rewards, shape ``(capacity,)``.
-        terminal: Array
-            Terminal flags, shape ``(capacity,)``.
-        size: Array
-            Rows filled so far (scalar int32, capped at capacity).
-        ptr: Array
-            Next write position (scalar int32).
-    """
-
-    observations: Array
-    designs: Array
-    mask: Array
-    next_mask: Array
-    reward: Array
-    terminal: Array
-    size: Array
-    ptr: Array
-
-
-class PoolingBuffer:
-    """Device-resident ring buffer over flat transitions with a functional state."""
-
-    def __init__(
-        self,
-        obs_dim: int,
-        design_dim: int,
-        capacity: int,
-        num_time_steps: int,
-    ):
-        """Store the static ring geometry.
+    def sample_steps(self, state: ReplayBufferState, key: Array, batch_size: int) -> StepBatch:
+        """Draw ``batch_size`` transitions uniformly over (episode, step) pairs.
 
         Args:
-            obs_dim: int
-                Observation dimensionality.
-            design_dim: int
-                Design dimensionality.
-            capacity: int
-                Maximum number of transitions stored.
-            num_time_steps: int
-                Episode horizon ``T`` (sizes the per-row caches).
-        """
-        self.capacity = int(capacity)
-        self.num_time_steps = int(num_time_steps)
-        self.obs_dim = int(obs_dim)
-        self.design_dim = int(design_dim)
-
-    def init(self) -> PoolingBufferState:
-        """Allocate an empty device-resident ring state.
-
-        Returns:
-            PoolingBufferState
-                Zero-filled ring with ``size = ptr = 0``.
-        """
-        cap = self.capacity
-        num_time_steps = self.num_time_steps
-        return PoolingBufferState(
-            observations=jnp.zeros((cap, num_time_steps + 1, self.obs_dim)),
-            designs=jnp.zeros((cap, num_time_steps, self.design_dim)),
-            mask=jnp.zeros((cap, num_time_steps)),
-            next_mask=jnp.zeros((cap, num_time_steps)),
-            reward=jnp.zeros((cap,)),
-            terminal=jnp.zeros((cap,)),
-            size=jnp.zeros((), jnp.int32),
-            ptr=jnp.zeros((), jnp.int32),
-        )
-
-    def ready(self, state: PoolingBufferState, min_transitions: int) -> Array:
-        """Whether the ring holds at least ``min_transitions`` rows.
-
-        Args:
-            state: PoolingBufferState
-                Current ring state.
-            min_transitions: int
-                Required transition count.
-
-        Returns:
-            Array
-                Boolean scalar.
-        """
-        return state.size >= min_transitions
-
-    def insert(self, state: PoolingBufferState, transitions: PoolingBatch) -> PoolingBufferState:
-        """Write a batch of transitions into the ring at the wrapped positions.
-
-        Args:
-            state: PoolingBufferState
-                Current ring state.
-            transitions: PoolingBatch
-                Per-leaf arrays with leading axis ``B <= capacity``.
-
-        Returns:
-            PoolingBufferState
-                Ring state with the batch written and ``size`` / ``ptr`` advanced.
-        """
-        n = transitions.reward.shape[0]
-        idx = (state.ptr + jnp.arange(n)) % self.capacity
-        return state._replace(
-            observations=state.observations.at[idx].set(transitions.observations),
-            designs=state.designs.at[idx].set(transitions.designs),
-            mask=state.mask.at[idx].set(transitions.mask),
-            next_mask=state.next_mask.at[idx].set(transitions.next_mask),
-            reward=state.reward.at[idx].set(transitions.reward),
-            terminal=state.terminal.at[idx].set(transitions.terminal),
-            ptr=(state.ptr + n) % self.capacity,
-            size=jnp.minimum(state.size + n, self.capacity),
-        )
-
-    def sample(self, state: PoolingBufferState, key: Array, batch_size: int) -> PoolingBatch:
-        """Draw ``batch_size`` transitions uniformly with a device-resident gather.
-
-        Args:
-            state: PoolingBufferState
+            state: ReplayBufferState
                 Current ring state.
             key: Array
                 Sampling key.
             batch_size: int
-                Number of rows to draw.
+                Number of rows to draw (B).
 
         Returns:
-            PoolingBatch
-                Stacked transitions, all leaves with leading axis ``batch_size``.
+            StepBatch
+                Flat transitions carrying each row's full episode caches
+                and its decision time.
         """
-        idx = random.randint(key, (batch_size,), 0, state.size)
-        return PoolingBatch(
-            observations=state.observations[idx],
-            designs=state.designs[idx],
-            mask=state.mask[idx],
-            next_mask=state.next_mask[idx],
-            reward=state.reward[idx],
-            terminal=state.terminal[idx],
+        ep_key, time_key = random.split(key)
+        ep_idx = random.randint(ep_key, (batch_size,), 0, state.size)
+        time_index = random.randint(time_key, (batch_size,), 0, self.num_time_steps)
+
+        return StepBatch(
+            observations=state.observations[ep_idx],
+            designs=state.designs[ep_idx, 1:],
+            time_index=time_index,
+            design=state.designs[ep_idx, time_index + 1],
+            reward=state.rewards[ep_idx, time_index],
+            continuation=(time_index + 1 < self.num_time_steps).astype(jnp.float32),
+            loss_mask=jnp.ones((batch_size,)),
         )
 
-
-class BeliefBatch(NamedTuple):
-    """A flat batch of belief-space transitions.
-
-    Fields:
-        belief: SMCBelief | KalmanBelief
-            Belief at the current decision time. Each leaf has leading
-            shape ``(B, ...)``.
-        observation: Array
-            Observation entering the current decision time, shape
-            ``(B, obs_dim)``.
-        design: Array
-            Design chosen at the current decision time, shape
-            ``(B, design_dim)``.
-        reward: Array
-            Per-step reward, shape ``(B,)``.
-        next_belief: SMCBelief | KalmanBelief
-            Belief after the env step, leaves with leading shape
-            ``(B, ...)``.
-        next_observation: Array
-            Observation after the env step, shape ``(B, obs_dim)``.
-        terminal: Array
-            ``1.0`` if the episode terminates after this step, shape
-            ``(B,)``.
-    """
-
-    belief: SMCBelief | KalmanBelief
-    observation: Array
-    design: Array
-    reward: Array
-    next_belief: SMCBelief | KalmanBelief
-    next_observation: Array
-    terminal: Array
-
-
-class BeliefBufferState(NamedTuple):
-    """Device-resident ring state of a ``BeliefBuffer``.
-
-    Fields:
-        belief: SMCBelief | KalmanBelief
-            Current-time beliefs; each leaf has leading shape ``(capacity, ...)``.
-        observation: Array
-            Ring storage, shape ``(capacity, obs_dim)``.
-        design: Array
-            Ring storage, shape ``(capacity, design_dim)``.
-        reward: Array
-            Ring storage, shape ``(capacity,)``.
-        next_belief: SMCBelief | KalmanBelief
-            Post-step beliefs; leaves ``(capacity, ...)``.
-        next_observation: Array
-            Ring storage, shape ``(capacity, obs_dim)``.
-        terminal: Array
-            Terminal flags, shape ``(capacity,)``.
-        size: Array
-            Rows filled so far (scalar int32, capped at capacity).
-        ptr: Array
-            Next write position (scalar int32).
-    """
-
-    belief: SMCBelief | KalmanBelief
-    observation: Array
-    design: Array
-    reward: Array
-    next_belief: SMCBelief | KalmanBelief
-    next_observation: Array
-    terminal: Array
-    size: Array
-    ptr: Array
-
-
-class BeliefBuffer:
-    """Device-resident ring buffer over flat belief-space transitions with a functional state."""
-
-    def __init__(
-        self,
-        capacity: int,
-        obs_dim: int,
-        design_dim: int,
-        belief_template: SMCBelief | KalmanBelief,
-    ):
-        """Store the ring geometry and the belief template.
+    def sample_belief_steps(self, state: ReplayBufferState, key: Array, batch_size: int) -> BeliefStepBatch:
+        """Draw ``batch_size`` belief-space transitions uniformly over (episode, step) pairs.
 
         Args:
-            capacity: int
-                Maximum number of transitions stored.
-            obs_dim: int
-                Observation dimensionality.
-            design_dim: int
-                Design dimensionality.
-            belief_template: SMCBelief | KalmanBelief
-                A single belief with no leading batch axis (e.g. from
-                ``dynamics.init_belief``); sizes the per-row belief storage,
-                preserving leaf shapes and dtypes.
-        """
-        self.capacity = int(capacity)
-        self.obs_dim = int(obs_dim)
-        self.design_dim = int(design_dim)
-        self._belief_template = belief_template
-
-    def init(self) -> BeliefBufferState:
-        """Allocate an empty device-resident ring state.
-
-        Returns:
-            BeliefBufferState
-                Zero-filled ring with ``size = ptr = 0``.
-        """
-        cap = self.capacity
-
-        def _alloc(leaf):
-            arr = jnp.asarray(leaf)
-            return jnp.zeros((cap, *arr.shape), arr.dtype)
-
-        return BeliefBufferState(
-            belief=jax.tree.map(_alloc, self._belief_template),
-            observation=jnp.zeros((cap, self.obs_dim)),
-            design=jnp.zeros((cap, self.design_dim)),
-            reward=jnp.zeros((cap,)),
-            next_belief=jax.tree.map(_alloc, self._belief_template),
-            next_observation=jnp.zeros((cap, self.obs_dim)),
-            terminal=jnp.zeros((cap,)),
-            size=jnp.zeros((), jnp.int32),
-            ptr=jnp.zeros((), jnp.int32),
-        )
-
-    def ready(self, state: BeliefBufferState, min_transitions: int) -> Array:
-        """Whether the ring holds at least ``min_transitions`` rows.
-
-        Args:
-            state: BeliefBufferState
-                Current ring state.
-            min_transitions: int
-                Required transition count.
-
-        Returns:
-            Array
-                Boolean scalar.
-        """
-        return state.size >= min_transitions
-
-    def insert(self, state: BeliefBufferState, transitions: BeliefBatch) -> BeliefBufferState:
-        """Write a batch of belief-space transitions at the wrapped positions.
-
-        Args:
-            state: BeliefBufferState
-                Current ring state.
-            transitions: BeliefBatch
-                Per-leaf arrays with leading axis ``B <= capacity``.
-
-        Returns:
-            BeliefBufferState
-                Ring state with the batch written and ``size`` / ``ptr`` advanced.
-        """
-        n = transitions.reward.shape[0]
-        idx = (state.ptr + jnp.arange(n)) % self.capacity
-        write = lambda buf, new: buf.at[idx].set(new)
-        return state._replace(
-            belief=jax.tree.map(write, state.belief, transitions.belief),
-            observation=write(state.observation, transitions.observation),
-            design=write(state.design, transitions.design),
-            reward=write(state.reward, transitions.reward),
-            next_belief=jax.tree.map(write, state.next_belief, transitions.next_belief),
-            next_observation=write(state.next_observation, transitions.next_observation),
-            terminal=write(state.terminal, transitions.terminal),
-            ptr=(state.ptr + n) % self.capacity,
-            size=jnp.minimum(state.size + n, self.capacity),
-        )
-
-    def sample(self, state: BeliefBufferState, key: Array, batch_size: int) -> BeliefBatch:
-        """Draw ``batch_size`` transitions uniformly with a device-resident gather.
-
-        Args:
-            state: BeliefBufferState
+            state: ReplayBufferState
                 Current ring state.
             key: Array
                 Sampling key.
             batch_size: int
-                Number of rows to draw.
+                Number of rows to draw (B).
 
         Returns:
-            BeliefBatch
-                Stacked transitions, all leaves with leading axis ``batch_size``.
+            BeliefStepBatch
+                Flat transitions with the pre- and post-step beliefs and
+                observations.
         """
-        idx = random.randint(key, (batch_size,), 0, state.size)
-        gather = lambda leaf: leaf[idx]
-        return BeliefBatch(
-            belief=jax.tree.map(gather, state.belief),
-            observation=state.observation[idx],
-            design=state.design[idx],
-            reward=state.reward[idx],
-            next_belief=jax.tree.map(gather, state.next_belief),
-            next_observation=state.next_observation[idx],
-            terminal=state.terminal[idx],
+        if self._belief_template is None:
+            raise ValueError("this buffer does not store beliefs; construct it with a belief_template.")
+
+        ep_key, time_key = random.split(key)
+        ep_idx = random.randint(ep_key, (batch_size,), 0, state.size)
+        time_index = random.randint(time_key, (batch_size,), 0, self.num_time_steps)
+
+        return BeliefStepBatch(
+            belief=jax.tree.map(lambda leaf: leaf[ep_idx, time_index], state.beliefs),
+            observation=state.observations[ep_idx, time_index],
+            design=state.designs[ep_idx, time_index + 1],
+            reward=state.rewards[ep_idx, time_index],
+            next_belief=jax.tree.map(lambda leaf: leaf[ep_idx, time_index + 1], state.beliefs),
+            next_observation=state.observations[ep_idx, time_index + 1],
+            continuation=(time_index + 1 < self.num_time_steps).astype(jnp.float32),
+            loss_mask=jnp.ones((batch_size,)),
         )
