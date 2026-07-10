@@ -91,7 +91,7 @@ def main():
     rng_key = random.PRNGKey(args.seed)
 
     if args.proposal_type == "custom-rwmh":
-        env_kernel = create_log_random_walk_kernel(
+        kernel = create_log_random_walk_kernel(
             proposal_fn=make_cov_proposal(scale=args.custom_rwmh_scale),
             num_moves=args.num_mcmc_moves,
         )
@@ -134,22 +134,21 @@ def main():
                 "No pre-trained proposal loaded; the untrained proposal starts "
                 "at the prior. Run pretrain_cartpole_gauss_proposal.py to warm-start it."
             )
-        env_kernel = create_learned_independent_kernel(
+        kernel = create_learned_independent_kernel(
             proposal=proposal,
             num_moves=args.num_mcmc_moves,
         )
     env = create_cartpole_bamdp(
-        kernel=env_kernel,
+        kernel=kernel,
         num_particles=args.num_belief_particles,
         ess_threshold=args.ess_threshold,
     )
 
-    clone_kernel = create_log_random_walk_kernel(
-        proposal_fn=make_cov_proposal(scale=args.custom_rwmh_scale),
-        num_moves=args.num_mcmc_moves,
-    )
     clone = create_cartpole_bamdp(
-        kernel=clone_kernel,
+        kernel=create_log_random_walk_kernel(
+            proposal_fn=make_cov_proposal(scale=args.custom_rwmh_scale),
+            num_moves=args.num_mcmc_moves,
+        ),
         num_particles=args.num_eval_belief_particles,
         ess_threshold=args.ess_threshold,
     )

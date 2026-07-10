@@ -89,7 +89,7 @@ def main():
     rng_key = random.PRNGKey(args.seed)
 
     if args.proposal_type == "custom-rwmh":
-        env_kernel = create_random_walk_kernel(
+        kernel = create_random_walk_kernel(
             proposal_fn=make_cov_proposal(scale=args.custom_rwmh_scale),
             num_moves=args.num_mcmc_moves,
         )
@@ -122,22 +122,21 @@ def main():
             rngs=rngs,
         )
         proposal = PoolingProposal(encoder=encoder, head=head)
-        env_kernel = create_kernel(
+        kernel = create_kernel(
             proposal=proposal,
             num_moves=args.num_mcmc_moves,
         )
     env = create_pendulum_bamdp(
-        kernel=env_kernel,
+        kernel=kernel,
         num_particles=args.num_belief_particles,
         ess_threshold=args.ess_threshold,
     )
 
-    clone_kernel = create_random_walk_kernel(
-        proposal_fn=make_cov_proposal(scale=args.custom_rwmh_scale),
-        num_moves=args.num_mcmc_moves,
-    )
     clone = create_pendulum_bamdp(
-        kernel=clone_kernel,
+        kernel=create_random_walk_kernel(
+            proposal_fn=make_cov_proposal(scale=args.custom_rwmh_scale),
+            num_moves=args.num_mcmc_moves,
+        ),
         num_particles=args.num_eval_belief_particles,
         ess_threshold=args.ess_threshold,
     )
