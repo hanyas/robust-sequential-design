@@ -15,16 +15,16 @@ from rsed.bamdp._smc_core import backward_tracing
 from rsed.bamdp._smc_core import smc_for_bamdp
 from rsed.inference import LearnedIndependentKernel
 from rsed.inference import LearnedRandomWalkKernel
+from rsed.inference import TrainableKernel
+from rsed.inference import systematic_resampling
 from rsed.inference import train_independent_parameter_proposal
 from rsed.inference import train_random_walk_parameter_proposal
-from rsed.inference.types import TrainableKernel
-from rsed.inference.weights import systematic_resampling
+from rsed.policy import GaussPoolingPolicy
+from rsed.policy import GaussRecurrentPolicy
+from rsed.policy import GaussSetPolicy
 from rsed.policy import train_gauss_pooling_policy
 from rsed.policy import train_gauss_recurrent_policy
 from rsed.policy import train_gauss_set_policy
-from rsed.policy.belief import GaussSetPolicy
-from rsed.policy.pooling import GaussPoolingPolicy
-from rsed.policy.types import RecurrentPolicy
 from rsed.types import BAMDPReward
 from rsed.types import BeliefDynamics
 from rsed.types import History
@@ -159,7 +159,7 @@ def flatten_kernel_rows(
 
 def policy_gradient(
     rng_key: Array,
-    policy: RecurrentPolicy,
+    policy: GaussRecurrentPolicy | GaussPoolingPolicy | GaussSetPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     *,
@@ -177,13 +177,13 @@ def policy_gradient(
     proposal_batch_size: int | None = None,
     max_gradient_norm: float = 10.0,
     callback: Callable | None = None,
-) -> RecurrentPolicy:
+) -> GaussRecurrentPolicy | GaussPoolingPolicy | GaussSetPolicy:
     r"""Policy-gradient loop for the BA-MDP (score-climbing / inclusive-KL M-step): alternate nested SMC (E) and policy gradient (M).
 
     Args:
         rng_key: Array
             Random key.
-        policy: RecurrentPolicy
+        policy: GaussRecurrentPolicy | GaussPoolingPolicy | GaussSetPolicy
             Recurrent policy, updated in place.
         dynamics: BeliefDynamics
             Belief-conditioned transition object.
@@ -224,7 +224,7 @@ def policy_gradient(
             Optional fn(epoch, diagnostics) called each epoch.
 
     Returns:
-        RecurrentPolicy
+        GaussRecurrentPolicy | GaussPoolingPolicy | GaussSetPolicy
             The updated policy module.
     """
     if alpha == 1.0:

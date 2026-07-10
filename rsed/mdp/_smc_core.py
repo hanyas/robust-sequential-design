@@ -9,9 +9,9 @@ from jax import Array
 from jax import random
 import jax.numpy as jnp
 
-from rsed.inference.weights import effective_sample_size
-from rsed.inference.weights import normalize_log_weights
-from rsed.inference.weights import systematic_resampling
+from rsed.inference import effective_sample_size
+from rsed.inference import normalize_log_weights
+from rsed.inference import systematic_resampling
 from rsed.policy import GaussRecurrentPolicy
 from rsed.types import Dynamics
 from rsed.types import History

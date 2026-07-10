@@ -10,7 +10,7 @@ from jax import Array
 from jax import random
 import optax
 
-from rsed.inference.weights import systematic_resampling
+from rsed.inference import systematic_resampling
 from rsed.mdp._smc_core import backward_tracing
 from rsed.mdp._smc_core import smc_for_mdp
 from rsed.policy import GaussRecurrentPolicy

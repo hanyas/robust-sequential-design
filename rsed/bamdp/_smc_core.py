@@ -11,12 +11,12 @@ from jax import Array
 from jax import random
 import jax.numpy as jnp
 
-from rsed.inference.weights import effective_sample_size
-from rsed.inference.weights import normalize_log_weights
-from rsed.inference.weights import systematic_resampling
-from rsed.policy.belief import GaussSetPolicy
-from rsed.policy.pooling import GaussPoolingPolicy
-from rsed.policy.types import RecurrentPolicy
+from rsed.inference import effective_sample_size
+from rsed.inference import normalize_log_weights
+from rsed.inference import systematic_resampling
+from rsed.policy import GaussPoolingPolicy
+from rsed.policy import GaussRecurrentPolicy
+from rsed.policy import GaussSetPolicy
 from rsed.types import BAMDPReward
 from rsed.types import Belief
 from rsed.types import BeliefDynamics
@@ -85,7 +85,7 @@ def smc_step(
     belief: SMCBelief,
     cache: Cache,
     alpha: float,
-    policy: RecurrentPolicy,
+    policy: GaussRecurrentPolicy | GaussPoolingPolicy | GaussSetPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     slew_rate: float,
@@ -110,7 +110,7 @@ def smc_step(
             Robustness parameter in (0, 1). The per-step log-potential
             is ``log Psi_t = risk_param * g_t^alpha`` with
             ``risk_param = (alpha - 1) / alpha``.
-        policy: RecurrentPolicy
+        policy: GaussRecurrentPolicy | GaussPoolingPolicy | GaussSetPolicy
             Recurrent design policy.
         dynamics: BeliefDynamics
             Belief-conditioned transition; ``dynamics.sample`` advances the
@@ -249,7 +249,7 @@ def smc_step(
 )
 def smc_for_bamdp(
     rng_key: Array,
-    policy: RecurrentPolicy,
+    policy: GaussRecurrentPolicy | GaussPoolingPolicy | GaussSetPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     *,
@@ -267,7 +267,7 @@ def smc_for_bamdp(
     Args:
         rng_key: Array
             Random key.
-        policy: RecurrentPolicy
+        policy: GaussRecurrentPolicy | GaussPoolingPolicy | GaussSetPolicy
             Recurrent design policy (frozen during the sweep).
         dynamics: BeliefDynamics
             Belief-conditioned transition object (``sample`` /

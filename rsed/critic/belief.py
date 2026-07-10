@@ -10,7 +10,7 @@ import jax.numpy as jnp
 
 from rsed.arch import SetEncoder
 from rsed.critic.head import CriticHead
-from rsed.inference.tilting import nominal_log_weights_from_alpha
+from rsed.inference import nominal_log_weights_from_alpha
 from rsed.types import SMCBelief
 
 

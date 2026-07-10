@@ -9,7 +9,7 @@ import jax.numpy as jnp
 import optax
 
 from rsed.arch import SetEncoder
-from rsed.inference.tilting import nominal_log_weights_from_alpha
+from rsed.inference import nominal_log_weights_from_alpha
 from rsed.policy.decoder import GaussDecoder
 from rsed.policy.head import GaussPolicyHead
 from rsed.policy.head import UniformPolicyHead

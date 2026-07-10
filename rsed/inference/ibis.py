@@ -8,13 +8,12 @@ import jax
 from jax import Array
 import jax.numpy as jnp
 
+from rsed.inference.weights import effective_sample_size
+from rsed.inference.weights import normalize_log_weights
 from rsed.types import Likelihood
 from rsed.types import Prior
 from rsed.types import SMCBelief
 from rsed.utils import tree_take
-
-from rsed.inference.weights import effective_sample_size
-from rsed.inference.weights import normalize_log_weights
 
 
 def initialize_smc_belief(
@@ -137,4 +136,3 @@ def update_smc_belief(
         log_weights=log_weights,
         cumulative_loglik=cumulative_loglik,
     )
-

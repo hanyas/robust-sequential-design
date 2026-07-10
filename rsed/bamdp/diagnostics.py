@@ -9,7 +9,7 @@ from jax import random
 import jax.numpy as jnp
 
 from rsed.bamdp._smc_core import smc_for_bamdp
-from rsed.inference.weights import systematic_resampling
+from rsed.inference import systematic_resampling
 from rsed.policy.types import RecurrentPolicy
 from rsed.types import BAMDPReward
 from rsed.types import BeliefDynamics

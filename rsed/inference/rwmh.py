@@ -8,9 +8,9 @@ from jax import Array
 from jax import random
 import jax.numpy as jnp
 
-from rsed.inference.tilting import log_alpha_target
 from rsed.inference.types import Kernel
-from rsed.proposals.types import ParameterProposal
+from rsed.inference.tilting import log_alpha_target
+from rsed.proposals import ParameterProposal
 from rsed.types import Likelihood
 from rsed.types import Prior
 from rsed.types import SMCBelief

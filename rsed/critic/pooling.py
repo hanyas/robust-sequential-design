@@ -8,8 +8,8 @@ from flax import nnx
 from jax import Array
 import jax.numpy as jnp
 
-from rsed.critic.head import CriticHead
 from rsed.arch import PoolingEncoder
+from rsed.critic.head import CriticHead
 
 
 class PoolingCriticEnsemble(nnx.Module):
