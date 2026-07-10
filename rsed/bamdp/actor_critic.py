@@ -81,6 +81,9 @@ def actor_critic(
     polyak_learning_rate: float = 0.005,
     entropy_learning_rate: float | None = 3e-4,
     entropy_decay_rate: float = 0.0,
+    max_gradient_norm: float | None = None,
+    proposal_learning_rate: float = 3e-4,
+    proposal_batch_size: int | None = None,
     callback: Callable | None = None,
 ) -> Policy:
     """Train a BA-MDP risk-sensitive SAC policy.
@@ -152,6 +155,19 @@ def actor_critic(
         entropy_decay_rate: float
             Per-epoch decrement applied to ``entropy_target``. Only takes
             effect when ``entropy_learning_rate`` is set.
+        max_gradient_norm: float | None
+            If set, clip the global gradient norm to this value before every
+            Adam step, applied identically to the policy, critic, and entropy
+            optimizers. ``None`` disables clipping.
+        proposal_learning_rate: float
+            Adam learning rate for the belief kernel's proposal M-step. Only
+            takes effect when ``dynamics.kernel`` is a ``TrainableKernel``
+            (a learned RWMH / IMH proposal); fixed kernels ignore it. The
+            proposal is fitted each epoch to the rollout's (belief, history)
+            pairs, the RSAC analogue of the SMC score-climbing M-step.
+        proposal_batch_size: int | None
+            Mini-batch size for the proposal M-step; defaults to
+            ``batch_size`` when ``None``.
         callback: Callable | None
             ``fn(epoch)`` called at the start of every training epoch and
             once more after the final epoch.
@@ -187,6 +203,9 @@ def actor_critic(
         polyak_learning_rate=polyak_learning_rate,
         entropy_learning_rate=entropy_learning_rate,
         entropy_decay_rate=entropy_decay_rate,
+        max_gradient_norm=max_gradient_norm,
+        proposal_learning_rate=proposal_learning_rate,
+        proposal_batch_size=proposal_batch_size,
         callback=callback,
     )
 

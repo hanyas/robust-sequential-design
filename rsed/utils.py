@@ -281,3 +281,42 @@ def enable_compilation_cache(directory: str | Path = ".jax_cache", *, min_compil
     """
     jax.config.update("jax_compilation_cache_dir", str(directory))
     jax.config.update("jax_persistent_cache_min_compile_time_secs", min_compile_time_secs)
+
+
+def format_metrics(metrics: dict[str, Any]) -> str:
+    """Render a metrics dict as a Stable-Baselines3-style table block.
+
+    Args:
+        metrics: dict[str, Any]
+            Ordered ``{key: value}`` pairs. Insertion order is preserved,
+            so keys sharing a ``"section/"`` prefix should be listed
+            together to appear under one header.
+
+    Returns:
+        str
+            The multi-line table, ready to ``print``.
+    """
+
+    def _format(value: Any) -> str:
+        return f"{value:.3g}" if isinstance(value, float) else str(value)
+
+    rows: dict[tuple[str | None, str], str] = {}
+    tag = None
+    for key, value in metrics.items():
+        if "/" in key:
+            tag = key[: key.index("/") + 1]
+            rows[(tag, tag)] = ""
+            name = "   " + key[len(tag) :]
+        else:
+            name = key
+        rows[(tag, name)] = _format(value)
+
+    key_width = max(len(name) for _, name in rows)
+    val_width = max((len(value) for value in rows.values()), default=0)
+    rule = "-" * (key_width + val_width + 7)
+
+    lines = [rule]
+    for (_, name), value in rows.items():
+        lines.append(f"| {name}{' ' * (key_width - len(name))} | {value}{' ' * (val_width - len(value))} |")
+    lines.append(rule)
+    return "\n".join(lines)

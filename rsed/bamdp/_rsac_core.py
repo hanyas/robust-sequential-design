@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import partial
+from typing import Callable, NamedTuple
 
 from flax import nnx
 import jax
@@ -10,6 +11,13 @@ from jax import Array
 import jax.numpy as jnp
 from jax.scipy.special import logsumexp
 import optax
+
+from rsed.inference import LearnedIndependentKernel
+from rsed.inference import LearnedRandomWalkKernel
+from rsed.inference import TrainableKernel
+from rsed.inference import train_independent_parameter_proposal
+from rsed.inference import train_random_walk_parameter_proposal
+from rsed.utils import batch_data
 
 
 class EntropyMult(nnx.Module):
@@ -84,10 +92,37 @@ def masked_mean(x: Array, mask: Array) -> Array:
     return jnp.sum(x * mask_b) / denom
 
 
+def make_optimizer(
+    model: nnx.Module,
+    learning_rate: float,
+    max_gradient_norm: float | None = None,
+) -> nnx.Optimizer:
+    """Adam optimizer over a module's Params, optionally global-norm clipped.
+
+    Args:
+        model: nnx.Module
+            Module whose ``nnx.Param`` leaves are optimized.
+        learning_rate: float
+            Adam learning rate.
+        max_gradient_norm: float | None
+            If set, clip the gradient's global norm to this value before the
+            Adam update; ``None`` disables clipping.
+
+    Returns:
+        nnx.Optimizer
+            Optimizer wrapping ``model``.
+    """
+    tx = optax.adam(learning_rate)
+    if max_gradient_norm is not None:
+        tx = optax.chain(optax.clip_by_global_norm(max_gradient_norm), tx)
+    return nnx.Optimizer(model, tx, wrt=nnx.Param)
+
+
 def init_entropy_state(
     init_value: float,
     entropy_learning_rate: float | None,
     design_dim: int,
+    max_gradient_norm: float | None = None,
 ) -> tuple[EntropyMult, Array, nnx.Optimizer | None]:
     """Build the SAC v2 entropy-init-multiplier state shared by all variants.
 
@@ -102,6 +137,9 @@ def init_entropy_state(
         design_dim: int
             Design dimensionality; the entropy target is initialised to
             ``-design_dim``.
+        max_gradient_norm: float | None
+            If set, clip the dual gradient's global norm before the Adam
+            step; ``None`` disables clipping.
 
     Returns:
         tuple[EntropyMult, Array, nnx.Optimizer | None]
@@ -111,7 +149,11 @@ def init_entropy_state(
     """
     entropy_init_mult = EntropyMult(init_value=init_value)
     entropy_target = jnp.asarray(-design_dim, jnp.float32)
-    entropy_opt = nnx.Optimizer(entropy_init_mult, optax.adam(entropy_learning_rate), wrt=nnx.Param) if entropy_learning_rate is not None else None
+    entropy_opt = (
+        make_optimizer(entropy_init_mult, entropy_learning_rate, max_gradient_norm)
+        if entropy_learning_rate is not None
+        else None
+    )
     return entropy_init_mult, entropy_target, entropy_opt
 
 
@@ -197,3 +239,148 @@ def update_target(
         t_params,
     )
     nnx.update(targets, new_params)
+
+
+class ProposalState(NamedTuple):
+    """Trainable-kernel proposal-learning state (analogue of the entropy state).
+
+    Fields:
+        module: nnx.Module
+            The learned proposal (``kernel.module``) fitted each epoch.
+        optimizer: nnx.Optimizer
+            Adam optimizer over the proposal's Params.
+        train_fn: Callable
+            The proposal M-step (random-walk or independent) matching the
+            kernel type.
+        batch_size: int
+            Mini-batch size over the flattened (belief, history) rows.
+    """
+
+    module: nnx.Module
+    optimizer: nnx.Optimizer
+    train_fn: Callable
+    batch_size: int
+
+
+def init_proposal_state(
+    dynamics,
+    proposal_learning_rate: float,
+    proposal_batch_size: int | None,
+    default_batch_size: int,
+    max_gradient_norm: float | None = None,
+) -> ProposalState | None:
+    """Build proposal-learning state when the belief kernel is trainable.
+
+    Args:
+        dynamics
+            Belief dynamics; its ``kernel`` is trained when it is a
+            ``TrainableKernel`` (a learned RWMH / IMH proposal). Fixed
+            kernels (or kernel-free Kalman dynamics) return ``None``.
+        proposal_learning_rate: float
+            Adam learning rate for the proposal M-step.
+        proposal_batch_size: int | None
+            Mini-batch size for the proposal M-step; falls back to
+            ``default_batch_size`` when ``None``.
+        default_batch_size: int
+            Fallback proposal batch size (the SAC ``batch_size``).
+        max_gradient_norm: float | None
+            Global-norm clip shared with the SAC optimizers.
+
+    Returns:
+        ProposalState | None
+            The proposal state, or ``None`` when the kernel is fixed.
+    """
+    kernel = getattr(dynamics, "kernel", None)
+    if not isinstance(kernel, TrainableKernel):
+        return None
+    if isinstance(kernel, LearnedRandomWalkKernel):
+        train_fn = train_random_walk_parameter_proposal
+    elif isinstance(kernel, LearnedIndependentKernel):
+        train_fn = train_independent_parameter_proposal
+    else:
+        raise ValueError(f"Unsupported trainable kernel: {type(kernel).__name__}")
+    return ProposalState(
+        module=kernel.module,
+        optimizer=make_optimizer(kernel.module, proposal_learning_rate, max_gradient_norm),
+        train_fn=train_fn,
+        batch_size=proposal_batch_size if proposal_batch_size is not None else default_batch_size,
+    )
+
+
+def flatten_belief_rows(
+    beliefs,
+    observations: Array,
+    designs: Array,
+) -> tuple[Array, Array, Array, Array, Array]:
+    """Pair each rollout step's belief cloud with its history prefix.
+
+    Rows repeat every env's full observation / design cache once per step,
+    with a per-step mask selecting the valid prefix -- the RSAC analogue of
+    the SMC path's ``flatten_kernel_rows`` (no history resampling here).
+
+    Args:
+        beliefs
+            Per-step rollout beliefs, leading shape ``(T, N, ...)``; entry
+            ``t`` is the belief after absorbing ``t + 1`` transitions.
+        observations: Array
+            Full per-env observation cache, shape ``(N, T + 1, obs_dim)``.
+        designs: Array
+            Full per-env design cache, shape ``(N, T, design_dim)``.
+
+    Returns:
+        tuple[Array, Array, Array, Array, Array]
+            ``(particles, weights, observations, designs, masks)`` with
+            leading axis ``T * N``.
+    """
+    num_envs, num_steps = designs.shape[0], designs.shape[1]
+    obs_b = jnp.broadcast_to(observations[None], (num_steps, *observations.shape))
+    des_b = jnp.broadcast_to(designs[None], (num_steps, *designs.shape))
+    time_index = jnp.arange(1, num_steps + 1)
+    step_mask = (jnp.arange(num_steps)[None, :] < time_index[:, None]).astype(designs.dtype)
+    masks = jnp.broadcast_to(step_mask[:, None, :], (num_steps, num_envs, num_steps))
+
+    def flat(x: Array) -> Array:
+        return x.reshape((num_steps * num_envs, *x.shape[2:]))
+
+    return flat(beliefs.particles), flat(beliefs.weights), flat(obs_b), flat(des_b), flat(masks)
+
+
+def train_proposal_epoch(
+    rng_key: Array,
+    proposal_state: ProposalState,
+    beliefs,
+    observations: Array,
+    designs: Array,
+) -> Array:
+    """Fit the learned proposal to one rollout's (belief, history) rows.
+
+    Args:
+        rng_key: Array
+            Random key for mini-batching.
+        proposal_state: ProposalState
+            Proposal module, optimizer, train fn, and batch size.
+        beliefs
+            Per-step rollout beliefs, leading shape ``(T, N, ...)``.
+        observations: Array
+            Full observation cache, shape ``(N, T + 1, obs_dim)``.
+        designs: Array
+            Full design cache, shape ``(N, T, design_dim)``.
+
+    Returns:
+        Array
+            Per-mini-batch proposal losses, shape ``(num_batches,)``.
+    """
+    particles, weights, obs, des, masks = flatten_belief_rows(beliefs, observations, designs)
+    losses = []
+    for batch_idx in batch_data(rng_key, weights.shape[0], proposal_state.batch_size):
+        loss, _ = proposal_state.train_fn(
+            proposal=proposal_state.module,
+            optimizer=proposal_state.optimizer,
+            particles=particles[batch_idx],
+            weights=weights[batch_idx],
+            observations=obs[batch_idx],
+            designs=des[batch_idx],
+            masks=masks[batch_idx],
+        )
+        losses.append(loss)
+    return jnp.stack(losses) if losses else jnp.zeros((0,))

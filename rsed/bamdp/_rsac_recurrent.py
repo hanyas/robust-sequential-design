@@ -10,12 +10,14 @@ import jax
 from jax import Array
 from jax import random
 import jax.numpy as jnp
-import optax
 
 from rsed.bamdp._rsac_core import exp_transform
 from rsed.bamdp._rsac_core import init_entropy_state
+from rsed.bamdp._rsac_core import init_proposal_state
+from rsed.bamdp._rsac_core import make_optimizer
 from rsed.bamdp._rsac_core import masked_mean
 from rsed.bamdp._rsac_core import soft_value
+from rsed.bamdp._rsac_core import train_proposal_epoch
 from rsed.bamdp._rsac_core import update_entropy
 from rsed.bamdp._rsac_core import update_target
 from rsed.buffer import EpisodeBatch
@@ -128,6 +130,90 @@ def step_policy(
         "stochastic",
     ),
 )
+def collect_rollout(
+    rng_key: Array,
+    policy: GaussRecurrentPolicy,
+    dynamics: BeliefDynamics,
+    reward_fn: BAMDPReward,
+    *,
+    alpha: float,
+    num_time_steps: int,
+    num_sim_envs: int,
+    stochastic: bool = True,
+) -> tuple[Cache, Array, Belief]:
+    """Roll out ``num_sim_envs`` parallel BA-MDP episodes under ``policy``.
+
+    Args:
+        rng_key: Array
+            Random key.
+        policy: GaussRecurrentPolicy
+            Recurrent Gaussian sampler used at every step.
+        dynamics: BeliefDynamics
+            Belief-conditioned transition providing ``sample`` /
+            ``init_belief`` / ``update_belief``.
+        reward_fn: BAMDPReward
+            ``reward_fn(alpha, next_obs, belief, obs, design) -> reward``.
+        alpha: float
+            Sibson robustness parameter threaded into ``dynamics`` and
+            ``reward_fn``.
+        num_time_steps: int
+            Number of time steps per episode (T).
+        num_sim_envs: int
+            Number of parallel simulation environments (N).
+        stochastic: bool
+            If ``True``, sample from the policy; otherwise use the mean.
+
+    Returns:
+        tuple[Cache, Array, Belief]
+            ``cache``: full trajectories after the last step, with
+            ``observations`` of shape ``(N, T+1, obs_dim)`` and ``designs``
+            of shape ``(N, T, design_dim)`` where ``designs[:, t]`` is the
+            design chosen at decision time ``t``. ``rewards``: per-step
+            per-env rewards, shape ``(T, N)``. ``beliefs``: per-step
+            post-update beliefs, leading shape ``(T, N, ...)``.
+    """
+
+    def loop_fn(inputs, args):
+        cache, belief, carry = inputs
+        key, time_index = args
+        next_cache, next_belief, next_carry, reward = step_policy(
+            rng_key=key,
+            cache=cache,
+            belief=belief,
+            carry=carry,
+            alpha=alpha,
+            policy=policy,
+            dynamics=dynamics,
+            reward_fn=reward_fn,
+            num_sim_envs=num_sim_envs,
+            stochastic=stochastic,
+            time_index=time_index,
+        )
+        return (next_cache, next_belief, next_carry), (reward, next_belief)
+
+    rng_key, belief_key, obs_key, scan_key = random.split(rng_key, 4)
+
+    init_belief = jax.vmap(dynamics.init_belief)(random.split(belief_key, num_sim_envs))
+    init_obs = jax.vmap(dynamics.likelihood.init)(random.split(obs_key, num_sim_envs))
+    init_carry = policy.reset(num_sim_envs)
+
+    obs_cache = jnp.zeros((num_sim_envs, num_time_steps + 1, dynamics.obs_dim))
+    obs_cache = obs_cache.at[:, 0].set(init_obs)
+    design_cache = jnp.zeros((num_sim_envs, num_time_steps, dynamics.design_dim))
+    init_cache = Cache(observations=obs_cache, designs=design_cache)
+
+    (cache, _, _), (all_rewards, beliefs) = jax.lax.scan(
+        f=loop_fn,
+        init=(init_cache, init_belief, init_carry),
+        xs=(
+            random.split(scan_key, num_time_steps),
+            jnp.arange(1, num_time_steps + 1, dtype=jnp.int32),
+        ),
+    )
+
+    return cache, all_rewards, beliefs
+
+
 def execute_policy(
     rng_key: Array,
     policy: GaussRecurrentPolicy,
@@ -139,7 +225,7 @@ def execute_policy(
     num_sim_envs: int,
     stochastic: bool = True,
 ) -> dict:
-    """Roll out ``num_sim_envs`` parallel BA-MDP episodes under ``policy``.
+    """Eval-only rollout, dict layout for symmetry with the other variants.
 
     Args:
         rng_key: Array
@@ -168,45 +254,16 @@ def execute_policy(
             ``designs[:, t]`` is the design chosen at decision time
             ``t``, and ``rewards`` of shape ``(N, T)``.
     """
-
-    def loop_fn(inputs, args):
-        cache, belief, carry = inputs
-        key, time_index = args
-        next_cache, next_belief, next_carry, reward = step_policy(
-            rng_key=key,
-            cache=cache,
-            belief=belief,
-            carry=carry,
-            alpha=alpha,
-            policy=policy,
-            dynamics=dynamics,
-            reward_fn=reward_fn,
-            num_sim_envs=num_sim_envs,
-            stochastic=stochastic,
-            time_index=time_index,
-        )
-        return (next_cache, next_belief, next_carry), reward
-
-    rng_key, belief_key, obs_key, scan_key = random.split(rng_key, 4)
-
-    init_belief = jax.vmap(dynamics.init_belief)(random.split(belief_key, num_sim_envs))
-    init_obs = jax.vmap(dynamics.likelihood.init)(random.split(obs_key, num_sim_envs))
-    init_carry = policy.reset(num_sim_envs)
-
-    obs_cache = jnp.zeros((num_sim_envs, num_time_steps + 1, dynamics.obs_dim))
-    obs_cache = obs_cache.at[:, 0].set(init_obs)
-    design_cache = jnp.zeros((num_sim_envs, num_time_steps, dynamics.design_dim))
-    init_cache = Cache(observations=obs_cache, designs=design_cache)
-
-    (cache, _, _), all_rewards = jax.lax.scan(
-        f=loop_fn,
-        init=(init_cache, init_belief, init_carry),
-        xs=(
-            random.split(scan_key, num_time_steps),
-            jnp.arange(1, num_time_steps + 1, dtype=jnp.int32),
-        ),
+    cache, all_rewards, _ = collect_rollout(
+        rng_key=rng_key,
+        policy=policy,
+        dynamics=dynamics,
+        reward_fn=reward_fn,
+        alpha=alpha,
+        num_time_steps=num_time_steps,
+        num_sim_envs=num_sim_envs,
+        stochastic=stochastic,
     )
-
     return {
         "observations": cache.observations,
         "designs": cache.designs,
@@ -503,6 +560,9 @@ def actor_critic(
     polyak_learning_rate: float = 0.005,
     entropy_learning_rate: float | None = 3e-4,
     entropy_decay_rate: float = 0.0,
+    max_gradient_norm: float | None = None,
+    proposal_learning_rate: float = 3e-4,
+    proposal_batch_size: int | None = None,
     callback: Callable | None = None,
 ) -> GaussRecurrentPolicy:
     """Risk-sensitive SAC training loop on the BA-MDP, recurrent variant.
@@ -513,8 +573,8 @@ def actor_critic(
     """
     risk_param = (alpha - 1.0) / alpha
 
-    policy_opt = nnx.Optimizer(policy, optax.adam(policy_learning_rate), wrt=nnx.Param)
-    critic_opt = nnx.Optimizer(critics, optax.adam(critic_learning_rate), wrt=nnx.Param)
+    policy_opt = make_optimizer(policy, policy_learning_rate, max_gradient_norm)
+    critic_opt = make_optimizer(critics, critic_learning_rate, max_gradient_norm)
 
     obs_dim = dynamics.obs_dim
     design_dim = dynamics.design_dim
@@ -523,6 +583,15 @@ def actor_critic(
         init_value=entropy_init_mult,
         entropy_learning_rate=entropy_learning_rate,
         design_dim=design_dim,
+        max_gradient_norm=max_gradient_norm,
+    )
+
+    proposal_state = init_proposal_state(
+        dynamics=dynamics,
+        proposal_learning_rate=proposal_learning_rate,
+        proposal_batch_size=proposal_batch_size,
+        default_batch_size=batch_size,
+        max_gradient_norm=max_gradient_norm,
     )
 
     buffer = EpisodeBuffer(
@@ -553,7 +622,7 @@ def actor_critic(
             callback(epoch)
 
         rng_key, sub_key = random.split(rng_key)
-        episodes = execute_policy(
+        cache, rewards, beliefs = collect_rollout(
             rng_key=sub_key,
             policy=policy,
             dynamics=dynamics,
@@ -562,7 +631,16 @@ def actor_critic(
             num_time_steps=num_time_steps,
             num_sim_envs=num_sim_envs,
         )
+        episodes = {
+            "observations": cache.observations,
+            "designs": cache.designs,
+            "rewards": jnp.swapaxes(rewards, 0, 1),
+        }
         buf_state = buffer.insert(buf_state, episodes)
+
+        if proposal_state is not None:
+            rng_key, proposal_key = random.split(rng_key)
+            train_proposal_epoch(proposal_key, proposal_state, beliefs, cache.observations, cache.designs)
 
         for _ in range(num_updates):
             rng_key, sample_key, target_key, policy_key = random.split(rng_key, 4)

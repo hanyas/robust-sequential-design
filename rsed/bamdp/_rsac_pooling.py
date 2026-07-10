@@ -10,11 +10,13 @@ import jax
 from jax import Array
 from jax import random
 import jax.numpy as jnp
-import optax
 
 from rsed.bamdp._rsac_core import exp_transform
 from rsed.bamdp._rsac_core import init_entropy_state
+from rsed.bamdp._rsac_core import init_proposal_state
+from rsed.bamdp._rsac_core import make_optimizer
 from rsed.bamdp._rsac_core import soft_value
+from rsed.bamdp._rsac_core import train_proposal_epoch
 from rsed.bamdp._rsac_core import update_entropy
 from rsed.bamdp._rsac_core import update_target
 from rsed.buffer import PoolingBatch
@@ -153,7 +155,7 @@ def collect_rollout(
     num_time_steps: int,
     num_sim_envs: int,
     stochastic: bool = True,
-) -> tuple[Cache, PoolingBatch]:
+) -> tuple[Cache, PoolingBatch, Belief]:
     """Roll ``num_sim_envs`` parallel envs out for ``num_time_steps`` decisions.
 
     Args:
@@ -176,10 +178,12 @@ def collect_rollout(
             If ``True``, sample from the policy; otherwise use the mean.
 
     Returns:
-        tuple[Cache, PoolingBatch]
+        tuple[Cache, PoolingBatch, Belief]
             ``final_cache``: full obs / design trajectories after the last
             step. ``transitions``: stacked per-step ``PoolingBatch`` rows
             with leading shape ``(num_time_steps, num_sim_envs, ...)``.
+            ``beliefs``: per-step post-update beliefs, leading shape
+            ``(num_time_steps, num_sim_envs, ...)``.
     """
 
     def loop_fn(carry, args):
@@ -198,7 +202,7 @@ def collect_rollout(
             stochastic=stochastic,
             time_index=time_index,
         )
-        return (next_cache, next_belief), transition
+        return (next_cache, next_belief), (transition, next_belief)
 
     rng_key, belief_key, obs_key, scan_key = random.split(rng_key, 4)
 
@@ -210,7 +214,7 @@ def collect_rollout(
     obs_cache = obs_cache.at[:, 0].set(init_obs)
     init_cache = Cache(observations=obs_cache, designs=design_cache)
 
-    (cache, _), transitions = jax.lax.scan(
+    (cache, _), (transitions, beliefs) = jax.lax.scan(
         f=loop_fn,
         init=(init_cache, init_belief),
         xs=(
@@ -219,7 +223,7 @@ def collect_rollout(
         ),
     )
 
-    return cache, transitions
+    return cache, transitions, beliefs
 
 
 def execute_policy(
@@ -260,7 +264,7 @@ def execute_policy(
             ``designs[:, t]`` is the design chosen at decision time
             ``t``, and ``rewards`` of shape ``(N, T)``.
     """
-    cache, transitions = collect_rollout(
+    cache, transitions, _ = collect_rollout(
         rng_key=rng_key,
         alpha=alpha,
         policy=policy,
@@ -573,6 +577,9 @@ def actor_critic(
     polyak_learning_rate: float = 0.005,
     entropy_learning_rate: float | None = 3e-4,
     entropy_decay_rate: float = 0.0,
+    max_gradient_norm: float | None = None,
+    proposal_learning_rate: float = 3e-4,
+    proposal_batch_size: int | None = None,
     callback: Callable | None = None,
 ) -> GaussPoolingPolicy:
     """Risk-sensitive SAC training loop on the BA-MDP, pooled variant.
@@ -586,8 +593,8 @@ def actor_critic(
 
     risk_param = (alpha - 1.0) / alpha
 
-    policy_opt = nnx.Optimizer(policy, optax.adam(policy_learning_rate), wrt=nnx.Param)
-    critic_opt = nnx.Optimizer(critics, optax.adam(critic_learning_rate), wrt=nnx.Param)
+    policy_opt = make_optimizer(policy, policy_learning_rate, max_gradient_norm)
+    critic_opt = make_optimizer(critics, critic_learning_rate, max_gradient_norm)
 
     obs_dim = dynamics.obs_dim
     design_dim = dynamics.design_dim
@@ -596,6 +603,15 @@ def actor_critic(
         init_value=entropy_init_mult,
         entropy_learning_rate=entropy_learning_rate,
         design_dim=design_dim,
+        max_gradient_norm=max_gradient_norm,
+    )
+
+    proposal_state = init_proposal_state(
+        dynamics=dynamics,
+        proposal_learning_rate=proposal_learning_rate,
+        proposal_batch_size=proposal_batch_size,
+        default_batch_size=batch_size,
+        max_gradient_norm=max_gradient_norm,
     )
 
     buffer = PoolingBuffer(
@@ -608,7 +624,7 @@ def actor_critic(
 
     while not bool(buffer.ready(buf_state, min_buffer_size * num_time_steps)):
         rng_key, rollout_key = random.split(rng_key)
-        _, transitions = collect_rollout(
+        _, transitions, _ = collect_rollout(
             rng_key=rollout_key,
             alpha=alpha,
             policy=policy,
@@ -625,7 +641,7 @@ def actor_critic(
             callback(epoch)
 
         rng_key, rollout_key = random.split(rng_key)
-        _, transitions = collect_rollout(
+        cache, transitions, beliefs = collect_rollout(
             rng_key=rollout_key,
             alpha=alpha,
             policy=policy,
@@ -636,6 +652,10 @@ def actor_critic(
         )
         flat = jax.tree.map(lambda x: x.reshape(-1, *x.shape[2:]), transitions)
         buf_state = buffer.insert(buf_state, flat)
+
+        if proposal_state is not None:
+            rng_key, proposal_key = random.split(rng_key)
+            train_proposal_epoch(proposal_key, proposal_state, beliefs, cache.observations, cache.designs)
 
         for _ in range(num_updates):
             rng_key, sample_key, target_key, policy_key = random.split(rng_key, 4)

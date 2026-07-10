@@ -11,13 +11,13 @@ from jax import Array
 from jax import random
 import jax.numpy as jnp
 from jax.scipy.special import logsumexp
-import optax
 
 from rsed.buffer import EpisodeBatch
 from rsed.buffer import EpisodeBuffer
 from rsed.critic import Critic
 from rsed.mdp._rsac_core import exp_transform
 from rsed.mdp._rsac_core import init_entropy_state
+from rsed.mdp._rsac_core import make_optimizer
 from rsed.mdp._rsac_core import masked_mean
 from rsed.mdp._rsac_core import soft_value
 from rsed.mdp._rsac_core import update_entropy
@@ -384,6 +384,7 @@ def actor_critic(
     polyak_learning_rate: float = 0.005,
     entropy_learning_rate: float | None = 3e-4,
     entropy_decay_rate: float = 0.0,
+    max_gradient_norm: float | None = None,
     callback: Callable | None = None,
 ) -> Policy:
     """Risk-sensitive SAC training loop for fully-observed MDPs.
@@ -447,6 +448,10 @@ def actor_critic(
         entropy_decay_rate: float
             Per-epoch decrement applied to ``entropy_target``. Only takes
             effect when ``entropy_learning_rate`` is set.
+        max_gradient_norm: float | None
+            If set, clip the global gradient norm to this value before every
+            Adam step, applied identically to the policy, critic, and entropy
+            optimizers. ``None`` disables clipping.
         callback: Callable | None
             ``fn(epoch)`` called at the start of every training epoch and
             once more after the final epoch.
@@ -455,8 +460,8 @@ def actor_critic(
         Policy
             The trained online policy.
     """
-    policy_opt = nnx.Optimizer(policy, optax.adam(policy_learning_rate), wrt=nnx.Param)
-    critic_opt = nnx.Optimizer(critics, optax.adam(critic_learning_rate), wrt=nnx.Param)
+    policy_opt = make_optimizer(policy, policy_learning_rate, max_gradient_norm)
+    critic_opt = make_optimizer(critics, critic_learning_rate, max_gradient_norm)
 
     obs_dim = dynamics.obs_dim
     design_dim = dynamics.design_dim
@@ -465,6 +470,7 @@ def actor_critic(
         init_value=entropy_init_mult,
         entropy_learning_rate=entropy_learning_rate,
         design_dim=design_dim,
+        max_gradient_norm=max_gradient_norm,
     )
 
     buffer = EpisodeBuffer(

@@ -83,10 +83,37 @@ def masked_mean(x: Array, mask: Array) -> Array:
     return jnp.sum(x * mask_b) / denom
 
 
+def make_optimizer(
+    model: nnx.Module,
+    learning_rate: float,
+    max_gradient_norm: float | None = None,
+) -> nnx.Optimizer:
+    """Adam optimizer over a module's Params, optionally global-norm clipped.
+
+    Args:
+        model: nnx.Module
+            Module whose ``nnx.Param`` leaves are optimized.
+        learning_rate: float
+            Adam learning rate.
+        max_gradient_norm: float | None
+            If set, clip the gradient's global norm to this value before the
+            Adam update; ``None`` disables clipping.
+
+    Returns:
+        nnx.Optimizer
+            Optimizer wrapping ``model``.
+    """
+    tx = optax.adam(learning_rate)
+    if max_gradient_norm is not None:
+        tx = optax.chain(optax.clip_by_global_norm(max_gradient_norm), tx)
+    return nnx.Optimizer(model, tx, wrt=nnx.Param)
+
+
 def init_entropy_state(
     init_value: float,
     entropy_learning_rate: float | None,
     design_dim: int,
+    max_gradient_norm: float | None = None,
 ) -> tuple[EntropyMult, Array, nnx.Optimizer | None]:
     """Build the SAC v2 entropy-init-multiplier state.
 
@@ -101,6 +128,9 @@ def init_entropy_state(
         design_dim: int
             Design dimensionality; the entropy target is initialised to
             ``-design_dim``.
+        max_gradient_norm: float | None
+            If set, clip the dual gradient's global norm before the Adam
+            step; ``None`` disables clipping.
 
     Returns:
         tuple[EntropyMult, Array, nnx.Optimizer | None]
@@ -110,7 +140,11 @@ def init_entropy_state(
     """
     entropy_init_mult = EntropyMult(init_value=init_value)
     entropy_target = jnp.asarray(-design_dim, jnp.float32)
-    entropy_opt = nnx.Optimizer(entropy_init_mult, optax.adam(entropy_learning_rate), wrt=nnx.Param) if entropy_learning_rate is not None else None
+    entropy_opt = (
+        make_optimizer(entropy_init_mult, entropy_learning_rate, max_gradient_norm)
+        if entropy_learning_rate is not None
+        else None
+    )
     return entropy_init_mult, entropy_target, entropy_opt
 
 

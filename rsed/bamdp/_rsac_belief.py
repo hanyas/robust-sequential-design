@@ -10,11 +10,13 @@ import jax
 from jax import Array
 from jax import random
 import jax.numpy as jnp
-import optax
 
 from rsed.bamdp._rsac_core import exp_transform
 from rsed.bamdp._rsac_core import init_entropy_state
+from rsed.bamdp._rsac_core import init_proposal_state
+from rsed.bamdp._rsac_core import make_optimizer
 from rsed.bamdp._rsac_core import soft_value
+from rsed.bamdp._rsac_core import train_proposal_epoch
 from rsed.bamdp._rsac_core import update_entropy
 from rsed.bamdp._rsac_core import update_target
 from rsed.buffer import BeliefBatch
@@ -643,6 +645,9 @@ def actor_critic(
     polyak_learning_rate: float = 0.005,
     entropy_learning_rate: float | None = 3e-4,
     entropy_decay_rate: float = 0.0,
+    max_gradient_norm: float | None = None,
+    proposal_learning_rate: float = 3e-4,
+    proposal_batch_size: int | None = None,
     callback: Callable | None = None,
 ) -> GaussSetPolicy:
     """Risk-sensitive SAC training loop on the BA-MDP, belief variant.
@@ -668,8 +673,8 @@ def actor_critic(
         static_argnames=("reward_fn", "alpha", "num_sim_envs", "num_time_steps", "stochastic"),
     )
 
-    policy_opt = nnx.Optimizer(policy, optax.adam(policy_learning_rate), wrt=nnx.Param)
-    critic_opt = nnx.Optimizer(critics, optax.adam(critic_learning_rate), wrt=nnx.Param)
+    policy_opt = make_optimizer(policy, policy_learning_rate, max_gradient_norm)
+    critic_opt = make_optimizer(critics, critic_learning_rate, max_gradient_norm)
 
     obs_dim = dynamics.obs_dim
     design_dim = dynamics.design_dim
@@ -678,6 +683,15 @@ def actor_critic(
         init_value=entropy_init_mult,
         entropy_learning_rate=entropy_learning_rate,
         design_dim=design_dim,
+        max_gradient_norm=max_gradient_norm,
+    )
+
+    proposal_state = init_proposal_state(
+        dynamics=dynamics,
+        proposal_learning_rate=proposal_learning_rate,
+        proposal_batch_size=proposal_batch_size,
+        default_batch_size=batch_size,
+        max_gradient_norm=max_gradient_norm,
     )
 
     rng_key, template_key = random.split(rng_key)
@@ -727,6 +741,14 @@ def actor_critic(
         if callback is not None:
             callback(epoch)
 
+        belief_list = None
+        if proposal_state is not None:
+            # Proposal training needs one clean episode's (belief, history) rows,
+            # so force a fresh episode at the start of the epoch: the collected
+            # beliefs and the final obs/design caches then align (mask by step).
+            belief_list = []
+            batch = batch._replace(terminal=jnp.ones_like(batch.terminal))
+
         for _ in range(num_time_steps):
             rng_key, step_key = random.split(rng_key)
             batch, obs_cache, design_cache, time_idx = step_episode_jit(
@@ -744,6 +766,8 @@ def actor_critic(
                 stochastic=True,
             )
             buf_state = buffer.insert(buf_state, batch)
+            if belief_list is not None:
+                belief_list.append(batch.next_belief)
 
             for _ in range(num_updates_per_step):
                 rng_key, sample_key, target_key, policy_key = random.split(rng_key, 4)
@@ -784,6 +808,11 @@ def actor_critic(
                         log_prob=log_prob,
                     )
                 update_target(targets, critics, polyak_learning_rate)
+
+        if proposal_state is not None:
+            belief_seq = jax.tree.map(lambda *xs: jnp.stack(xs, axis=0), *belief_list)
+            rng_key, proposal_key = random.split(rng_key)
+            train_proposal_epoch(proposal_key, proposal_state, belief_seq, obs_cache, design_cache)
 
         if entropy_opt is not None:
             entropy_target -= entropy_decay_rate

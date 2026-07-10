@@ -6,8 +6,8 @@ from flax import nnx
 from jax import Array
 
 from rsed.arch import PoolingEncoder
-from rsed.proposals.head import FlowProposalHead
-from rsed.proposals.head import GaussProposalHead
+from rsed.proposals import FlowProposalHead
+from rsed.proposals import GaussProposalHead
 
 ProposalHead = GaussProposalHead | FlowProposalHead
 
