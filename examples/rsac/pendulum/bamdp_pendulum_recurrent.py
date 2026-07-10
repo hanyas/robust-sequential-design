@@ -72,22 +72,20 @@ def main():
 
     args = p.parse_args()
 
-    env_kernel = create_random_walk_kernel(
-        proposal_fn=make_cov_proposal(scale=args.custom_rwmh_scale),
-        num_moves=args.num_mcmc_moves,
-    )
     env = create_pendulum_bamdp(
-        kernel=env_kernel,
+        kernel=create_random_walk_kernel(
+            proposal_fn=make_cov_proposal(scale=args.custom_rwmh_scale),
+            num_moves=args.num_mcmc_moves,
+        ),
         num_particles=args.num_belief_particles,
         ess_threshold=args.ess_threshold,
     )
 
-    clone_kernel = create_random_walk_kernel(
-        proposal_fn=make_cov_proposal(scale=args.custom_rwmh_scale),
-        num_moves=args.num_mcmc_moves,
-    )
     clone = create_pendulum_bamdp(
-        kernel=clone_kernel,
+        kernel=create_random_walk_kernel(
+            proposal_fn=make_cov_proposal(scale=args.custom_rwmh_scale),
+            num_moves=args.num_mcmc_moves,
+        ),
         num_particles=args.num_eval_belief_particles,
         ess_threshold=args.ess_threshold,
     )
