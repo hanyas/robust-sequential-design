@@ -33,14 +33,14 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--seed", type=int, default=42)
 
-    p.add_argument("--num-sim-envs", type=int, default=32)
+    p.add_argument("--num-sim-envs", type=int, default=128)
     p.add_argument("--num-time-steps", type=int, default=50)
     p.add_argument("--num-belief-particles", type=int, default=256)
 
     p.add_argument("--alpha", type=float, default=1.15)
     p.add_argument("--discount", type=float, default=0.985)
 
-    p.add_argument("--custom-rwmh-scale", type=float, default=1.0)
+    p.add_argument("--custom-rwmh-scale", type=float, default=1.25)
     p.add_argument("--num-mcmc-moves", type=int, default=3)
     p.add_argument("--ess-threshold", type=float, default=0.75)
 
@@ -58,12 +58,12 @@ def main():
     p.add_argument("--proposal-flow-init-log-scale", type=float, default=0.0)
     p.add_argument("--proposal-flow-log-scale-clip", type=float, default=3.0)
 
-    p.add_argument("--num-learning-epochs", type=int, default=25)
+    p.add_argument("--num-learning-epochs", type=int, default=1000)
     p.add_argument("--num-shared-updates", type=int, default=128)
     p.add_argument("--shared-batch-size", type=int, default=32)
     p.add_argument("--proposal-batch-size", type=int, default=64)
-    p.add_argument("--max-buffer-size", type=int, default=10_000)
-    p.add_argument("--min-buffer-size", type=int, default=1000)
+    p.add_argument("--max-buffer-size", type=int, default=1_000_000)
+    p.add_argument("--min-buffer-size", type=int, default=5_000)
     p.add_argument("--num-design-samples", type=int, default=16)
     p.add_argument("--max-gradient-norm", type=float, default=10.0)
 
@@ -72,7 +72,7 @@ def main():
     p.add_argument("--polyak-learning-rate", type=float, default=0.001)
     p.add_argument("--proposal-learning-rate", type=float, default=1e-4)
 
-    p.add_argument("--entropy-learning-rate", type=float, default=0.0)
+    p.add_argument("--entropy-learning-rate", type=float, default=1e-4)
     p.add_argument("--entropy-init-mult", type=float, default=0.1)
     p.add_argument("--entropy-decay-rate", type=float, default=1.0 / 2e4)
 
@@ -88,8 +88,8 @@ def main():
     p.add_argument("--critic-head-hidden", type=int, nargs="+", default=(256, 256))
     p.add_argument("--critic-ensemble-size", type=int, default=2)
 
-    p.add_argument("--window-length", type=int, default=50)
-    p.add_argument("--burn-in-length", type=int, default=0)
+    p.add_argument("--window-length", type=int, default=25)
+    p.add_argument("--burn-in-length", type=int, default=10)
 
     p.add_argument("--eval-every", type=int, default=1)
     p.add_argument("--num-eval-history-particles", type=int, default=1024)
