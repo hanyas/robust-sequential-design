@@ -74,11 +74,13 @@ def create_location_ssm():
         SSM
             Likelihood and prior bundled for inference-only use.
     """
+    from rsed.envs.types import Normalizer
     from rsed.envs.types import SSM
 
     return SSM(
         likelihood=LocationLikelihood(),
         prior=GaussianPrior(mean=_DEFAULT_PRIOR_MEAN, cov=_DEFAULT_PRIOR_COV),
+        normalizer=Normalizer(low=_OBSERVATION_LOW, high=_OBSERVATION_HIGH),
     )
 
 

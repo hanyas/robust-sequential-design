@@ -1,149 +1,33 @@
-"""Representation-independent core of risk-sensitive SAC on the BA-MDP: learner states, losses, and the fused update step."""
+"""Shared core of risk-sensitive SAC on the BA-MDP: learner states, risk transforms, the entropy dual, the Polyak update, and the proposal M-step."""
 
 from __future__ import annotations
-
-from functools import partial
-from typing import Any, Callable, NamedTuple, Protocol
 
 from flax import nnx
 import jax
 from jax import Array
-from jax import random
 import jax.numpy as jnp
 from jax.scipy.special import logsumexp
 import optax
 
-from rsed.buffer import ReplayBuffer
+from rsed.bamdp.types import CriticState
+from rsed.bamdp.types import EntropyMult
+from rsed.bamdp.types import EntropyState
+from rsed.bamdp.types import PolicyState
+from rsed.bamdp.types import ProposalState
 from rsed.critic import Critic
 from rsed.inference import LearnedIndependentKernel
 from rsed.inference import LearnedRandomWalkKernel
 from rsed.inference import TrainableKernel
 from rsed.inference import train_independent_parameter_proposal
 from rsed.inference import train_random_walk_parameter_proposal
+from rsed.policy import GaussPoolingPolicy
+from rsed.policy import GaussRecurrentPolicy
 from rsed.policy import Policy
+from rsed.policy import UniformPoolingPolicy
+from rsed.policy import UniformRecurrentPolicy
 from rsed.types import BeliefDynamics
 from rsed.types import Rollout
 from rsed.utils import batch_data
-
-
-class Representation(Protocol):
-    """Variant strategy: how nets consume the BA-MDP state.
-
-    One stateless singleton per state representation (belief / pooled /
-    recurrent), passed as a static argument. It adapts the generic
-    algorithm to the variant's network signatures and batch layout; the
-    rollout, losses, update step, and training loop are shared.
-    """
-
-    @staticmethod
-    def init_buffer(
-        dynamics: BeliefDynamics,
-        *,
-        num_time_steps: int,
-        capacity: int,
-        window_length: int,
-        burn_in_length: int,
-    ) -> ReplayBuffer: ...
-
-    @staticmethod
-    def init_carry(policy: Policy, num_sim_envs: int) -> Any: ...
-
-    @staticmethod
-    def act(
-        rng_key: Array,
-        policy: Policy,
-        carry: Any,
-        cache: Any,
-        belief: Any,
-        time_index: Array,
-        stochastic: bool,
-    ) -> tuple[Any, Array]: ...
-
-    @staticmethod
-    def encode_state(net: Any, batch: Any) -> Array: ...
-
-    @staticmethod
-    def encode_next_state(net: Any, batch: Any) -> Array: ...
-
-    @staticmethod
-    def sample(buffer: ReplayBuffer, state: Any, rng_key: Array, batch_size: int) -> Any: ...
-
-
-class EntropyMult(nnx.Module):
-    """Learnable scalar SAC entropy multiplier, log-parameterised."""
-
-    def __init__(self, init_value: float = 1.0):
-        self.log_value = nnx.Param(jnp.asarray(jnp.log(init_value), dtype=jnp.float32))
-
-    @property
-    def value(self) -> Array:
-        return jnp.exp(self.log_value.value)
-
-
-class PolicyState(NamedTuple):
-    """Policy learner state.
-
-    Fields:
-        module: Policy
-            Online policy, mutated in place.
-        optimizer: nnx.Optimizer
-            Adam optimizer over the policy's Params.
-    """
-
-    module: Policy
-    optimizer: nnx.Optimizer
-
-
-class CriticState(NamedTuple):
-    """Critic learner state.
-
-    Fields:
-        module: Critic
-            Online critic ensemble, mutated in place.
-        target: Critic
-            Polyak-averaged target ensemble.
-        optimizer: nnx.Optimizer
-            Adam optimizer over the online ensemble's Params.
-    """
-
-    module: Critic
-    target: Critic
-    optimizer: nnx.Optimizer
-
-
-class EntropyState(NamedTuple):
-    """Entropy-multiplier learner state (SAC v2 dual).
-
-    Fields:
-        module: EntropyMult
-            Log-parameterised multiplier, mutated in place.
-        optimizer: nnx.Optimizer | None
-            Dual optimizer; ``None`` keeps the multiplier fixed.
-        target: Array
-            Target design log-probability (scalar), decayed per epoch.
-    """
-
-    module: EntropyMult
-    optimizer: nnx.Optimizer | None
-    target: Array
-
-
-class ProposalState(NamedTuple):
-    """Trainable belief-kernel proposal learner state.
-
-    Fields:
-        module: nnx.Module
-            The learned proposal (``kernel.module``), mutated in place.
-        optimizer: nnx.Optimizer
-            Adam optimizer over the proposal's Params.
-        train_fn: Callable
-            The proposal M-step (random-walk or independent) matching the
-            kernel type.
-    """
-
-    module: nnx.Module
-    optimizer: nnx.Optimizer
-    train_fn: Callable
 
 
 def make_optimizer(
@@ -170,6 +54,30 @@ def make_optimizer(
     if max_gradient_norm is not None:
         tx = optax.chain(optax.clip_by_global_norm(max_gradient_norm), tx)
     return nnx.Optimizer(model, tx, wrt=nnx.Param)
+
+
+def make_warmup_policy(policy: Policy, design_dim: int) -> Policy:
+    """Uniform warm-start policy matched to the learnable policy's type.
+
+    Args:
+        policy: Policy
+            The learnable online policy; its concrete type selects the
+            matching paramless uniform sampler.
+        design_dim: int
+            Design dimensionality; the uniform range is the squashed
+            ``[-1, 1]^design_dim`` the learnable policy also emits.
+
+    Returns:
+        Policy
+            A paramless uniform policy usable by ``collect_rollout``.
+    """
+    low = -jnp.ones(design_dim)
+    high = jnp.ones(design_dim)
+    if isinstance(policy, GaussPoolingPolicy):
+        return UniformPoolingPolicy(low=low, high=high)
+    if isinstance(policy, GaussRecurrentPolicy):
+        return UniformRecurrentPolicy(low=low, high=high)
+    raise TypeError(f"no uniform warm-up policy for {type(policy).__name__}.")
 
 
 def init_policy_state(
@@ -201,6 +109,7 @@ def init_critic_state(
     critics: Critic,
     targets: Critic,
     learning_rate: float,
+    polyak_step: float,
     max_gradient_norm: float | None = None,
 ) -> CriticState:
     """Bundle the online critic ensemble with its Polyak twin and optimizer.
@@ -213,6 +122,8 @@ def init_critic_state(
             from ``critics``.
         learning_rate: float
             Adam learning rate.
+        polyak_step: float
+            The target ensemble's soft-update step.
         max_gradient_norm: float | None
             Global-norm clip shared with the other optimizers.
 
@@ -224,13 +135,14 @@ def init_critic_state(
         module=critics,
         target=targets,
         optimizer=make_optimizer(critics, learning_rate, max_gradient_norm),
+        polyak_step=polyak_step,
     )
 
 
 def init_entropy_state(
     init_value: float,
-    learning_rate: float | None,
     design_dim: int,
+    learning_rate: float | None,
     max_gradient_norm: float | None = None,
 ) -> EntropyState:
     """Build the SAC v2 entropy-multiplier state.
@@ -240,12 +152,12 @@ def init_entropy_state(
             Initial value of the entropy multiplier. With
             ``learning_rate=None`` this is also the fixed value used
             throughout training.
-        learning_rate: float | None
-            Adam learning rate for the dual update on the multiplier's
-            log value. ``None`` keeps the multiplier fixed.
         design_dim: int
             Design dimensionality; the entropy target is initialised to
             ``-design_dim``.
+        learning_rate: float | None
+            Adam learning rate for the dual update on the multiplier's
+            log value. ``None`` keeps the multiplier fixed.
         max_gradient_norm: float | None
             Global-norm clip shared with the other optimizers.
 
@@ -287,16 +199,9 @@ def init_proposal_state(
     kernel = getattr(dynamics, "kernel", None)
     if not isinstance(kernel, TrainableKernel):
         return None
-    if isinstance(kernel, LearnedRandomWalkKernel):
-        train_fn = train_random_walk_parameter_proposal
-    elif isinstance(kernel, LearnedIndependentKernel):
-        train_fn = train_independent_parameter_proposal
-    else:
-        raise ValueError(f"Unsupported trainable kernel: {type(kernel).__name__}")
     return ProposalState(
-        module=kernel.module,
+        kernel=kernel,
         optimizer=make_optimizer(kernel.module, learning_rate, max_gradient_norm),
-        train_fn=train_fn,
     )
 
 
@@ -338,177 +243,6 @@ def soft_value(Y: Array, risk_param: float) -> Array:
     return (logsumexp(risk_param * Y, axis=0) - jnp.log(M)) / risk_param
 
 
-def masked_mean(x: Array, mask: Array) -> Array:
-    """Masked mean with broadcasting over leading axes.
-
-    Args:
-        x: Array
-            Values to average. May carry additional leading axes beyond
-            ``mask``.
-        mask: Array
-            Binary mask matching the trailing axes of ``x``; all-ones
-            reduces to a plain mean.
-
-    Returns:
-        Array
-            Scalar masked mean.
-    """
-    mask_b = jnp.broadcast_to(
-        mask.reshape((1,) * (x.ndim - mask.ndim) + mask.shape),
-        x.shape,
-    )
-    denom = jnp.maximum(jnp.sum(mask_b), 1.0)
-    return jnp.sum(x * mask_b) / denom
-
-
-def td_targets(
-    rng_key: Array,
-    batch: Any,
-    policy: Policy,
-    targets: Critic,
-    representation: Representation,
-    *,
-    risk_param: float,
-    discount: float,
-    entropy_value: Array,
-    num_design_samples: int,
-) -> Array:
-    """Risk-sensitive TD values in ``T_eta``-space, per transition.
-
-    Args:
-        rng_key: Array
-            Random key for sampling next designs.
-        batch: Any
-            Sampled batch matching ``representation``.
-        policy: Policy
-            Current online policy. Used to sample next-state designs.
-        targets: Critic
-            Target critic ensemble providing the bootstrap Q-values.
-        representation: Representation
-            State-representation strategy.
-        risk_param: float
-            Risk parameter.
-        discount: float
-            Reward discount.
-        entropy_value: Array
-            SAC entropy coefficient (scalar).
-        num_design_samples: int
-            Number of design samples per state for the risk-sensitive
-            soft value estimate (M).
-
-    Returns:
-        Array
-            TD values in ``T_eta``-space, shaped like ``batch.reward``.
-    """
-    next_policy_hidden = representation.encode_next_state(policy, batch)
-    next_target_hidden = representation.encode_next_state(targets, batch)
-
-    next_design_dist, _ = policy.head.dist(next_policy_hidden)
-    sampled_next_designs, sampled_next_log_probs = next_design_dist.sample_and_log_prob(
-        seed=rng_key, sample_shape=(num_design_samples,)
-    )
-
-    q_values = targets.evaluate_batched(next_target_hidden, sampled_next_designs)
-    q_min = jnp.min(q_values, axis=0)
-
-    soft_q = q_min - entropy_value * sampled_next_log_probs
-    next_value = soft_value(soft_q, risk_param)
-
-    td_values = batch.reward + discount * batch.continuation * next_value
-    return exp_transform(td_values, risk_param)
-
-
-def critic_loss(
-    critics: Critic,
-    values: Array,
-    batch: Any,
-    representation: Representation,
-    risk_param: float,
-) -> tuple[Array, Array]:
-    """MSE in ``T_eta``-space between per-head Q and shared values.
-
-    Args:
-        critics: Critic
-            Online critic ensemble.
-        values: Array
-            Pre-computed TD values in ``T_eta``-space, shaped like
-            ``batch.reward``.
-        batch: Any
-            Sampled batch matching ``representation``.
-        representation: Representation
-            State-representation strategy.
-        risk_param: float
-            Risk parameter.
-
-    Returns:
-        tuple[Array, Array]
-            ``(loss, stop_gradient(hidden))``. The hidden states are
-            reused by the policy update to skip a second critic encode.
-    """
-    hidden = representation.encode_state(critics, batch)
-    q_values = critics.evaluate(hidden, batch.design)
-    squared_errors = (exp_transform(q_values, risk_param) - values[None]) ** 2
-    loss = masked_mean(squared_errors, batch.loss_mask)
-    return loss, jax.lax.stop_gradient(hidden)
-
-
-def policy_loss(
-    policy: Policy,
-    critics: Critic,
-    rng_key: Array,
-    batch: Any,
-    hidden: Array,
-    representation: Representation,
-    *,
-    risk_param: float,
-    entropy_value: Array,
-    num_design_samples: int,
-) -> tuple[Array, Array]:
-    """Risk-sensitive SAC policy loss, evaluated at fresh policy samples.
-
-    Args:
-        policy: Policy
-            Online policy whose parameters receive the gradient.
-        critics: Critic
-            Online critic ensemble (post-update; held constant via
-            ``argnums=0`` in the calling ``value_and_grad``).
-        rng_key: Array
-            Random key for design sampling.
-        batch: Any
-            Sampled batch matching ``representation``.
-        hidden: Array
-            Stop-gradient'd critic hidden states from the preceding
-            ``critic_loss`` forward.
-        representation: Representation
-            State-representation strategy.
-        risk_param: float
-            Risk parameter.
-        entropy_value: Array
-            SAC entropy coefficient (scalar).
-        num_design_samples: int
-            Number of design samples per state (M).
-
-    Returns:
-        tuple[Array, Array]
-            ``(loss, log_prob_mean)`` — scalar policy loss and the masked
-            mean log-probability of the sampled designs, used by the
-            entropy update.
-    """
-    policy_hidden = representation.encode_state(policy, batch)
-    design_dist, _ = policy.head.dist(policy_hidden)
-    sampled_designs, sampled_log_probs = design_dist.sample_and_log_prob(
-        seed=rng_key, sample_shape=(num_design_samples,)
-    )
-
-    q_values = critics.evaluate_batched(hidden, sampled_designs)
-    q_min = jnp.min(q_values, axis=0)
-
-    soft_q = q_min - entropy_value * sampled_log_probs
-    loss = -masked_mean(exp_transform(soft_q, risk_param), batch.loss_mask)
-    log_prob_mean = masked_mean(sampled_log_probs, batch.loss_mask)
-    return loss, log_prob_mean
-
-
 def entropy_loss(
     entropy_mult: EntropyMult,
     entropy_target: Array,
@@ -534,7 +268,7 @@ def entropy_loss(
 def update_target(
     targets: nnx.Module,
     critics: nnx.Module,
-    polyak_learning_rate: float,
+    polyak_step: float,
 ) -> None:
     """In-place Polyak averaging of the target critic.
 
@@ -543,134 +277,17 @@ def update_target(
             Target ensemble, mutated in place.
         critics: nnx.Module
             Online ensemble providing the new parameter values.
-        polyak_learning_rate: float
+        polyak_step: float
             Soft-update step.
     """
-    t_params = nnx.state(targets, nnx.Param)
-    o_params = nnx.state(critics, nnx.Param)
+    target_params = nnx.state(targets, nnx.Param)
+    critic_params = nnx.state(critics, nnx.Param)
     new_params = jax.tree.map(
-        lambda o, t: polyak_learning_rate * o + (1.0 - polyak_learning_rate) * t,
-        o_params,
-        t_params,
+        lambda x, y: polyak_step * x + (1.0 - polyak_step) * y,
+        critic_params,
+        target_params,
     )
     nnx.update(targets, new_params)
-
-
-@partial(
-    nnx.jit,
-    static_argnames=(
-        "representation",
-        "risk_param",
-        "discount",
-        "num_design_samples",
-        "polyak_learning_rate",
-    ),
-)
-def update_step(
-    rng_key: Array,
-    batch: Any,
-    policy_state: PolicyState,
-    critic_state: CriticState,
-    entropy_state: EntropyState,
-    representation: Representation,
-    *,
-    risk_param: float,
-    discount: float,
-    num_design_samples: int,
-    polyak_learning_rate: float,
-) -> dict[str, Array]:
-    """One fused SAC update: TD targets, critic, policy, entropy dual, Polyak.
-
-    Args:
-        rng_key: Array
-            Random key for design sampling.
-        batch: Any
-            Sampled batch matching ``representation``.
-        policy_state: PolicyState
-            Policy learner state, mutated in place.
-        critic_state: CriticState
-            Critic learner state, mutated in place.
-        entropy_state: EntropyState
-            Entropy learner state, mutated in place; the dual step is
-            skipped when its optimizer is ``None``.
-        representation: Representation
-            State-representation strategy.
-        risk_param: float
-            Risk parameter.
-        discount: float
-            Reward discount.
-        num_design_samples: int
-            Number of design samples per state (M).
-        polyak_learning_rate: float
-            Target-network soft-update step.
-
-    Returns:
-        dict[str, Array]
-            Scalar metrics keyed by learner section.
-    """
-    target_key, policy_key = random.split(rng_key)
-    entropy_value = entropy_state.module.value
-
-    values = td_targets(
-        rng_key=target_key,
-        batch=batch,
-        policy=policy_state.module,
-        targets=critic_state.target,
-        representation=representation,
-        risk_param=risk_param,
-        discount=discount,
-        entropy_value=entropy_value,
-        num_design_samples=num_design_samples,
-    )
-
-    def _critic_loss(critics):
-        return critic_loss(
-            critics,
-            values=values,
-            batch=batch,
-            representation=representation,
-            risk_param=risk_param,
-        )
-
-    (critic_loss_value, hidden), grads = nnx.value_and_grad(_critic_loss, has_aux=True)(critic_state.module)
-    critic_state.optimizer.update(critic_state.module, grads)
-
-    def _policy_loss(policy, critics):
-        return policy_loss(
-            policy,
-            critics,
-            rng_key=policy_key,
-            batch=batch,
-            hidden=hidden,
-            representation=representation,
-            risk_param=risk_param,
-            entropy_value=entropy_value,
-            num_design_samples=num_design_samples,
-        )
-
-    (policy_loss_value, log_prob), grads = nnx.value_and_grad(_policy_loss, argnums=0, has_aux=True)(
-        policy_state.module, critic_state.module
-    )
-    policy_state.optimizer.update(policy_state.module, grads)
-
-    metrics = {
-        "critic/loss": critic_loss_value,
-        "policy/loss": policy_loss_value,
-        "policy/log_prob": log_prob,
-        "entropy/value": entropy_value,
-    }
-
-    if entropy_state.optimizer is not None:
-
-        def _entropy_loss(module):
-            return entropy_loss(module, entropy_state.target, log_prob)
-
-        entropy_loss_value, grads = nnx.value_and_grad(_entropy_loss)(entropy_state.module)
-        entropy_state.optimizer.update(entropy_state.module, grads)
-        metrics["entropy/loss"] = entropy_loss_value
-
-    update_target(critic_state.target, critic_state.module, polyak_learning_rate)
-    return metrics
 
 
 def flatten_belief_rows(rollout: Rollout) -> tuple[Array, Array, Array, Array, Array]:
@@ -691,25 +308,30 @@ def flatten_belief_rows(rollout: Rollout) -> tuple[Array, Array, Array, Array, A
             ``(particles, weights, observations, designs, masks)`` with
             leading axis ``N * T``.
     """
-    beliefs = jax.tree.map(lambda leaf: leaf[:, 1:], rollout.beliefs)
-    num_envs, num_steps = rollout.designs.shape[0], rollout.designs.shape[1]
+    num_envs = rollout.designs.shape[0]
+    num_steps = rollout.designs.shape[1]
 
-    obs_b = jnp.broadcast_to(
+    all_observations = jnp.broadcast_to(
         rollout.observations[:, None],
         (num_envs, num_steps, *rollout.observations.shape[1:]),
     )
-    des_b = jnp.broadcast_to(
+    all_designs = jnp.broadcast_to(
         rollout.designs[:, None],
         (num_envs, num_steps, *rollout.designs.shape[1:]),
     )
-    prefix_length = jnp.arange(1, num_steps + 1)
-    prefix_mask = (jnp.arange(num_steps)[None, :] < prefix_length[:, None]).astype(rollout.designs.dtype)
-    masks = jnp.broadcast_to(prefix_mask[None], (num_envs, num_steps, num_steps))
 
-    def flat(x: Array) -> Array:
-        return x.reshape((num_envs * num_steps, *x.shape[2:]))
+    flat_size = num_envs * num_steps
+    flat_obs = all_observations.reshape(flat_size, num_steps + 1, -1)
+    flat_designs = all_designs.reshape(flat_size, num_steps, -1)
+    time_indices = jnp.arange(1, num_steps + 1, dtype=jnp.int32)
+    flat_time = jnp.tile(time_indices, num_envs)
+    masks = (jnp.arange(num_steps) < flat_time[..., None]).astype(flat_designs.dtype)
 
-    return flat(beliefs.particles), flat(beliefs.weights), flat(obs_b), flat(des_b), flat(masks)
+    flat_beliefs = jax.tree.map(
+        lambda x: x[:, 1:].reshape(flat_size, *x.shape[2:]),
+        rollout.beliefs,
+    )
+    return flat_beliefs.particles, flat_beliefs.weights, flat_obs, flat_designs, masks
 
 
 def update_proposal(
@@ -735,11 +357,19 @@ def update_proposal(
         Array
             Per-mini-batch proposal losses, shape ``(num_batches,)``.
     """
+    kernel = proposal_state.kernel
+    if isinstance(kernel, LearnedRandomWalkKernel):
+        proposal_train_fn = train_random_walk_parameter_proposal
+    elif isinstance(kernel, LearnedIndependentKernel):
+        proposal_train_fn = train_independent_parameter_proposal
+    else:
+        raise ValueError(f"Unsupported trainable kernel: {type(kernel).__name__}")
+
     particles, weights, observations, designs, masks = flatten_belief_rows(rollout)
     losses = []
     for batch_idx in batch_data(rng_key, weights.shape[0], batch_size):
-        loss, _ = proposal_state.train_fn(
-            proposal=proposal_state.module,
+        loss, _ = proposal_train_fn(
+            proposal=kernel.module,
             optimizer=proposal_state.optimizer,
             particles=particles[batch_idx],
             weights=weights[batch_idx],

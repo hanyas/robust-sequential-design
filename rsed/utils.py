@@ -51,6 +51,44 @@ def tree_take(tree: Any, indices: Array) -> Any:
     )
 
 
+def tree_buffer(initial: T, num_slots: int) -> T:
+    """Allocate batch-major time buffers seeded with the slot-0 entry.
+
+    Args:
+        initial: T
+            Pytree of batch-leading entries, written at slot ``0``.
+        num_slots: int
+            Number of time slots to allocate.
+
+    Returns:
+        T
+            Pytree with leaves of shape ``(batch, num_slots, ...)``,
+            zero everywhere except slot ``0``.
+    """
+    return jax.tree.map(
+        lambda leaf: jnp.zeros((leaf.shape[0], num_slots, *leaf.shape[1:]), leaf.dtype).at[:, 0].set(leaf),
+        initial,
+    )
+
+
+def tree_write(buffers: T, time_index: Array | int, values: T) -> T:
+    """Write batch-leading entries into batch-major time buffers at one slot.
+
+    Args:
+        buffers: T
+            Pytree with leaves of shape ``(batch, num_slots, ...)``.
+        time_index: Array | int
+            Slot receiving the entries.
+        values: T
+            Pytree of ``(batch, ...)`` entries to write.
+
+    Returns:
+        T
+            Buffers with slot ``time_index`` replaced.
+    """
+    return jax.tree.map(lambda buf, val: buf.at[:, time_index].set(val), buffers, values)
+
+
 def prepend_tree(initial: T, history: T) -> T:
     """Prepend a single element to every leaf of a time-major pytree.
 

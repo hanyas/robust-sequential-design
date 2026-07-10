@@ -2,10 +2,9 @@ from rsed.arch import MomentsEncoder
 from rsed.arch import PoolingEncoder
 from rsed.arch import RecurrentEncoder
 from rsed.arch import SetEncoder
-from rsed.buffer import BeliefStepBatch
-from rsed.buffer import EpisodeBatch
+from rsed.buffer import WindowBatch
 from rsed.buffer import ReplayBuffer
-from rsed.buffer import StepBatch
+from rsed.buffer import TransitionBatch
 from rsed.critic import CriticHead
 from rsed.critic import PoolingCriticEnsemble
 from rsed.critic import RecurrentCriticEnsemble
@@ -103,10 +102,9 @@ __all__ = [
     "Cache",
     "CartpoleLikelihood",
     "Dynamics",
-    "EpisodeBatch",
-    "BeliefStepBatch",
+    "WindowBatch",
     "ReplayBuffer",
-    "StepBatch",
+    "TransitionBatch",
     "Rollout",
     "GaussDecoder",
     "KalmanBelief",

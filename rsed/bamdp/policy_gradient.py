@@ -126,9 +126,9 @@ def flatten_kernel_rows(
     num_steps = designs.shape[0] - 1
     num_particles = designs.shape[1]
 
+    init_design_cache = jnp.zeros((num_particles, num_steps, designs.shape[-1]))
     init_obs_cache = jnp.zeros((num_particles, num_steps + 1, observations.shape[-1]))
     init_obs_cache = init_obs_cache.at[:, 0].set(observations[0])
-    init_design_cache = jnp.zeros((num_particles, num_steps, designs.shape[-1]))
 
     def replay(carry, args):
         obs_cache, design_cache = carry

@@ -37,6 +37,7 @@ class SSM(NamedTuple):
 
     likelihood: Likelihood
     prior: Prior
+    normalizer: Normalizer | None = None
 
     @property
     def obs_dim(self) -> int:
