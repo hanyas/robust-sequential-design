@@ -116,7 +116,7 @@ def main():
             num_time_steps=args.num_time_steps,
             num_particles=args.num_eval_rollouts,
             ess_threshold=0.0,
-            stochastic=False,
+            stochastic=True,
         )
         returns = jnp.sum(history.rewards, axis=0)
         base_entropy = policy.entropy()

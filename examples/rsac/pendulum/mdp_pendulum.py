@@ -159,7 +159,7 @@ def main():
             reward_fn=mdp.reward_fn,
             num_time_steps=args.num_time_steps,
             num_sim_envs=args.num_eval_episodes,
-            stochastic=False,
+            stochastic=True,
         )
         returns = results["rewards"].sum(axis=1)
         N = returns.shape[0]

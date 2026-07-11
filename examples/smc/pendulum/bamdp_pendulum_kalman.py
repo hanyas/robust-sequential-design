@@ -90,10 +90,11 @@ def main():
             reward_fn=env.reward_fn,
             alpha=args.alpha,
             slew_rate=0.0,
+            entropy_mult=0.0,
             num_time_steps=args.num_time_steps,
             num_particles=args.num_eval_history_particles,
             ess_threshold=0.0,
-            stochastic=False,
+            stochastic=True,
         )
         risk_param = (args.alpha - 1.0) / args.alpha
         J_alpha = log_evidence / risk_param
