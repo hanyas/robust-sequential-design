@@ -75,9 +75,7 @@ def resample_smc_belief(
             Resampled belief with uniform weights, or unchanged belief.
     """
     num_particles = belief.particles.shape[0]
-    should_resample = (
-        effective_sample_size(belief.log_weights) < ess_threshold * num_particles
-    )
+    should_resample = effective_sample_size(belief.log_weights) < ess_threshold * num_particles
 
     def do_resample(current: SMCBelief) -> SMCBelief:
         indices = resample_fn(rng_key, current.weights)
@@ -127,9 +125,7 @@ def update_smc_belief(
         SMCBelief
             Updated belief with reweighted particles.
     """
-    _log_prob_fn = lambda theta: likelihood.log_prob(
-        next_observation, theta, observation, design
-    )
+    _log_prob_fn = lambda theta: likelihood.log_prob(next_observation, theta, observation, design)
     log_likelihoods = jax.vmap(_log_prob_fn)(belief.particles)
 
     raw_log_weights = belief.log_weights + alpha * log_likelihoods

@@ -107,9 +107,7 @@ def run_ibis(
         def false_fn(current: SMCBelief) -> tuple[SMCBelief, Array]:
             return current, jnp.nan
 
-        belief, move_acceptance = jax.lax.cond(
-            pred=should_move, true_fun=true_fn, false_fun=false_fn, operand=belief
-        )
+        belief, move_acceptance = jax.lax.cond(pred=should_move, true_fun=true_fn, false_fun=false_fn, operand=belief)
         info = BeliefInfo(
             ess=ess,
             resampled=should_move,

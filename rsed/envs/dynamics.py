@@ -18,12 +18,12 @@ from rsed.inference.kalman import initialize_kalman_belief
 from rsed.inference.kalman import nominal_kalman_belief
 from rsed.inference.kalman import update_kalman_belief
 from rsed.inference.tilting import nominal_log_weights_from_alpha
+from rsed.inference.types import Kernel
 from rsed.inference.weights import effective_sample_size
 from rsed.inference.weights import systematic_resampling
 from rsed.types import BeliefInfo
 from rsed.types import GaussianLikelihood
 from rsed.types import KalmanBelief
-from rsed.inference.types import Kernel
 from rsed.types import Likelihood
 from rsed.types import Prior
 from rsed.types import SMCBelief
@@ -46,12 +46,8 @@ class ParametricDynamics(NamedTuple):
     def sample(self, rng_key: Array, observation: Array, design: Array) -> Array:
         return self.likelihood.sample(rng_key, self.theta, observation, design)
 
-    def log_prob(
-        self, next_observation: Array, observation: Array, design: Array
-    ) -> Array:
-        return self.likelihood.log_prob(
-            next_observation, self.theta, observation, design
-        )
+    def log_prob(self, next_observation: Array, observation: Array, design: Array) -> Array:
+        return self.likelihood.log_prob(next_observation, self.theta, observation, design)
 
 
 def _smc_flatten(x):
@@ -121,9 +117,7 @@ class SMCBeliefDynamics(NamedTuple):
         theta_key, obs_key = random.split(rng_key)
         _, nominal_weights = nominal_log_weights_from_alpha(belief, alpha)
         idx = random.choice(theta_key, num_particles, p=nominal_weights)
-        return self.likelihood.sample(
-            obs_key, belief.particles[idx], observation, design
-        )
+        return self.likelihood.sample(obs_key, belief.particles[idx], observation, design)
 
     def log_prob(
         self,
@@ -133,9 +127,7 @@ class SMCBeliefDynamics(NamedTuple):
         observation: Array,
         design: Array,
     ) -> Array:
-        return self._log_prob_vmapped(
-            next_observation, alpha, belief, observation, design
-        )
+        return self._log_prob_vmapped(next_observation, alpha, belief, observation, design)
 
     @partial(jax.vmap, in_axes=(None, 0, None, 0, 0, 0))
     def _log_prob_vmapped(
@@ -164,9 +156,7 @@ class SMCBeliefDynamics(NamedTuple):
         designs: Array,
         time_index: int,
     ) -> tuple[SMCBelief, BeliefInfo]:
-        return self._update_belief_vmapped(
-            rng_key, alpha, belief, observations, designs, time_index
-        )
+        return self._update_belief_vmapped(rng_key, alpha, belief, observations, designs, time_index)
 
     @partial(jax.vmap, in_axes=(None, 0, None, 0, 0, 0, None))
     def _update_belief_vmapped(
@@ -218,9 +208,7 @@ class SMCBeliefDynamics(NamedTuple):
         def no_move(current: SMCBelief) -> tuple[SMCBelief, Array]:
             return current, jnp.nan
 
-        next_belief, move_acceptance = jax.lax.cond(
-            should_move, do_move, no_move, belief
-        )
+        next_belief, move_acceptance = jax.lax.cond(should_move, do_move, no_move, belief)
         info = BeliefInfo(
             ess=ess,
             resampled=should_move,
@@ -271,9 +259,7 @@ class KalmanBeliefDynamics(NamedTuple):
         designs: Array,
         time_index: int,
     ) -> tuple[KalmanBelief, BeliefInfo]:
-        return self._update_belief_vmapped(
-            rng_key, alpha, belief, observations, designs, time_index
-        )
+        return self._update_belief_vmapped(rng_key, alpha, belief, observations, designs, time_index)
 
     @partial(jax.vmap, in_axes=(None, 0, None, 0, 0, 0, None))
     def _update_belief_vmapped(
@@ -335,9 +321,7 @@ class KalmanBeliefDynamics(NamedTuple):
         observation: Array,
         design: Array,
     ) -> Array:
-        return self._log_prob_vmapped(
-            next_observation, alpha, belief, observation, design
-        )
+        return self._log_prob_vmapped(next_observation, alpha, belief, observation, design)
 
     @partial(jax.vmap, in_axes=(None, 0, None, 0, 0, 0))
     def _log_prob_vmapped(
@@ -352,11 +336,9 @@ class KalmanBeliefDynamics(NamedTuple):
         H, h, R = self.likelihood.statistics(observation, design)
         pred_mean = H @ nominal.mean + h
         pred_cov = R + H @ nominal.cov @ H.T
-        return distrax.MultivariateNormalFullCovariance(
-            loc=pred_mean, covariance_matrix=pred_cov
-        ).log_prob(next_observation)
+        return distrax.MultivariateNormalFullCovariance(loc=pred_mean, covariance_matrix=pred_cov).log_prob(
+            next_observation
+        )
 
 
-jax.tree_util.register_pytree_node(
-    KalmanBeliefDynamics, _kalman_flatten, _kalman_unflatten
-)
+jax.tree_util.register_pytree_node(KalmanBeliefDynamics, _kalman_flatten, _kalman_unflatten)

@@ -23,9 +23,7 @@ class _FlatLikelihood(NamedTuple):
     design_dim: int = 1
     param_dim: int = 1
 
-    def log_prob(
-        self, next_observation: Array, theta: Array, observation: Array, design: Array
-    ) -> Array:
+    def log_prob(self, next_observation: Array, theta: Array, observation: Array, design: Array) -> Array:
         return jnp.asarray(0.0)
 
 

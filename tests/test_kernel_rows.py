@@ -15,8 +15,8 @@ from rsed.inference import create_random_walk_kernel
 from rsed.inference import log_path_likelihood
 from rsed.inference import make_cov_proposal
 from rsed.policy import GaussDecoder
-from rsed.policy import RecurrentEncoder
 from rsed.policy import GaussRecurrentPolicy
+from rsed.policy import RecurrentEncoder
 from rsed.policy import Tanh
 
 
@@ -82,9 +82,9 @@ def test_kernel_rows_match_belief_cumulative_loglik() -> None:
             time_index=time_index,
         )
 
-    recomputed = jax.vmap(
-        lambda th, o, d, t: jax.vmap(lambda x: row_loglik(x, o, d, t))(th)
-    )(particles, observations, designs, flat_time)
+    recomputed = jax.vmap(lambda th, o, d, t: jax.vmap(lambda x: row_loglik(x, o, d, t))(th))(
+        particles, observations, designs, flat_time
+    )
 
     flat_cumulative_loglik = beliefs.cumulative_loglik[1:].reshape(flat_size, num_belief_particles)
     assert jnp.allclose(recomputed, flat_cumulative_loglik, atol=1e-3), (

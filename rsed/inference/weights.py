@@ -35,9 +35,7 @@ def effective_sample_size(log_weights: Array) -> Array:
         Array
             ESS in [1, M], shape (...).
     """
-    weights = jnp.exp(
-        log_weights - jax.nn.logsumexp(log_weights, axis=-1, keepdims=True)
-    )
+    weights = jnp.exp(log_weights - jax.nn.logsumexp(log_weights, axis=-1, keepdims=True))
     return 1.0 / jnp.sum(jnp.square(weights), axis=-1)
 
 

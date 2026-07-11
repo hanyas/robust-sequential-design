@@ -128,9 +128,7 @@ def smc_step(
 
     # --- propagate dynamics ---
     dyn_keys = random.split(rng_key, num_particles)
-    next_observations = dynamics.sample(
-        rng_key=dyn_keys, observation=particles.observations, design=designs
-    )
+    next_observations = dynamics.sample(rng_key=dyn_keys, observation=particles.observations, design=designs)
 
     # --- reward and weight update ---
     rewards = reward_fn(observation=particles.observations, design=designs)
