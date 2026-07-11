@@ -148,7 +148,7 @@ def main():
             proposal_fn=make_cov_proposal(scale=args.custom_rwmh_scale),
             num_moves=args.num_mcmc_moves,
         ),
-        num_particles=args.num_belief_particles,
+        num_particles=args.num_eval_belief_particles,
         ess_threshold=args.ess_threshold,
     )
 
