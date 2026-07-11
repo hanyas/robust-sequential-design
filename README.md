@@ -1,12 +1,19 @@
 # Robust Sequential Experimental Design
 
-JAX implementation of robust sequential Bayesian experimental design using nested SMC and Sibson's $\alpha$-mutual information. Written by [Hany Abdulsamad](https://github.com/hanyas).
+JAX implementation of robust sequential Bayesian experimental design. The objective is a robust, Sibson $\alpha$-mutual-information design criterion; policies are trained by two interchangeable routes:
 
-The method builds on [Inside-Out SMC$^2$](https://github.com/Sahel13/InsideOutSMC.jl) and extends it with a robust ($\alpha$-divergence) design objective and policy gradient optimization via score climbing.
+- **Score climbing policy gradient** — nested SMC, following [Inside-Out SMC$^2$](https://github.com/Sahel13/InsideOutSMC.jl), with the robust objective and policy-gradient optimization.
+- **Risk-sensitive soft actor-critic (RSAC)** — an off-policy alternative over the same BA-MDP / MDP formulations.
+
+Both share the same environment models and SMC/IBIS inference, and run over four interchangeable state representations:
+
+- **belief** — an SMC particle posterior over the latent parameters.
+- **pooling** — a permutation-invariant deep set over the history.
+- **recurrent** — an R2D2-style GRU over the history.
 
 ## Installation
 
-Install [JAX](https://github.com/jax-ml/jax?tab=readme-ov-file#installation) for the available hardware. Then run
+Install [JAX](https://github.com/jax-ml/jax?tab=readme-ov-file#installation) for the available hardware, then run
 
 ```bash
 $ pip install -e .
@@ -14,13 +21,12 @@ $ pip install -e .
 
 ## Examples
 
-See `examples/` for demonstrations, organised by algorithm and model:
+See `examples/`, organised by algorithm and model:
 
-- `examples/smc/` — score climbing via nested SMC on the pendulum, location-finding, and cartpole BA-MDPs, one script per state representation (`belief` / `pooled` / `recurrent`).
-- `examples/rsac/` — risk-sensitive soft actor-critic on the same models, same naming scheme.
-- `examples/mcmc/` — standalone IBIS runs with RWMH / MALA rejuvenation kernels.
+- `examples/smc/` — score climbing via nested SMC on the pendulum, location-finding, and cartpole models.
+- `examples/rsac/` — risk-sensitive soft actor-critic on the same models and naming scheme.
 
-For instance, to train a design policy on the pendulum BA-MDP:
+For instance, to train a design policy on the pendulum BA-MDP with score climbing:
 
 ```bash
 python examples/smc/pendulum/bamdp_pendulum_recurrent.py
@@ -29,5 +35,5 @@ python examples/smc/pendulum/bamdp_pendulum_recurrent.py
 or with the actor-critic on the location-finding BA-MDP:
 
 ```bash
-python examples/rsac/location/bamdp_location_pooled.py
+python examples/rsac/location/bamdp_location_pooling.py
 ```
