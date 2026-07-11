@@ -1,4 +1,4 @@
-"""Policy-gradient belief-conditioned policy for the pendulum BA-MDP."""
+"""Policy-gradient belief-conditioned policy for the linear BA-MDP."""
 
 import argparse
 
@@ -10,8 +10,8 @@ import matplotlib.pyplot as plt
 
 from robayesed.bamdp import policy_gradient
 from robayesed.bamdp import smc_for_bamdp
-from robayesed.envs import create_pendulum_bamdp
-from robayesed.envs import create_pendulum_ssm
+from robayesed.envs import create_linear_bamdp
+from robayesed.envs import create_linear_ssm
 from robayesed.inference import FlowProposalHead
 from robayesed.inference import PoolingEncoder
 from robayesed.inference import PoolingProposal
@@ -84,7 +84,7 @@ def main():
     args = p.parse_args()
 
     # enable_compilation_cache()
-    ssm = create_pendulum_ssm()
+    ssm = create_linear_ssm()
     rngs = nnx.Rngs(args.seed)
     rng_key = random.PRNGKey(args.seed)
 
@@ -126,13 +126,13 @@ def main():
             proposal=proposal,
             num_moves=args.num_mcmc_moves,
         )
-    env = create_pendulum_bamdp(
+    env = create_linear_bamdp(
         kernel=kernel,
         num_particles=args.num_belief_particles,
         ess_threshold=args.ess_threshold,
     )
 
-    clone = create_pendulum_bamdp(
+    clone = create_linear_bamdp(
         kernel=create_random_walk_kernel(
             proposal_fn=make_cov_proposal(scale=args.custom_rwmh_scale),
             num_moves=args.num_mcmc_moves,

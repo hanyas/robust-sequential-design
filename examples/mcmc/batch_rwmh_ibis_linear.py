@@ -1,4 +1,4 @@
-"""Batched IBIS (RWMH kernel) on the pendulum model."""
+"""Batched IBIS (RWMH kernel) on the linear model."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from jax import Array
 from jax import random
 import jax.numpy as jnp
 
-from robayesed.envs import create_pendulum_ssm
+from robayesed.envs import create_linear_ssm
 from robayesed.inference import effective_sample_size
 from robayesed.inference import initialize_smc_belief
 from robayesed.inference import make_cov_proposal
@@ -143,7 +143,7 @@ batch_run_ibis = jax.vmap(
 if __name__ == "__main__":
     batch_size = 16
 
-    ssm = create_pendulum_ssm()
+    ssm = create_linear_ssm()
     prior = ssm.prior
     likelihood = ssm.likelihood
     init_obs = likelihood.init(random.PRNGKey(0))

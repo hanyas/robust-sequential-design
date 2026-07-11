@@ -36,7 +36,7 @@ from jax.scipy.special import logsumexp
 
 from robayesed.bamdp import execute_policy
 from robayesed.bamdp import smc_for_bamdp
-from robayesed.envs import create_pendulum_kalman_bamdp
+from robayesed.envs import create_linear_kalman_bamdp
 from robayesed.policy import GaussRecurrentPolicy
 from robayesed.policy import MultiHeadGaussDecoder
 from robayesed.policy import RecurrentEncoder
@@ -79,7 +79,7 @@ def _jalpha_from_returns(returns: Array, risk_param: float) -> Array:
 
 def test_smc_log_evidence_matches_return_logsumexp() -> None:
     """On its own trajectories, ``log_evidence / risk_param`` equals the old formula."""
-    env = create_pendulum_kalman_bamdp()
+    env = create_linear_kalman_bamdp()
     policy = _build_policy(env)
     num_time_steps, num_particles = 12, 512
 
@@ -118,7 +118,7 @@ def test_entropy_term_breaks_the_identity() -> None:
     log-weight increment, so ``log_evidence`` stops being a function of the
     rewards alone.
     """
-    env = create_pendulum_kalman_bamdp()
+    env = create_linear_kalman_bamdp()
     policy = _build_policy(env)
     num_time_steps, num_particles = 12, 512
 
@@ -143,7 +143,7 @@ def test_entropy_term_breaks_the_identity() -> None:
 
 def test_execute_policy_and_smc_agree_on_jalpha() -> None:
     """The two full pipelines estimate the same J_alpha up to Monte-Carlo noise."""
-    env = create_pendulum_kalman_bamdp()
+    env = create_linear_kalman_bamdp()
     policy = _build_policy(env)
     num_time_steps, num_particles = 10, 4096
     num_seeds = 6

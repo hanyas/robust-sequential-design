@@ -8,7 +8,7 @@ from jax import random
 import jax.numpy as jnp
 import pytest
 
-from robayesed.envs import create_pendulum_ssm
+from robayesed.envs import create_linear_ssm
 from robayesed.envs.types import SSM
 from robayesed.inference import create_independent_kernel
 from robayesed.inference import effective_sample_size
@@ -152,7 +152,7 @@ def _run_ibis(
 def test_independent_kernel_matches_kalman_posterior(alpha: float) -> None:
     num_time_steps = 10
 
-    ssm = create_pendulum_ssm()
+    ssm = create_linear_ssm()
     policy = UniformRecurrentPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),

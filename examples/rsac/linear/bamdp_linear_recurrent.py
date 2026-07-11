@@ -1,4 +1,4 @@
-"""Policy-gradient deep-set (pooling) history policy for the pendulum BA-MDP."""
+"""Risk-sensitive soft actor-critic with a recurrent history encoder on the linear BA-MDP."""
 
 import argparse
 
@@ -6,12 +6,13 @@ from distrax import Block
 from flax import nnx
 from jax import random
 import jax.numpy as jnp
-import matplotlib.pyplot as plt
 
-from robayesed.bamdp import policy_gradient
+from robayesed.bamdp import actor_critic
 from robayesed.bamdp import smc_for_bamdp
-from robayesed.envs import create_pendulum_bamdp
-from robayesed.envs import create_pendulum_ssm
+from robayesed.critic import CriticHead
+from robayesed.critic import create_recurrent_critic_ensemble
+from robayesed.envs import create_linear_bamdp
+from robayesed.envs import create_linear_ssm
 from robayesed.inference import FlowProposalHead
 from robayesed.inference import PoolingEncoder
 from robayesed.inference import PoolingProposal
@@ -20,34 +21,28 @@ from robayesed.inference import create_learned_independent_kernel
 from robayesed.inference import create_learned_random_walk_kernel
 from robayesed.inference import create_random_walk_kernel
 from robayesed.inference import make_cov_proposal
-from robayesed.policy import GaussPoolingPolicy
+from robayesed.policy import MLP
+from robayesed.policy import GaussRecurrentPolicy
 from robayesed.policy import MultiHeadGaussDecoder
+from robayesed.policy import RecurrentEncoder
 from robayesed.policy import Tanh
-from robayesed.utils import enable_compilation_cache
-
-# jax.config.update("jax_enable_x64", True)
+from robayesed.utils import format_metrics
 
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--seed", type=int, default=42)
 
+    p.add_argument("--num-sim-envs", type=int, default=64)
     p.add_argument("--num-time-steps", type=int, default=50)
-    p.add_argument("--num-history-particles", type=int, default=256)
     p.add_argument("--num-belief-particles", type=int, default=128)
 
     p.add_argument("--alpha", type=float, default=1.65)
-    p.add_argument("--slew-rate", type=float, default=0.01)
+    p.add_argument("--discount", type=float, default=0.99)
 
-    p.add_argument("--ess-threshold", type=float, default=0.75)
+    p.add_argument("--custom-rwmh-scale", type=float, default=1.25)
     p.add_argument("--num-mcmc-moves", type=int, default=3)
-
-    p.add_argument("--policy-encoder-hidden", type=int, nargs="+", default=(256, 256))
-    p.add_argument("--policy-encoder-pooling", type=int, default=64)
-    p.add_argument("--policy-head-hidden", type=int, nargs="+", default=(256, 256))
-    p.add_argument("--policy-init-log-std", type=float, default=0.0)
-    p.add_argument("--policy-min-log-std", type=float, default=-5.0)
-    p.add_argument("--policy-max-log-std", type=float, default=2.0)
+    p.add_argument("--ess-threshold", type=float, default=0.75)
 
     p.add_argument(
         "--proposal-type",
@@ -55,8 +50,6 @@ def main():
         default="learned-imh",
         choices=("custom-rwmh", "learned-rwmh", "learned-imh"),
     )
-    p.add_argument("--custom-rwmh-scale", type=float, default=1.25)
-
     p.add_argument("--proposal-encoder-hidden", type=int, nargs="+", default=(128, 128))
     p.add_argument("--proposal-encoder-pooling", type=int, default=64)
     p.add_argument("--proposal-context-hidden", type=int, nargs="+", default=(128,))
@@ -65,24 +58,47 @@ def main():
     p.add_argument("--proposal-flow-init-log-scale", type=float, default=0.0)
     p.add_argument("--proposal-flow-log-scale-clip", type=float, default=3.0)
 
-    p.add_argument("--num-epochs", type=int, default=100)
+    p.add_argument("--num-learning-epochs", type=int, default=1000)
+    p.add_argument("--num-shared-updates", type=int, default=64)
+    p.add_argument("--shared-batch-size", type=int, default=32)
+    p.add_argument("--proposal-batch-size", type=int, default=64)
+    p.add_argument("--max-buffer-size", type=int, default=1_000_000)
+    p.add_argument("--min-buffer-size", type=int, default=5_000)
+    p.add_argument("--num-design-samples", type=int, default=16)
     p.add_argument("--max-gradient-norm", type=float, default=10.0)
 
-    p.add_argument("--policy-batch-size", type=int, default=64)
-    p.add_argument("--policy-learning-rate", type=float, default=1e-3)
+    p.add_argument("--policy-learning-rate", type=float, default=1e-4)
+    p.add_argument("--critic-learning-rate", type=float, default=3e-4)
+    p.add_argument("--polyak-learning-rate", type=float, default=0.005)
     p.add_argument("--proposal-learning-rate", type=float, default=1e-4)
-    p.add_argument("--proposal-batch-size", type=int, default=64)
 
+    p.add_argument("--entropy-learning-rate", type=float, default=1e-4)
+    p.add_argument("--entropy-init-mult", type=float, default=0.1)
+    p.add_argument("--entropy-decay-rate", type=float, default=1.0 / 2e4)
+
+    p.add_argument("--policy-encoder-hidden", type=int, nargs="+", default=(256, 256))
+    p.add_argument("--policy-encoder-cells", type=int, nargs="+", default=(64, 64))
+    p.add_argument("--policy-head-hidden", type=int, nargs="+", default=(256, 256))
+    p.add_argument("--policy-init-log-std", type=float, default=0.0)
+    p.add_argument("--policy-min-log-std", type=float, default=-5.0)
+    p.add_argument("--policy-max-log-std", type=float, default=2.0)
+
+    p.add_argument("--critic-encoder-hidden", type=int, nargs="+", default=(256, 256))
+    p.add_argument("--critic-encoder-cells", type=int, nargs="+", default=(64, 64))
+    p.add_argument("--critic-head-hidden", type=int, nargs="+", default=(256, 256))
+    p.add_argument("--critic-ensemble-size", type=int, default=2)
+
+    p.add_argument("--window-length", type=int, default=25)
+    p.add_argument("--burn-in-length", type=int, default=10)
+
+    p.add_argument("--eval-every", type=int, default=1)
     p.add_argument("--num-eval-history-particles", type=int, default=1024)
     p.add_argument("--num-eval-belief-particles", type=int, default=1024)
-    p.add_argument("--no-plot", action="store_true")
 
     args = p.parse_args()
 
-    # enable_compilation_cache()
-    ssm = create_pendulum_ssm()
+    ssm = create_linear_ssm()
     rngs = nnx.Rngs(args.seed)
-    rng_key = random.PRNGKey(args.seed)
 
     if args.proposal_type == "custom-rwmh":
         kernel = create_random_walk_kernel(
@@ -96,7 +112,7 @@ def main():
         else:
             proposal_loc = jnp.zeros(ssm.param_dim)
             create_kernel = create_learned_random_walk_kernel
-        encoder = PoolingEncoder(
+        proposal_encoder = PoolingEncoder(
             tokenizer=TransitionTokenizer(
                 obs_dim=ssm.obs_dim,
                 design_dim=ssm.design_dim,
@@ -106,8 +122,8 @@ def main():
             pooling_dim=args.proposal_encoder_pooling,
             rngs=rngs,
         )
-        head = FlowProposalHead(
-            in_dim=encoder.dim,
+        proposal_head = FlowProposalHead(
+            in_dim=proposal_encoder.dim,
             hidden_dim=args.proposal_context_hidden,
             param_dim=ssm.param_dim,
             loc=proposal_loc,
@@ -118,18 +134,19 @@ def main():
             log_scale_clip=args.proposal_flow_log_scale_clip,
             rngs=rngs,
         )
-        proposal = PoolingProposal(encoder=encoder, head=head)
+        proposal = PoolingProposal(encoder=proposal_encoder, head=proposal_head)
         kernel = create_kernel(
             proposal=proposal,
             num_moves=args.num_mcmc_moves,
         )
-    env = create_pendulum_bamdp(
+
+    env = create_linear_bamdp(
         kernel=kernel,
         num_particles=args.num_belief_particles,
         ess_threshold=args.ess_threshold,
     )
 
-    clone = create_pendulum_bamdp(
+    clone = create_linear_bamdp(
         kernel=create_random_walk_kernel(
             proposal_fn=make_cov_proposal(scale=args.custom_rwmh_scale),
             num_moves=args.num_mcmc_moves,
@@ -138,18 +155,34 @@ def main():
         ess_threshold=args.ess_threshold,
     )
 
-    encoder = PoolingEncoder(
-        tokenizer=TransitionTokenizer(
+    def make_critic_encoder(rngs):
+        return RecurrentEncoder(
             obs_dim=env.obs_dim,
             design_dim=env.design_dim,
-            normalizer=env.normalizer,
-        ),
+            hidden_dim=args.critic_encoder_hidden,
+            cell_dim=args.critic_encoder_cells,
+            rngs=rngs,
+        )
+
+    def make_critic_head(rngs):
+        return CriticHead(
+            decoder=MLP(
+                input_dim=args.critic_encoder_cells[-1] + env.design_dim,
+                hidden_dim=args.critic_head_hidden,
+                output_dim=1,
+                rngs=rngs,
+            )
+        )
+
+    encoder = RecurrentEncoder(
+        obs_dim=env.obs_dim,
+        design_dim=env.design_dim,
         hidden_dim=args.policy_encoder_hidden,
-        pooling_dim=args.policy_encoder_pooling,
+        cell_dim=args.policy_encoder_cells,
         rngs=rngs,
     )
     decoder = MultiHeadGaussDecoder(
-        input_dim=args.policy_encoder_pooling + env.obs_dim + env.design_dim,
+        input_dim=args.policy_encoder_cells[-1],
         hidden_dim=args.policy_head_hidden,
         output_dim=env.design_dim,
         init_log_std=args.policy_init_log_std,
@@ -157,14 +190,25 @@ def main():
         max_log_std=args.policy_max_log_std,
         rngs=rngs,
     )
-    policy = GaussPoolingPolicy(
+    policy = GaussRecurrentPolicy(
         encoder=encoder,
         decoder=decoder,
         bijector=Block(Tanh(), ndims=1),
     )
+    critics = create_recurrent_critic_ensemble(
+        encoder_factory=make_critic_encoder,
+        head_factory=make_critic_head,
+        num_heads=args.critic_ensemble_size,
+        rngs=rngs,
+    )
+    targets = nnx.clone(critics)
 
-    def callback(epoch, diagnostics):
-        history, _, log_evidence, _, _ = smc_for_bamdp(
+    rng_key = random.PRNGKey(args.seed)
+
+    def callback(epoch):
+        if epoch % args.eval_every != 0:
+            return
+        history, _, log_evidence, _, belief_info = smc_for_bamdp(
             rng_key=random.fold_in(rng_key, epoch),
             policy=policy,
             dynamics=clone.dynamics,
@@ -181,40 +225,50 @@ def main():
         J_alpha = log_evidence / risk_param
         returns = jnp.sum(history.rewards, axis=0)
         base_entropy = policy.entropy()
-
-        kernel_loss = float("nan")
-        move_acceptance = float("nan")
-        if diagnostics is not None:
-            kernel_loss = float(jnp.mean(diagnostics["kernel_losses"]))
-            move_acceptance = float(jnp.nanmean(diagnostics["belief_info"].move_acceptance))
-
+        move_acceptance = jnp.nanmean(belief_info.move_acceptance)
         print(
-            f"Epoch {epoch:3d} | J_alpha={float(J_alpha):.4f} | "
-            f"mean_R={float(jnp.mean(returns)):.3f} | "
-            f"min_R={float(jnp.min(returns)):.3f} | "
-            f"max_R={float(jnp.max(returns)):.3f} | "
-            f"base_H={float(base_entropy):.3f} | "
-            f"kernel_loss={kernel_loss:.3f} | "
-            f"move_accept={move_acceptance:.3f}"
+            format_metrics(
+                {
+                    "eval/J_alpha": float(J_alpha),
+                    "eval/return_mean": float(jnp.mean(returns)),
+                    "eval/return_min": float(jnp.min(returns)),
+                    "eval/return_max": float(jnp.max(returns)),
+                    "policy/base_entropy": float(base_entropy),
+                    "belief/move_accept": float(move_acceptance),
+                    "time/epoch": epoch,
+                }
+            )
         )
 
     rng_key, sub_key = random.split(rng_key)
-    policy = policy_gradient(
+    policy = actor_critic(
         rng_key=sub_key,
         policy=policy,
+        critics=critics,
+        targets=targets,
         dynamics=env.dynamics,
         reward_fn=env.reward_fn,
         alpha=args.alpha,
-        slew_rate=args.slew_rate,
+        discount=args.discount,
+        entropy_init_mult=args.entropy_init_mult,
         num_time_steps=args.num_time_steps,
-        num_particles=args.num_history_particles,
-        ess_threshold=args.ess_threshold,
-        num_epochs=args.num_epochs,
-        policy_batch_size=args.policy_batch_size,
+        num_sim_envs=args.num_sim_envs,
+        max_buffer_size=args.max_buffer_size,
+        min_buffer_size=args.min_buffer_size,
+        window_length=args.window_length,
+        burn_in_length=args.burn_in_length,
+        num_learning_epochs=args.num_learning_epochs,
+        num_shared_updates=args.num_shared_updates,
+        shared_batch_size=args.shared_batch_size,
+        num_design_samples=args.num_design_samples,
         policy_learning_rate=args.policy_learning_rate,
+        critic_learning_rate=args.critic_learning_rate,
+        polyak_learning_rate=args.polyak_learning_rate,
+        entropy_learning_rate=args.entropy_learning_rate if args.entropy_learning_rate > 0.0 else None,
+        entropy_decay_rate=args.entropy_decay_rate,
+        max_gradient_norm=args.max_gradient_norm,
         proposal_learning_rate=args.proposal_learning_rate,
         proposal_batch_size=args.proposal_batch_size,
-        max_gradient_norm=args.max_gradient_norm,
         callback=callback,
     )
     print("\nTraining complete.")

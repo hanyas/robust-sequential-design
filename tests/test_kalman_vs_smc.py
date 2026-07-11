@@ -1,4 +1,4 @@
-"""Compare tractable Kalman inference against generic IBIS on the pendulum model."""
+"""Compare tractable Kalman inference against generic IBIS on the linear model."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from jax import Array
 from jax import random
 import jax.numpy as jnp
 
-from robayesed.envs import create_pendulum_ssm
+from robayesed.envs import create_linear_ssm
 from robayesed.envs.types import SSM
 from robayesed.inference import effective_sample_size
 from robayesed.inference import initialize_kalman_belief
@@ -157,7 +157,7 @@ def test_ibis_matches_kalman_posterior() -> None:
     num_time_steps = 10
     num_particles = 4096
 
-    ssm = create_pendulum_ssm()
+    ssm = create_linear_ssm()
 
     policy = UniformRecurrentPolicy(
         low=jnp.array([-1.0]),

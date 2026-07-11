@@ -1,4 +1,4 @@
-"""IBIS on the pendulum model."""
+"""IBIS on the linear model."""
 
 from __future__ import annotations
 
@@ -7,14 +7,15 @@ from jax import Array
 from jax import random
 import jax.numpy as jnp
 
-from robayesed.envs import create_pendulum_ssm
+from robayesed.envs import create_linear_ssm
 from robayesed.inference import effective_sample_size
 from robayesed.inference import initialize_smc_belief
+from robayesed.inference import make_cov_proposal
 from robayesed.inference import prepend_tree
 from robayesed.inference import resample_smc_belief
 from robayesed.inference import systematic_resampling
 from robayesed.inference import update_smc_belief
-from robayesed.inference.mala import create_mala_kernel
+from robayesed.inference.rwmh import create_random_walk_kernel
 from robayesed.inference.types import Kernel
 from robayesed.policy import UniformRecurrentPolicy
 from robayesed.types import BeliefInfo
@@ -86,10 +87,10 @@ def run_ibis(
         ess = effective_sample_size(belief.log_weights)
         should_move = ess < ess_threshold * num_particles
 
-        def true_fn(current_belief: SMCBelief) -> tuple[SMCBelief, Array]:
-            current_belief = resample_smc_belief(
+        def true_fn(current: SMCBelief) -> tuple[SMCBelief, Array]:
+            current = resample_smc_belief(
                 rng_key=resample_key,
-                belief=current_belief,
+                belief=current,
                 resample_fn=systematic_resampling,
             )
             return kernel.apply(
@@ -97,21 +98,16 @@ def run_ibis(
                 alpha=alpha,
                 prior=prior,
                 likelihood=likelihood,
-                belief=current_belief,
+                belief=current,
                 observations=all_observations,
                 designs=designs,
                 time_index=time_index,
             )
 
-        def false_fn(current_belief: SMCBelief) -> tuple[SMCBelief, Array]:
-            return current_belief, jnp.nan
+        def false_fn(current: SMCBelief) -> tuple[SMCBelief, Array]:
+            return current, jnp.nan
 
-        belief, move_acceptance = jax.lax.cond(
-            pred=should_move,
-            true_fun=true_fn,
-            false_fun=false_fn,
-            operand=belief,
-        )
+        belief, move_acceptance = jax.lax.cond(pred=should_move, true_fun=true_fn, false_fun=false_fn, operand=belief)
         info = BeliefInfo(
             ess=ess,
             resampled=should_move,
@@ -130,20 +126,14 @@ def run_ibis(
     _, (belief_history, info_history) = jax.lax.scan(
         f=step,
         init=init_belief,
-        xs=(
-            step_keys,
-            observations,
-            prev_observations,
-            designs,
-            time_indices,
-        ),
+        xs=(step_keys, observations, prev_observations, designs, time_indices),
     )
 
     return prepend_tree(init_belief, belief_history), info_history
 
 
 if __name__ == "__main__":
-    ssm = create_pendulum_ssm()
+    ssm = create_linear_ssm()
 
     prior = ssm.prior
     likelihood = ssm.likelihood
@@ -155,8 +145,9 @@ if __name__ == "__main__":
         high=jnp.array([1.0]),
     )
 
-    kernel = create_mala_kernel(
-        step_size=0.05,
+    proposal = make_cov_proposal(scale=0.5)
+    kernel = create_random_walk_kernel(
+        proposal_fn=proposal,
         num_moves=5,
     )
 

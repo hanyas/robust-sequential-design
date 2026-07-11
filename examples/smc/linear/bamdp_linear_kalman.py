@@ -10,7 +10,7 @@ import matplotlib.pyplot as plt
 
 from robayesed.bamdp import policy_gradient
 from robayesed.bamdp import smc_for_bamdp
-from robayesed.envs import create_pendulum_kalman_bamdp
+from robayesed.envs import create_linear_kalman_bamdp
 from robayesed.policy import GaussPoolingPolicy
 from robayesed.policy import MultiHeadGaussDecoder
 from robayesed.policy import PoolingEncoder
@@ -52,7 +52,7 @@ def main():
     args = p.parse_args()
 
     # enable_compilation_cache()
-    env = create_pendulum_kalman_bamdp()
+    env = create_linear_kalman_bamdp()
 
     rngs = nnx.Rngs(args.seed)
     encoder = PoolingEncoder(

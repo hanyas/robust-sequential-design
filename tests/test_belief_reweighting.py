@@ -5,7 +5,7 @@ from jax import Array
 from jax import random
 import jax.numpy as jnp
 
-from robayesed.envs import create_pendulum_ssm
+from robayesed.envs import create_linear_ssm
 from robayesed.inference import effective_sample_size
 from robayesed.inference import initialize_smc_belief
 from robayesed.inference import make_cov_proposal
@@ -157,7 +157,7 @@ def test_smc_nominal_belief_deterministic_reweighting() -> None:
     num_particles = 1024
 
     num_time_steps = 5
-    ssm = create_pendulum_ssm()
+    ssm = create_linear_ssm()
 
     policy = UniformRecurrentPolicy(
         low=jnp.array([-1.0]),

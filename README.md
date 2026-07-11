@@ -23,13 +23,13 @@ $ pip install -e .
 
 See `examples/`, organised by algorithm and model:
 
-- `examples/smc/` — score climbing via nested SMC on the pendulum, location-finding, and cartpole models.
+- `examples/smc/` — score climbing via nested SMC on the linear, location-finding, and cartpole models.
 - `examples/rsac/` — risk-sensitive soft actor-critic on the same models and naming scheme.
 
-For instance, to train a design policy on the pendulum BA-MDP with score climbing:
+For instance, to train a design policy on the linear BA-MDP with score climbing:
 
 ```bash
-python examples/smc/pendulum/bamdp_pendulum_recurrent.py
+python examples/smc/linear/bamdp_linear_recurrent.py
 ```
 
 or with the actor-critic on the location-finding BA-MDP:

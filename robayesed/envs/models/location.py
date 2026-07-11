@@ -11,7 +11,7 @@ from distrax import ScalarAffine
 from jax import Array
 import jax.numpy as jnp
 
-from robayesed.envs.models.pendulum import GaussianPrior
+from robayesed.envs.models.linear import GaussianPrior
 from robayesed.inference.types import Kernel
 from robayesed.inference.weights import systematic_resampling
 

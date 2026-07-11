@@ -23,15 +23,15 @@ from robayesed.envs import GaussianPrior
 from robayesed.envs import LocationLikelihood
 from robayesed.envs import LogNormalPrior
 from robayesed.envs import ParametricDynamics
-from robayesed.envs import PendulumLikelihood
+from robayesed.envs import LinearLikelihood
 from robayesed.envs import SMCBeliefDynamics
 from robayesed.envs import create_cartpole_bamdp
 from robayesed.envs import create_cartpole_ssm
 from robayesed.envs import create_location_bamdp
 from robayesed.envs import create_location_ssm
-from robayesed.envs import create_pendulum_bamdp
-from robayesed.envs import create_pendulum_mdp
-from robayesed.envs import create_pendulum_ssm
+from robayesed.envs import create_linear_bamdp
+from robayesed.envs import create_linear_mdp
+from robayesed.envs import create_linear_ssm
 from robayesed.envs import quadratic_reward
 from robayesed.envs import robust_info_gain_reward
 from robayesed.inference import FlowProposalHead
@@ -117,7 +117,7 @@ __all__ = [
     "PoolingEncoder",
     "Kernel",
     "Likelihood",
-    "PendulumLikelihood",
+    "LinearLikelihood",
     "LocationLikelihood",
     "LogNormalPrior",
     "BeliefTokenizer",
@@ -161,9 +161,9 @@ __all__ = [
     "create_log_independent_kernel",
     "create_pooling_critic_ensemble",
     "create_recurrent_critic_ensemble",
-    "create_pendulum_bamdp",
-    "create_pendulum_mdp",
-    "create_pendulum_ssm",
+    "create_linear_bamdp",
+    "create_linear_mdp",
+    "create_linear_ssm",
     "create_location_bamdp",
     "create_location_ssm",
     "initialize_kalman_belief",

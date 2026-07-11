@@ -12,7 +12,7 @@ import optax
 import pytest
 
 from robayesed.envs import SMCBeliefDynamics
-from robayesed.envs import create_pendulum_ssm
+from robayesed.envs import create_linear_ssm
 from robayesed.inference import FlowProposalHead
 from robayesed.inference import GaussProposalHead
 from robayesed.inference import PoolingEncoder
@@ -100,7 +100,7 @@ def test_learned_kernel_preserves_tilted_target(full_covariance: bool) -> None:
     alpha = 0.5
     num_time_steps = 10
 
-    ssm = create_pendulum_ssm()
+    ssm = create_linear_ssm()
     policy = UniformRecurrentPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
@@ -153,7 +153,7 @@ def test_flow_learned_kernel_preserves_tilted_target() -> None:
     alpha = 0.5
     num_time_steps = 10
 
-    ssm = create_pendulum_ssm()
+    ssm = create_linear_ssm()
     policy = UniformRecurrentPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
@@ -193,7 +193,7 @@ def test_learned_kernel_maintains_detilting_bookkeeping() -> None:
     num_time_steps = 4
     num_particles = 256
 
-    ssm = create_pendulum_ssm()
+    ssm = create_linear_ssm()
     policy = UniformRecurrentPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
@@ -247,7 +247,7 @@ def test_learned_kernel_maintains_detilting_bookkeeping() -> None:
 
 
 def test_kernel_satisfies_trainable_protocol() -> None:
-    ssm = create_pendulum_ssm()
+    ssm = create_linear_ssm()
     proposal = _make_proposal(ssm.likelihood, ssm.prior)
     flow_proposal = _make_flow_proposal(ssm.likelihood, ssm.prior)
     step_proposal = _make_proposal(ssm.likelihood, ssm.prior, step_model=True)
@@ -266,7 +266,7 @@ def test_kernel_satisfies_trainable_protocol() -> None:
 
 
 def test_learned_random_walk_kernel_rejects_bijector() -> None:
-    ssm = create_pendulum_ssm()
+    ssm = create_linear_ssm()
     proposal = _make_proposal(
         ssm.likelihood,
         ssm.prior,
@@ -281,7 +281,7 @@ def test_learned_random_walk_kernel_preserves_tilted_target() -> None:
     alpha = 0.5
     num_time_steps = 10
 
-    ssm = create_pendulum_ssm()
+    ssm = create_linear_ssm()
     policy = UniformRecurrentPolicy(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
@@ -331,7 +331,7 @@ def test_random_walk_pair_training_decreases_nll() -> None:
     num_cloud_particles = 32
     num_time_steps = 5
 
-    ssm = create_pendulum_ssm()
+    ssm = create_linear_ssm()
     step_proposal = _make_proposal(ssm.likelihood, ssm.prior, seed=2, step_model=True)
     kernel = create_learned_random_walk_kernel(step_proposal, num_moves=1)
     optimizer = nnx.Optimizer(
@@ -375,7 +375,7 @@ def test_random_walk_pair_training_decreases_nll() -> None:
 def test_parameter_updates_reach_jitted_sweep_without_retrace() -> None:
     num_time_steps = 4
 
-    ssm = create_pendulum_ssm()
+    ssm = create_linear_ssm()
     proposal = _make_proposal(ssm.likelihood, ssm.prior)
     dynamics = SMCBeliefDynamics(
         prior=ssm.prior,
@@ -422,7 +422,7 @@ def test_weighted_mle_training_decreases_nll(full_covariance: bool) -> None:
     num_cloud_particles = 32
     num_time_steps = 5
 
-    ssm = create_pendulum_ssm()
+    ssm = create_linear_ssm()
     proposal = _make_proposal(ssm.likelihood, ssm.prior, seed=1, full_covariance=full_covariance)
     optimizer = nnx.Optimizer(
         proposal,
@@ -469,7 +469,7 @@ def test_flow_weighted_mle_training_decreases_nll() -> None:
     num_cloud_particles = 32
     num_time_steps = 5
 
-    ssm = create_pendulum_ssm()
+    ssm = create_linear_ssm()
     proposal = _make_flow_proposal(ssm.likelihood, ssm.prior, seed=21)
     optimizer = nnx.Optimizer(
         proposal,
@@ -514,7 +514,7 @@ def test_flow_weighted_mle_training_decreases_nll() -> None:
 def test_pretraining_amortizes_the_posterior() -> None:
     num_time_steps = 8
 
-    ssm = create_pendulum_ssm()
+    ssm = create_linear_ssm()
     proposal = _make_proposal(ssm.likelihood, ssm.prior, seed=3)
 
     losses = pretrain_parameter_proposal(
@@ -569,7 +569,7 @@ def test_pretraining_amortizes_the_posterior() -> None:
 def test_flow_pretraining_runs_on_prefix_objective() -> None:
     num_time_steps = 6
 
-    ssm = create_pendulum_ssm()
+    ssm = create_linear_ssm()
     proposal = _make_flow_proposal(ssm.likelihood, ssm.prior, seed=23)
 
     losses = pretrain_parameter_proposal(
@@ -590,7 +590,7 @@ def test_flow_pretraining_runs_on_prefix_objective() -> None:
 def test_flow_sample_and_log_prob_matches_log_prob() -> None:
     num_time_steps = 5
 
-    ssm = create_pendulum_ssm()
+    ssm = create_linear_ssm()
     proposal = _make_flow_proposal(ssm.likelihood, ssm.prior, seed=31)
     rng_key = random.PRNGKey(33)
     observations = random.normal(rng_key, (num_time_steps + 1, ssm.likelihood.obs_dim))
@@ -611,7 +611,7 @@ def test_flow_sample_and_log_prob_matches_log_prob() -> None:
 
 
 def test_module_state_round_trip(tmp_path) -> None:
-    ssm = create_pendulum_ssm()
+    ssm = create_linear_ssm()
     source = _make_proposal(ssm.likelihood, ssm.prior, seed=11, full_covariance=True)
     target = _make_proposal(ssm.likelihood, ssm.prior, seed=12, full_covariance=True)
 

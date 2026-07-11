@@ -12,12 +12,12 @@ from robayesed.envs.models.elasticity import create_elasticity_ssm
 from robayesed.envs.models.location import LocationLikelihood
 from robayesed.envs.models.location import create_location_bamdp
 from robayesed.envs.models.location import create_location_ssm
-from robayesed.envs.models.pendulum import GaussianPrior
-from robayesed.envs.models.pendulum import PendulumLikelihood
-from robayesed.envs.models.pendulum import create_pendulum_bamdp
-from robayesed.envs.models.pendulum import create_pendulum_kalman_bamdp
-from robayesed.envs.models.pendulum import create_pendulum_mdp
-from robayesed.envs.models.pendulum import create_pendulum_ssm
+from robayesed.envs.models.linear import GaussianPrior
+from robayesed.envs.models.linear import LinearLikelihood
+from robayesed.envs.models.linear import create_linear_bamdp
+from robayesed.envs.models.linear import create_linear_kalman_bamdp
+from robayesed.envs.models.linear import create_linear_mdp
+from robayesed.envs.models.linear import create_linear_ssm
 from robayesed.envs.rewards import kalman_robust_info_gain_reward
 from robayesed.envs.rewards import quadratic_reward
 from robayesed.envs.rewards import robust_info_gain_reward
@@ -42,7 +42,7 @@ __all__ = [
     "GaussianPrior",
     "KalmanBeliefDynamics",
     "Likelihood",
-    "PendulumLikelihood",
+    "LinearLikelihood",
     "LocationLikelihood",
     "LogNormalPrior",
     "MDP",
@@ -55,10 +55,10 @@ __all__ = [
     "create_cartpole_ssm",
     "create_elasticity_bamdp",
     "create_elasticity_ssm",
-    "create_pendulum_bamdp",
-    "create_pendulum_kalman_bamdp",
-    "create_pendulum_mdp",
-    "create_pendulum_ssm",
+    "create_linear_bamdp",
+    "create_linear_kalman_bamdp",
+    "create_linear_mdp",
+    "create_linear_ssm",
     "create_location_bamdp",
     "create_location_ssm",
     "kalman_robust_info_gain_reward",

@@ -1,4 +1,4 @@
-"""Damped pendulum generative model: linear-in-θ Gaussian transitions over (q, dq) with an affine-mapped torque control."""
+"""Damped linear generative model: linear-in-θ Gaussian transitions over (q, dq) with an affine-mapped torque control."""
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ class GaussianPrior(NamedTuple):
         return KalmanBelief(mean=self.mean, cov=self.cov)
 
 
-class PendulumLikelihood(NamedTuple):
+class LinearLikelihood(NamedTuple):
     obs_dim: int = 2
     param_dim: int = 3
     design_dim: int = 1
@@ -98,8 +98,8 @@ _DEFAULT_GOAL_COST = jnp.array([1.0, 0.1])
 _DEFAULT_DESIGN_COST = jnp.array([1e-3])
 
 
-def create_pendulum_ssm():
-    """Pendulum state-space model with the default Gaussian prior.
+def create_linear_ssm():
+    """Linear state-space model with the default Gaussian prior.
 
     Returns:
         SSM
@@ -108,7 +108,7 @@ def create_pendulum_ssm():
     from robayesed.envs.types import SSM
 
     return SSM(
-        likelihood=PendulumLikelihood(),
+        likelihood=LinearLikelihood(),
         prior=GaussianPrior(
             mean=_DEFAULT_PRIOR_MEAN,
             cov=jnp.diag(_DEFAULT_PRIOR_SCALE**2),
@@ -116,13 +116,13 @@ def create_pendulum_ssm():
     )
 
 
-def create_pendulum_mdp(
+def create_linear_mdp(
     theta: Array,
     goal: Array = _DEFAULT_GOAL,
     goal_cost: Array = _DEFAULT_GOAL_COST,
     design_cost: Array = _DEFAULT_DESIGN_COST,
 ):
-    """Pendulum MDP with fixed parameters and a quadratic tracking reward.
+    """Linear MDP with fixed parameters and a quadratic tracking reward.
 
     Args:
         theta: Array
@@ -142,7 +142,7 @@ def create_pendulum_mdp(
     from robayesed.envs.rewards import quadratic_reward
     from robayesed.envs.types import MDP
 
-    likelihood = PendulumLikelihood()
+    likelihood = LinearLikelihood()
     dynamics = ParametricDynamics(likelihood=likelihood, theta=theta)
     reward_fn = quadratic_reward(goal=goal, goal_cost=goal_cost, design_cost=design_cost)
 
@@ -152,13 +152,13 @@ def create_pendulum_mdp(
     )
 
 
-def create_pendulum_bamdp(
+def create_linear_bamdp(
     kernel: Kernel,
     num_particles: int = 128,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
 ):
-    """Pendulum BA-MDP with an SMC belief and robust info-gain reward.
+    """Linear BA-MDP with an SMC belief and robust info-gain reward.
 
     Args:
         kernel: Kernel
@@ -179,7 +179,7 @@ def create_pendulum_bamdp(
     from robayesed.envs.rewards import robust_info_gain_reward
     from robayesed.envs.types import BAMDP
 
-    likelihood = PendulumLikelihood()
+    likelihood = LinearLikelihood()
     prior = GaussianPrior(
         mean=_DEFAULT_PRIOR_MEAN,
         cov=jnp.diag(_DEFAULT_PRIOR_SCALE**2),
@@ -200,8 +200,8 @@ def create_pendulum_bamdp(
     )
 
 
-def create_pendulum_kalman_bamdp():
-    """Pendulum BA-MDP with closed-form Kalman beliefs and rewards.
+def create_linear_kalman_bamdp():
+    """Linear BA-MDP with closed-form Kalman beliefs and rewards.
 
     Returns:
         BAMDP
@@ -212,7 +212,7 @@ def create_pendulum_kalman_bamdp():
     from robayesed.envs.rewards import kalman_robust_info_gain_reward
     from robayesed.envs.types import BAMDP
 
-    likelihood = PendulumLikelihood()
+    likelihood = LinearLikelihood()
     prior = GaussianPrior(
         mean=_DEFAULT_PRIOR_MEAN,
         cov=jnp.diag(_DEFAULT_PRIOR_SCALE**2),

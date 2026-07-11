@@ -8,7 +8,7 @@ from jax import random
 import jax.numpy as jnp
 import matplotlib.pyplot as plt
 
-from robayesed.envs import create_pendulum_mdp
+from robayesed.envs import create_linear_mdp
 from robayesed.mdp import policy_gradient
 from robayesed.mdp import smc_for_mdp
 from robayesed.policy import GaussDecoder
@@ -69,7 +69,7 @@ def main():
     args = p.parse_args()
 
     TRUE_THETA = jnp.array([14.7, 0.0, 3.0])
-    mdp = create_pendulum_mdp(theta=TRUE_THETA)
+    mdp = create_linear_mdp(theta=TRUE_THETA)
 
     rngs = nnx.Rngs(args.seed)
 

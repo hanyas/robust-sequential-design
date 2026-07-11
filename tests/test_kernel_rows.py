@@ -10,7 +10,7 @@ import jax.numpy as jnp
 
 from robayesed.bamdp import smc_for_bamdp
 from robayesed.bamdp.policy_gradient import flatten_kernel_rows
-from robayesed.envs import create_pendulum_bamdp
+from robayesed.envs import create_linear_bamdp
 from robayesed.inference import create_random_walk_kernel
 from robayesed.inference import log_path_likelihood
 from robayesed.inference import make_cov_proposal
@@ -26,7 +26,7 @@ def test_kernel_rows_match_belief_cumulative_loglik() -> None:
     num_belief_particles = 16
     alpha = 0.5
 
-    env = create_pendulum_bamdp(
+    env = create_linear_bamdp(
         kernel=create_random_walk_kernel(proposal_fn=make_cov_proposal(), num_moves=2),
         num_particles=num_belief_particles,
     )
