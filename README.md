@@ -3,7 +3,7 @@
 JAX implementation of robust sequential Bayesian experimental design. The objective is a robust, Sibson $\alpha$-mutual-information design criterion; policies are trained by two interchangeable routes:
 
 - **Score climbing policy gradient** — nested SMC, following [Inside-Out SMC$^2$](https://github.com/Sahel13/InsideOutSMC.jl), with the robust objective and policy-gradient optimization.
-- **Risk-sensitive soft actor-critic (RSAC)** — an off-policy alternative over the same BA-MDP / MDP formulations.
+- **Risk-sensitive soft actor-critic** — an off-policy alternative over the same BA-MDP / MDP formulations.
 
 Both share the same environment models and SMC/IBIS inference, and run over four interchangeable state representations:
 
