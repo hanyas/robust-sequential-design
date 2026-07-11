@@ -1,4 +1,4 @@
-"""Location-finding generative model (Foster et al.) with bounded design transform."""
+"""Location-finding experiment from [Foster et al., 2019](https://arxiv.org/pdf/1903.05480)."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ from jax import Array
 import jax.numpy as jnp
 
 from rsed.envs.models.pendulum import GaussianPrior
-from rsed.inference.weights import systematic_resampling
 from rsed.inference.types import Kernel
+from rsed.inference.weights import systematic_resampling
 
 _DESIGN_SHIFT = 0.0
 _DESIGN_SCALE = 4.0
@@ -56,9 +56,7 @@ class LocationLikelihood(NamedTuple):
         return jnp.atleast_1d(y)
 
     @partial(jnp.vectorize, signature="(o),(p),(o),(d)->()", excluded={0})
-    def log_prob(
-        self, next_obs: Array, theta: Array, obs: Array, design: Array
-    ) -> Array:
+    def log_prob(self, next_obs: Array, theta: Array, obs: Array, design: Array) -> Array:
         return self._dist(theta, obs, design).log_prob(next_obs[0])
 
 
@@ -76,8 +74,8 @@ def create_location_ssm():
         SSM
             Likelihood and prior bundled for inference-only use.
     """
-    from rsed.envs.types import Normalizer
     from rsed.envs.types import SSM
+    from rsed.envs.types import Normalizer
 
     return SSM(
         likelihood=LocationLikelihood(),

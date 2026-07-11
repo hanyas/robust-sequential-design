@@ -2,10 +2,10 @@ from rsed.envs.models.cartpole import CartpoleLikelihood
 from rsed.envs.models.cartpole import LogNormalPrior
 from rsed.envs.models.cartpole import create_cartpole_bamdp
 from rsed.envs.models.cartpole import create_cartpole_ssm
-from rsed.envs.models.ces import CESLikelihood
-from rsed.envs.models.ces import CESPrior
-from rsed.envs.models.ces import create_ces_bamdp
-from rsed.envs.models.ces import create_ces_ssm
+from rsed.envs.models.elasticity import ElasticityLikelihood
+from rsed.envs.models.elasticity import ElasticityPrior
+from rsed.envs.models.elasticity import create_elasticity_bamdp
+from rsed.envs.models.elasticity import create_elasticity_ssm
 from rsed.envs.models.location import LocationLikelihood
 from rsed.envs.models.location import create_location_bamdp
 from rsed.envs.models.location import create_location_ssm
@@ -18,16 +18,16 @@ from rsed.envs.models.pendulum import create_pendulum_ssm
 
 __all__ = [
     "CartpoleLikelihood",
-    "CESLikelihood",
-    "CESPrior",
+    "ElasticityLikelihood",
+    "ElasticityPrior",
     "GaussianPrior",
     "PendulumLikelihood",
     "LocationLikelihood",
     "LogNormalPrior",
     "create_cartpole_bamdp",
     "create_cartpole_ssm",
-    "create_ces_bamdp",
-    "create_ces_ssm",
+    "create_elasticity_bamdp",
+    "create_elasticity_ssm",
     "create_pendulum_bamdp",
     "create_pendulum_kalman_bamdp",
     "create_pendulum_mdp",
