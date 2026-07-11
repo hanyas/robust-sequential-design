@@ -42,7 +42,7 @@ def plot_trajectories(observations, designs):
         axes[obs_dim + i].grid(True)
 
     axes[-1].set_xlabel("time step")
-    fig.suptitle(f"MDP RSAC policy", fontsize=10)
+    fig.suptitle("MDP RSAC policy", fontsize=10)
     fig.tight_layout()
     plt.show()
 

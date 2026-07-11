@@ -91,7 +91,7 @@ def main():
 
     p.add_argument("--eval-every", type=int, default=1)
     p.add_argument("--num-eval-history-particles", type=int, default=1024)
-    p.add_argument("--num-eval-belief-particles", type=int, default=256)
+    p.add_argument("--num-eval-belief-particles", type=int, default=1024)
 
     args = p.parse_args()
 
@@ -148,7 +148,7 @@ def main():
             proposal_fn=make_cov_proposal(scale=args.custom_rwmh_scale),
             num_moves=args.num_mcmc_moves,
         ),
-        num_particles=args.num_belief_particles,
+        num_particles=args.num_eval_belief_particles,
         ess_threshold=args.ess_threshold,
     )
 

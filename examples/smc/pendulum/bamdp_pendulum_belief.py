@@ -78,7 +78,7 @@ def main():
     p.add_argument("--proposal-batch-size", type=int, default=256)
 
     p.add_argument("--num-eval-history-particles", type=int, default=1024)
-    p.add_argument("--num-eval-belief-particles", type=int, default=256)
+    p.add_argument("--num-eval-belief-particles", type=int, default=1024)
     p.add_argument("--no-plot", action="store_true")
 
     args = p.parse_args()

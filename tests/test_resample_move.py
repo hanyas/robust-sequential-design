@@ -30,7 +30,17 @@ class _FlatLikelihood(NamedTuple):
 class _RecordingKernel(NamedTuple):
     """Move kernel that reports the ESS fraction of the cloud it receives."""
 
-    def apply(self, rng_key, alpha, prior, likelihood, belief, observations, designs, time_index):
+    def apply(
+        self,
+        rng_key,
+        alpha,
+        prior,
+        likelihood,
+        belief,
+        observations,
+        designs,
+        time_index,
+    ):
         num_particles = belief.particles.shape[0]
         return belief, effective_sample_size(belief.log_weights) / num_particles
 

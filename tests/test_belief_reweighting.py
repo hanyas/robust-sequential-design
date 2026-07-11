@@ -18,8 +18,8 @@ from rsed.inference import weighted_mean
 from rsed.inference import weighted_quantiles
 from rsed.inference import weighted_variance
 from rsed.inference.rwmh import create_random_walk_kernel
-from rsed.policy import UniformRecurrentPolicy
 from rsed.inference.types import Kernel
+from rsed.policy import UniformRecurrentPolicy
 from rsed.types import Likelihood
 from rsed.types import Prior
 from rsed.types import SMCBelief

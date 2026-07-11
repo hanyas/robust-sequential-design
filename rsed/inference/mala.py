@@ -5,9 +5,9 @@ from jax import Array
 from jax import random
 import jax.numpy as jnp
 
-from rsed.inference.types import Kernel
 from rsed.inference.statistics import gaussian_log_prob
 from rsed.inference.tilting import log_alpha_target
+from rsed.inference.types import Kernel
 from rsed.types import Likelihood
 from rsed.types import Prior
 from rsed.types import SMCBelief

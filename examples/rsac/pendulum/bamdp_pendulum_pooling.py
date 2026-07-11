@@ -89,7 +89,7 @@ def main():
 
     p.add_argument("--eval-every", type=int, default=1)
     p.add_argument("--num-eval-history-particles", type=int, default=1024)
-    p.add_argument("--num-eval-belief-particles", type=int, default=256)
+    p.add_argument("--num-eval-belief-particles", type=int, default=1024)
 
     args = p.parse_args()
 

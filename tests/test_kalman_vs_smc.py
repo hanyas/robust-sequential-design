@@ -18,9 +18,9 @@ from rsed.inference import systematic_resampling
 from rsed.inference import update_kalman_belief
 from rsed.inference import update_smc_belief
 from rsed.inference.rwmh import create_random_walk_kernel
+from rsed.inference.types import Kernel
 from rsed.policy import UniformRecurrentPolicy
 from rsed.types import KalmanBelief
-from rsed.inference.types import Kernel
 from rsed.types import Likelihood
 from rsed.types import Prior
 from rsed.types import SMCBelief

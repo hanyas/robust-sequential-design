@@ -18,12 +18,12 @@ from rsed.inference.kalman import initialize_kalman_belief
 from rsed.inference.kalman import nominal_kalman_belief
 from rsed.inference.kalman import update_kalman_belief
 from rsed.inference.tilting import nominal_log_weights_from_alpha
+from rsed.inference.types import Kernel
 from rsed.inference.weights import effective_sample_size
 from rsed.inference.weights import systematic_resampling
 from rsed.types import BeliefInfo
 from rsed.types import GaussianLikelihood
 from rsed.types import KalmanBelief
-from rsed.inference.types import Kernel
 from rsed.types import Likelihood
 from rsed.types import Prior
 from rsed.types import SMCBelief
