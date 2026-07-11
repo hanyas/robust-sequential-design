@@ -9,17 +9,17 @@ import jax.numpy as jnp
 from jax.scipy.special import logsumexp
 import matplotlib.pyplot as plt
 
-from rsed.critic import CriticHead
-from rsed.critic import create_recurrent_critic_ensemble
-from rsed.envs import create_pendulum_mdp
-from rsed.mdp import actor_critic
-from rsed.mdp import execute_policy
-from rsed.policy import MLP
-from rsed.policy import GaussRecurrentPolicy
-from rsed.policy import MultiHeadGaussDecoder
-from rsed.policy import RecurrentEncoder
-from rsed.policy import Tanh
-from rsed.utils import format_metrics
+from robayesed.critic import CriticHead
+from robayesed.critic import create_recurrent_critic_ensemble
+from robayesed.envs import create_pendulum_mdp
+from robayesed.mdp import actor_critic
+from robayesed.mdp import execute_policy
+from robayesed.policy import MLP
+from robayesed.policy import GaussRecurrentPolicy
+from robayesed.policy import MultiHeadGaussDecoder
+from robayesed.policy import RecurrentEncoder
+from robayesed.policy import Tanh
+from robayesed.utils import format_metrics
 
 
 def plot_trajectories(observations, designs):

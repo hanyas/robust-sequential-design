@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from rsed.bamdp import policy_gradient
+from robayesed.bamdp import policy_gradient
 
 
 def test_policy_gradient_rejects_alpha_one() -> None:

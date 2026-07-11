@@ -12,8 +12,8 @@ from __future__ import annotations
 from jax import random
 import jax.numpy as jnp
 
-from rsed.buffer import ReplayBuffer
-from rsed.types import Rollout
+from robayesed.buffer import ReplayBuffer
+from robayesed.types import Rollout
 
 
 def _coded_rollout(num_episodes: int, num_time_steps: int, offset: int = 0) -> Rollout:

@@ -8,14 +8,14 @@ from jax import random
 import jax.numpy as jnp
 import matplotlib.pyplot as plt
 
-from rsed.envs import create_pendulum_mdp
-from rsed.mdp import policy_gradient
-from rsed.mdp import smc_for_mdp
-from rsed.policy import GaussDecoder
-from rsed.policy import GaussRecurrentPolicy
-from rsed.policy import MultiHeadGaussDecoder
-from rsed.policy import RecurrentEncoder
-from rsed.policy import Tanh
+from robayesed.envs import create_pendulum_mdp
+from robayesed.mdp import policy_gradient
+from robayesed.mdp import smc_for_mdp
+from robayesed.policy import GaussDecoder
+from robayesed.policy import GaussRecurrentPolicy
+from robayesed.policy import MultiHeadGaussDecoder
+from robayesed.policy import RecurrentEncoder
+from robayesed.policy import Tanh
 
 
 def plot_trajectories(observations, designs):

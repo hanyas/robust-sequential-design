@@ -8,15 +8,15 @@ from jax import random
 import jax.numpy as jnp
 import matplotlib.pyplot as plt
 
-from rsed.bamdp import policy_gradient
-from rsed.bamdp import smc_for_bamdp
-from rsed.envs import create_pendulum_kalman_bamdp
-from rsed.policy import GaussPoolingPolicy
-from rsed.policy import MultiHeadGaussDecoder
-from rsed.policy import PoolingEncoder
-from rsed.policy import Tanh
-from rsed.policy import TransitionTokenizer
-from rsed.utils import enable_compilation_cache
+from robayesed.bamdp import policy_gradient
+from robayesed.bamdp import smc_for_bamdp
+from robayesed.envs import create_pendulum_kalman_bamdp
+from robayesed.policy import GaussPoolingPolicy
+from robayesed.policy import MultiHeadGaussDecoder
+from robayesed.policy import PoolingEncoder
+from robayesed.policy import Tanh
+from robayesed.policy import TransitionTokenizer
+from robayesed.utils import enable_compilation_cache
 
 # jax.config.update("jax_enable_x64", True)
 

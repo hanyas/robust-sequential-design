@@ -9,23 +9,23 @@ from jax import random
 import jax.numpy as jnp
 import matplotlib.pyplot as plt
 
-from rsed.bamdp import policy_gradient
-from rsed.bamdp import smc_for_bamdp
-from rsed.envs import create_location_bamdp
-from rsed.envs import create_location_ssm
-from rsed.inference import GaussProposalHead
-from rsed.inference import PoolingEncoder
-from rsed.inference import PoolingProposal
-from rsed.inference import TransitionTokenizer
-from rsed.inference import create_learned_independent_kernel
-from rsed.inference import create_learned_random_walk_kernel
-from rsed.inference import create_random_walk_kernel
-from rsed.inference import make_cov_proposal
-from rsed.policy import GaussDecoder
-from rsed.policy import GaussRecurrentPolicy
-from rsed.policy import MultiHeadGaussDecoder
-from rsed.policy import RecurrentEncoder
-from rsed.policy import Tanh
+from robayesed.bamdp import policy_gradient
+from robayesed.bamdp import smc_for_bamdp
+from robayesed.envs import create_location_bamdp
+from robayesed.envs import create_location_ssm
+from robayesed.inference import GaussProposalHead
+from robayesed.inference import PoolingEncoder
+from robayesed.inference import PoolingProposal
+from robayesed.inference import TransitionTokenizer
+from robayesed.inference import create_learned_independent_kernel
+from robayesed.inference import create_learned_random_walk_kernel
+from robayesed.inference import create_random_walk_kernel
+from robayesed.inference import make_cov_proposal
+from robayesed.policy import GaussDecoder
+from robayesed.policy import GaussRecurrentPolicy
+from robayesed.policy import MultiHeadGaussDecoder
+from robayesed.policy import RecurrentEncoder
+from robayesed.policy import Tanh
 
 # jax.config.update("jax_enable_x64", True)
 

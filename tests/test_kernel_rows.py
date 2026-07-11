@@ -8,16 +8,16 @@ import jax
 from jax import random
 import jax.numpy as jnp
 
-from rsed.bamdp import smc_for_bamdp
-from rsed.bamdp.policy_gradient import flatten_kernel_rows
-from rsed.envs import create_pendulum_bamdp
-from rsed.inference import create_random_walk_kernel
-from rsed.inference import log_path_likelihood
-from rsed.inference import make_cov_proposal
-from rsed.policy import GaussDecoder
-from rsed.policy import GaussRecurrentPolicy
-from rsed.policy import RecurrentEncoder
-from rsed.policy import Tanh
+from robayesed.bamdp import smc_for_bamdp
+from robayesed.bamdp.policy_gradient import flatten_kernel_rows
+from robayesed.envs import create_pendulum_bamdp
+from robayesed.inference import create_random_walk_kernel
+from robayesed.inference import log_path_likelihood
+from robayesed.inference import make_cov_proposal
+from robayesed.policy import GaussDecoder
+from robayesed.policy import GaussRecurrentPolicy
+from robayesed.policy import RecurrentEncoder
+from robayesed.policy import Tanh
 
 
 def test_kernel_rows_match_belief_cumulative_loglik() -> None:

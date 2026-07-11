@@ -5,24 +5,24 @@ from jax import Array
 from jax import random
 import jax.numpy as jnp
 
-from rsed.envs import create_pendulum_ssm
-from rsed.inference import effective_sample_size
-from rsed.inference import initialize_smc_belief
-from rsed.inference import make_cov_proposal
-from rsed.inference import nominal_log_weights_from_alpha
-from rsed.inference import prepend_tree
-from rsed.inference import resample_smc_belief
-from rsed.inference import systematic_resampling
-from rsed.inference import update_smc_belief
-from rsed.inference import weighted_mean
-from rsed.inference import weighted_quantiles
-from rsed.inference import weighted_variance
-from rsed.inference.rwmh import create_random_walk_kernel
-from rsed.inference.types import Kernel
-from rsed.policy import UniformRecurrentPolicy
-from rsed.types import Likelihood
-from rsed.types import Prior
-from rsed.types import SMCBelief
+from robayesed.envs import create_pendulum_ssm
+from robayesed.inference import effective_sample_size
+from robayesed.inference import initialize_smc_belief
+from robayesed.inference import make_cov_proposal
+from robayesed.inference import nominal_log_weights_from_alpha
+from robayesed.inference import prepend_tree
+from robayesed.inference import resample_smc_belief
+from robayesed.inference import systematic_resampling
+from robayesed.inference import update_smc_belief
+from robayesed.inference import weighted_mean
+from robayesed.inference import weighted_quantiles
+from robayesed.inference import weighted_variance
+from robayesed.inference.rwmh import create_random_walk_kernel
+from robayesed.inference.types import Kernel
+from robayesed.policy import UniformRecurrentPolicy
+from robayesed.types import Likelihood
+from robayesed.types import Prior
+from robayesed.types import SMCBelief
 
 
 def _generate_trajectory(

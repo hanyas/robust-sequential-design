@@ -10,16 +10,16 @@ from flax import nnx
 from jax import random
 import jax.numpy as jnp
 
-from rsed.envs import create_cartpole_ssm
-from rsed.inference import GaussProposalHead
-from rsed.inference import PoolingEncoder
-from rsed.inference import PoolingProposal
-from rsed.inference import TransitionTokenizer
-from rsed.inference import pretrain_parameter_proposal
-from rsed.utils import enable_compilation_cache
-from rsed.utils import load_module_state
-from rsed.utils import save_module_state
-from rsed.utils import select_checkpoint
+from robayesed.envs import create_cartpole_ssm
+from robayesed.inference import GaussProposalHead
+from robayesed.inference import PoolingEncoder
+from robayesed.inference import PoolingProposal
+from robayesed.inference import TransitionTokenizer
+from robayesed.inference import pretrain_parameter_proposal
+from robayesed.utils import enable_compilation_cache
+from robayesed.utils import load_module_state
+from robayesed.utils import save_module_state
+from robayesed.utils import select_checkpoint
 
 
 def main():

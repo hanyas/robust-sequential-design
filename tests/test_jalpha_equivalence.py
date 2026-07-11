@@ -34,13 +34,13 @@ from jax import random
 import jax.numpy as jnp
 from jax.scipy.special import logsumexp
 
-from rsed.bamdp import execute_policy
-from rsed.bamdp import smc_for_bamdp
-from rsed.envs import create_pendulum_kalman_bamdp
-from rsed.policy import GaussRecurrentPolicy
-from rsed.policy import MultiHeadGaussDecoder
-from rsed.policy import RecurrentEncoder
-from rsed.policy import Tanh
+from robayesed.bamdp import execute_policy
+from robayesed.bamdp import smc_for_bamdp
+from robayesed.envs import create_pendulum_kalman_bamdp
+from robayesed.policy import GaussRecurrentPolicy
+from robayesed.policy import MultiHeadGaussDecoder
+from robayesed.policy import RecurrentEncoder
+from robayesed.policy import Tanh
 
 ALPHA = 1.65
 RISK_PARAM = (ALPHA - 1.0) / ALPHA

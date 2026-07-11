@@ -7,20 +7,20 @@ from jax import Array
 from jax import random
 import jax.numpy as jnp
 
-from rsed.envs import create_pendulum_ssm
-from rsed.inference import effective_sample_size
-from rsed.inference import initialize_smc_belief
-from rsed.inference import prepend_tree
-from rsed.inference import resample_smc_belief
-from rsed.inference import systematic_resampling
-from rsed.inference import update_smc_belief
-from rsed.inference.mala import create_mala_kernel
-from rsed.inference.types import Kernel
-from rsed.policy import UniformRecurrentPolicy
-from rsed.types import BeliefInfo
-from rsed.types import Likelihood
-from rsed.types import Prior
-from rsed.types import SMCBelief
+from robayesed.envs import create_pendulum_ssm
+from robayesed.inference import effective_sample_size
+from robayesed.inference import initialize_smc_belief
+from robayesed.inference import prepend_tree
+from robayesed.inference import resample_smc_belief
+from robayesed.inference import systematic_resampling
+from robayesed.inference import update_smc_belief
+from robayesed.inference.mala import create_mala_kernel
+from robayesed.inference.types import Kernel
+from robayesed.policy import UniformRecurrentPolicy
+from robayesed.types import BeliefInfo
+from robayesed.types import Likelihood
+from robayesed.types import Prior
+from robayesed.types import SMCBelief
 
 
 def generate_trajectory(

@@ -6,11 +6,11 @@ import jax
 from jax import random
 import jax.numpy as jnp
 
-from rsed.envs import CartpoleLikelihood
-from rsed.envs import LogNormalPrior
-from rsed.inference import create_log_random_walk_kernel
-from rsed.inference import make_cov_proposal
-from rsed.types import SMCBelief
+from robayesed.envs import CartpoleLikelihood
+from robayesed.envs import LogNormalPrior
+from robayesed.inference import create_log_random_walk_kernel
+from robayesed.inference import make_cov_proposal
+from robayesed.types import SMCBelief
 
 
 def test_log_random_walk_kernel_targets_log_normal_prior() -> None:

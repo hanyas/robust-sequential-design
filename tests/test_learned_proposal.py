@@ -11,29 +11,29 @@ import jax.numpy as jnp
 import optax
 import pytest
 
-from rsed.envs import SMCBeliefDynamics
-from rsed.envs import create_pendulum_ssm
-from rsed.inference import FlowProposalHead
-from rsed.inference import GaussProposalHead
-from rsed.inference import PoolingProposal
-from rsed.inference import PoolingEncoder
-from rsed.inference import TransitionTokenizer
-from rsed.inference import create_learned_independent_kernel
-from rsed.inference import create_learned_random_walk_kernel
-from rsed.inference import create_random_walk_kernel
-from rsed.inference import initialize_smc_belief
-from rsed.inference import log_path_likelihood
-from rsed.inference import make_cov_proposal
-from rsed.inference import pretrain_parameter_proposal
-from rsed.inference import systematic_resampling
-from rsed.inference import train_independent_parameter_proposal
-from rsed.inference import train_random_walk_parameter_proposal
-from rsed.inference.types import TrainableKernel
-from rsed.policy import UniformRecurrentPolicy
-from rsed.types import Likelihood
-from rsed.types import Prior
-from rsed.utils import load_module_state
-from rsed.utils import save_module_state
+from robayesed.envs import SMCBeliefDynamics
+from robayesed.envs import create_pendulum_ssm
+from robayesed.inference import FlowProposalHead
+from robayesed.inference import GaussProposalHead
+from robayesed.inference import PoolingEncoder
+from robayesed.inference import PoolingProposal
+from robayesed.inference import TransitionTokenizer
+from robayesed.inference import create_learned_independent_kernel
+from robayesed.inference import create_learned_random_walk_kernel
+from robayesed.inference import create_random_walk_kernel
+from robayesed.inference import initialize_smc_belief
+from robayesed.inference import log_path_likelihood
+from robayesed.inference import make_cov_proposal
+from robayesed.inference import pretrain_parameter_proposal
+from robayesed.inference import systematic_resampling
+from robayesed.inference import train_independent_parameter_proposal
+from robayesed.inference import train_random_walk_parameter_proposal
+from robayesed.inference.types import TrainableKernel
+from robayesed.policy import UniformRecurrentPolicy
+from robayesed.types import Likelihood
+from robayesed.types import Prior
+from robayesed.utils import load_module_state
+from robayesed.utils import save_module_state
 from tests.test_independent_kernel import _generate_trajectory
 from tests.test_independent_kernel import _run_ibis
 from tests.test_independent_kernel import _run_kalman
@@ -594,7 +594,9 @@ def test_flow_sample_and_log_prob_matches_log_prob() -> None:
     proposal = _make_flow_proposal(ssm.likelihood, ssm.prior, seed=31)
     rng_key = random.PRNGKey(33)
     observations = random.normal(rng_key, (num_time_steps + 1, ssm.likelihood.obs_dim))
-    designs = random.uniform(random.fold_in(rng_key, 1), (num_time_steps, ssm.likelihood.design_dim), minval=-1.0, maxval=1.0)
+    designs = random.uniform(
+        random.fold_in(rng_key, 1), (num_time_steps, ssm.likelihood.design_dim), minval=-1.0, maxval=1.0
+    )
     mask = jnp.ones((num_time_steps,))
 
     samples, sampled_log_probs = proposal.sample_and_log_prob(

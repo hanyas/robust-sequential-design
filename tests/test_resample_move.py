@@ -9,11 +9,11 @@ from jax import Array
 from jax import random
 import jax.numpy as jnp
 
-from rsed.envs import LogNormalPrior
-from rsed.envs import SMCBeliefDynamics
-from rsed.inference import effective_sample_size
-from rsed.inference import systematic_resampling
-from rsed.types import SMCBelief
+from robayesed.envs import LogNormalPrior
+from robayesed.envs import SMCBeliefDynamics
+from robayesed.inference import effective_sample_size
+from robayesed.inference import systematic_resampling
+from robayesed.types import SMCBelief
 
 
 class _FlatLikelihood(NamedTuple):

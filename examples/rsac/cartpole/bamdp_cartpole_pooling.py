@@ -8,25 +8,25 @@ from flax import nnx
 from jax import random
 import jax.numpy as jnp
 
-from rsed.bamdp import actor_critic
-from rsed.bamdp import smc_for_bamdp
-from rsed.critic import CriticHead
-from rsed.critic import create_pooling_critic_ensemble
-from rsed.envs import create_cartpole_bamdp
-from rsed.envs import create_cartpole_ssm
-from rsed.inference import FlowProposalHead
-from rsed.inference import PoolingProposal
-from rsed.inference import create_learned_independent_kernel
-from rsed.inference import create_log_random_walk_kernel
-from rsed.inference import make_cov_proposal
-from rsed.policy import MLP
-from rsed.policy import GaussPoolingPolicy
-from rsed.policy import MultiHeadGaussDecoder
-from rsed.policy import PairTokenizer
-from rsed.policy import PoolingEncoder
-from rsed.policy import Tanh
-from rsed.policy import TransitionTokenizer
-from rsed.utils import format_metrics
+from robayesed.bamdp import actor_critic
+from robayesed.bamdp import smc_for_bamdp
+from robayesed.critic import CriticHead
+from robayesed.critic import create_pooling_critic_ensemble
+from robayesed.envs import create_cartpole_bamdp
+from robayesed.envs import create_cartpole_ssm
+from robayesed.inference import FlowProposalHead
+from robayesed.inference import PoolingProposal
+from robayesed.inference import create_learned_independent_kernel
+from robayesed.inference import create_log_random_walk_kernel
+from robayesed.inference import make_cov_proposal
+from robayesed.policy import MLP
+from robayesed.policy import GaussPoolingPolicy
+from robayesed.policy import MultiHeadGaussDecoder
+from robayesed.policy import PairTokenizer
+from robayesed.policy import PoolingEncoder
+from robayesed.policy import Tanh
+from robayesed.policy import TransitionTokenizer
+from robayesed.utils import format_metrics
 
 
 def main():
