@@ -1,8 +1,9 @@
 """Risk-sensitive soft actor-critic with a permutation-invariant deep-set encoder on the location-finding BA-MDP."""
 
 import argparse
+import csv
+from datetime import datetime
 from pathlib import Path
-import time
 
 from distrax import Block
 from flax import nnx
@@ -96,17 +97,34 @@ def main():
     p.add_argument("--num-eval-history-particles", type=int, default=1024)
     p.add_argument("--num-eval-belief-particles", type=int, default=1024)
     p.add_argument(
-        "--policy-checkpoint-dir",
+        "--runs-dir",
         type=str,
-        default="checkpoints",
-        help="Directory in which to save the final trained design policy.",
+        default="runs",
+        help="Directory in which to create a timestamped training-run folder.",
     )
 
     args = p.parse_args()
 
-    checkpoint_dir = Path(args.policy_checkpoint_dir)
-    checkpoint_dir.mkdir(parents=True, exist_ok=True)
-    policy_checkpoint = checkpoint_dir / time.strftime("location_pooling_policy_%Y%m%d_%H%M%S.pkl")
+    run_dir = Path(args.runs_dir) / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    run_dir.mkdir(parents=True, exist_ok=False)
+    policy_checkpoint = run_dir / "policy.pkl"
+    metrics_path = run_dir / "metrics.csv"
+    metrics_file = metrics_path.open("w", newline="")
+    metrics_writer = csv.DictWriter(
+        metrics_file,
+        fieldnames=(
+            "epoch",
+            "j_alpha",
+            "return_mean",
+            "return_min",
+            "return_max",
+            "policy_base_entropy",
+            "belief_move_acceptance",
+        ),
+    )
+    metrics_writer.writeheader()
+    metrics_file.flush()
+    print(f"Saving evaluation metrics to {metrics_path}")
 
     ssm = create_location_ssm()
     rngs = nnx.Rngs(args.seed)
@@ -240,6 +258,18 @@ def main():
         returns = jnp.sum(history.rewards, axis=0)
         base_entropy = policy.entropy()
         move_acceptance = jnp.nanmean(belief_info.move_acceptance)
+        metrics_writer.writerow(
+            {
+                "epoch": epoch,
+                "j_alpha": float(J_alpha),
+                "return_mean": float(jnp.mean(returns)),
+                "return_min": float(jnp.min(returns)),
+                "return_max": float(jnp.max(returns)),
+                "policy_base_entropy": float(base_entropy),
+                "belief_move_acceptance": float(move_acceptance),
+            }
+        )
+        metrics_file.flush()
         print(
             format_metrics(
                 {
@@ -284,6 +314,8 @@ def main():
         callback=callback,
     )
     save_module_state(policy_checkpoint, policy)
+    metrics_file.close()
+    print(f"Saved evaluation metrics to {metrics_path}")
     print(f"Saved trained design policy to {policy_checkpoint}")
     print("\nTraining complete.")
 
