@@ -1,6 +1,8 @@
 """Risk-sensitive soft actor-critic with a permutation-invariant deep-set encoder on the location-finding BA-MDP."""
 
 import argparse
+from pathlib import Path
+import time
 
 from distrax import Block
 from flax import nnx
@@ -28,6 +30,7 @@ from robayesed.policy import PoolingEncoder
 from robayesed.policy import Tanh
 from robayesed.policy import TransitionTokenizer
 from robayesed.utils import format_metrics
+from robayesed.utils import save_module_state
 
 
 def main():
@@ -92,8 +95,18 @@ def main():
     p.add_argument("--eval-every", type=int, default=1)
     p.add_argument("--num-eval-history-particles", type=int, default=1024)
     p.add_argument("--num-eval-belief-particles", type=int, default=1024)
+    p.add_argument(
+        "--policy-checkpoint-dir",
+        type=str,
+        default="checkpoints",
+        help="Directory in which to save the final trained design policy.",
+    )
 
     args = p.parse_args()
+
+    checkpoint_dir = Path(args.policy_checkpoint_dir)
+    checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    policy_checkpoint = checkpoint_dir / time.strftime("location_pooling_policy_%Y%m%d_%H%M%S.pkl")
 
     ssm = create_location_ssm()
     rngs = nnx.Rngs(args.seed)
@@ -270,6 +283,8 @@ def main():
         proposal_batch_size=args.proposal_batch_size,
         callback=callback,
     )
+    save_module_state(policy_checkpoint, policy)
+    print(f"Saved trained design policy to {policy_checkpoint}")
     print("\nTraining complete.")
 
 
