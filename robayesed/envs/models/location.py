@@ -33,6 +33,7 @@ class LocationLikelihood(NamedTuple):
     amplitude: float = 1.0
     smoothing: float = 1e-4
     noise_scale: float = 0.5
+    exponent: float = 2.0
 
     def _bijector(self):
         return Block(ScalarAffine(shift=_DESIGN_SHIFT, scale=_DESIGN_SCALE), ndims=1)
@@ -41,7 +42,8 @@ class LocationLikelihood(NamedTuple):
         u = self._bijector().forward(design)
         sources = theta.reshape(self.num_sources, self.design_dim)
         sq_dist = jnp.sum((sources - u) ** 2, axis=-1)
-        return self.base + jnp.sum(self.amplitude / (self.smoothing + sq_dist))
+        distance_power = sq_dist ** (self.exponent / 2.0)
+        return self.base + jnp.sum(self.amplitude / (self.smoothing + distance_power))
 
     def _dist(self, theta: Array, obs: Array, design: Array) -> distrax.Normal:
         log_mu = jnp.log(self._intensity(theta, design))
@@ -67,18 +69,21 @@ _DEFAULT_PRIOR_MEAN = jnp.zeros(_DEFAULT_PARAM_DIM)
 _DEFAULT_PRIOR_COV = jnp.eye(_DEFAULT_PARAM_DIM)
 
 
-def create_location_ssm():
+def create_location_ssm(exponent: float = 2.0):
     """Location-finding state-space model with the default Gaussian prior.
 
+    Args:
+        exponent: Power applied to the Euclidean source distance in the
+            likelihood. ``2.0`` reproduces the original task.
+
     Returns:
-        SSM
-            Likelihood and prior bundled for inference-only use.
+        SSM: Likelihood and prior bundled for inference-only use.
     """
     from robayesed.envs.types import SSM
     from robayesed.envs.types import Normalizer
 
     return SSM(
-        likelihood=LocationLikelihood(),
+        likelihood=LocationLikelihood(exponent=exponent),
         prior=GaussianPrior(mean=_DEFAULT_PRIOR_MEAN, cov=_DEFAULT_PRIOR_COV),
         normalizer=Normalizer(low=_OBSERVATION_LOW, high=_OBSERVATION_HIGH),
     )
@@ -89,6 +94,7 @@ def create_location_bamdp(
     num_particles: int = 128,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
+    exponent: float = 2.0,
 ):
     """Location-finding BA-MDP with an SMC belief and robust info-gain reward.
 
@@ -101,6 +107,8 @@ def create_location_bamdp(
             ESS fraction triggering the inner resample-move step.
         resample_fn: Callable
             Resampling function for the belief particles.
+        exponent: Power applied to the Euclidean source distance in the
+            likelihood. ``2.0`` reproduces the original task.
 
     Returns:
         BAMDP
@@ -112,7 +120,7 @@ def create_location_bamdp(
     from robayesed.envs.types import BAMDP
     from robayesed.envs.types import Normalizer
 
-    likelihood = LocationLikelihood()
+    likelihood = LocationLikelihood(exponent=exponent)
     prior = GaussianPrior(mean=_DEFAULT_PRIOR_MEAN, cov=_DEFAULT_PRIOR_COV)
     dynamics = SMCBeliefDynamics(
         prior=prior,
