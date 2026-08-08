@@ -1,8 +1,10 @@
-"""Estimate a saved location-finding policy's sPCE under model misspecification.
+"""Estimate a location-finding policy's sPCE under model misspecification.
 
-The checkpoint must have been produced by ``bamdp_location_pooling.py`` with
-its default policy architecture.  The prior-contrastive estimate uses the
-same policy rollout for its positive parameter and all prior contrasts.
+By default, the policy is loaded from a checkpoint produced by
+``bamdp_location_pooling.py`` with its default policy architecture.  Passing
+``--policy-type random`` evaluates an independent uniform policy instead and
+does not require a checkpoint.  The prior-contrastive estimate uses the same
+policy rollout for its positive parameter and all prior contrasts.
 """
 
 import argparse
@@ -20,6 +22,7 @@ from robayesed.policy import MultiHeadGaussDecoder
 from robayesed.policy import PairTokenizer
 from robayesed.policy import PoolingEncoder
 from robayesed.policy import Tanh
+from robayesed.policy import UniformPoolingPolicy
 from robayesed.utils import load_module_state
 
 
@@ -51,9 +54,18 @@ def make_policy(seed: int) -> GaussPoolingPolicy:
     )
 
 
+def make_random_policy() -> UniformPoolingPolicy:
+    """Create an independent uniform policy over the valid design range."""
+    ssm = create_location_ssm()
+    return UniformPoolingPolicy(
+        low=-jnp.ones(ssm.design_dim),
+        high=jnp.ones(ssm.design_dim),
+    )
+
+
 def sequential_prior_contrastive_estimate(
     rng_key: jax.Array,
-    policy: GaussPoolingPolicy,
+    policy: GaussPoolingPolicy | UniformPoolingPolicy,
     *,
     exponent: float,
     num_episodes: int,
@@ -137,7 +149,17 @@ def sequential_prior_contrastive_estimate(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--policy-checkpoint", type=Path, required=True)
+    parser.add_argument(
+        "--policy-type",
+        choices=("trained", "random"),
+        default="trained",
+        help="Evaluate the saved trained policy or an independent uniform random policy.",
+    )
+    parser.add_argument(
+        "--policy-checkpoint",
+        type=Path,
+        help="Checkpoint for the trained policy; not needed for --policy-type random.",
+    )
     parser.add_argument(
         "--true-exponent",
         type=float,
@@ -155,7 +177,9 @@ def main() -> None:
     parser.add_argument("--num-time-steps", type=int, default=30)
     args = parser.parse_args()
 
-    if not args.policy_checkpoint.is_file():
+    if args.policy_type == "trained" and args.policy_checkpoint is None:
+        parser.error("--policy-checkpoint is required when --policy-type is trained")
+    if args.policy_checkpoint is not None and not args.policy_checkpoint.is_file():
         parser.error(f"Policy checkpoint does not exist: {args.policy_checkpoint}")
     if args.true_exponent <= 0.0:
         parser.error("--true-exponent must be positive")
@@ -168,10 +192,13 @@ def main() -> None:
     if args.num_time_steps < 1:
         parser.error("--num-time-steps must be positive")
 
-    policy = make_policy(args.seed)
-    load_module_state(args.policy_checkpoint, policy)
+    if args.policy_type == "trained":
+        policy = make_policy(args.seed)
+        load_module_state(args.policy_checkpoint, policy)
+    else:
+        policy = make_random_policy()
 
-    trained_estimate, trained_error = sequential_prior_contrastive_estimate(
+    reference_estimate, reference_error = sequential_prior_contrastive_estimate(
         random.PRNGKey(args.seed),
         policy,
         exponent=2.0,
@@ -179,7 +206,7 @@ def main() -> None:
         num_prior_samples=args.num_prior_samples,
         num_time_steps=args.num_time_steps,
     )
-    true_estimate, true_error = sequential_prior_contrastive_estimate(
+    deployment_estimate, deployment_error = sequential_prior_contrastive_estimate(
         random.PRNGKey(args.seed + 1),
         policy,
         exponent=args.true_exponent,
@@ -188,8 +215,14 @@ def main() -> None:
         num_time_steps=args.num_time_steps,
     )
 
-    print(f"trained exponent (2): sPCE = {float(trained_estimate):.6f} ± {float(trained_error):.6f}")
-    print(f"true exponent ({args.true_exponent:g}): sPCE = {float(true_estimate):.6f} ± {float(true_error):.6f}")
+    print(
+        f"{args.policy_type} policy, exponent (2): "
+        f"sPCE = {float(reference_estimate):.6f} ± {float(reference_error):.6f}"
+    )
+    print(
+        f"{args.policy_type} policy, exponent ({args.true_exponent:g}): "
+        f"sPCE = {float(deployment_estimate):.6f} ± {float(deployment_error):.6f}"
+    )
 
 
 if __name__ == "__main__":
