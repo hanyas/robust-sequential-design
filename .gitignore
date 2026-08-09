@@ -464,3 +464,4 @@ dmypy.json
 
 # JAX persistent compilation cache
 .jax_cache/
+uv.lock

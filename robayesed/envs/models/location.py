@@ -69,12 +69,13 @@ _DEFAULT_PRIOR_MEAN = jnp.zeros(_DEFAULT_PARAM_DIM)
 _DEFAULT_PRIOR_COV = jnp.eye(_DEFAULT_PARAM_DIM)
 
 
-def create_location_ssm(exponent: float = 2.0):
+def create_location_ssm(exponent: float = 2.0, noise_scale: float = 0.5):
     """Location-finding state-space model with the default Gaussian prior.
 
     Args:
         exponent: Power applied to the Euclidean source distance in the
             likelihood. ``2.0`` reproduces the original task.
+        noise_scale: Observation noise standard deviation in the likelihood.
 
     Returns:
         SSM: Likelihood and prior bundled for inference-only use.
@@ -83,7 +84,7 @@ def create_location_ssm(exponent: float = 2.0):
     from robayesed.envs.types import Normalizer
 
     return SSM(
-        likelihood=LocationLikelihood(exponent=exponent),
+        likelihood=LocationLikelihood(exponent=exponent, noise_scale=noise_scale),
         prior=GaussianPrior(mean=_DEFAULT_PRIOR_MEAN, cov=_DEFAULT_PRIOR_COV),
         normalizer=Normalizer(low=_OBSERVATION_LOW, high=_OBSERVATION_HIGH),
     )

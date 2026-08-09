@@ -13,10 +13,10 @@ from pathlib import Path
 from distrax import Block
 from flax import nnx
 from jax import random
-import jax
 import jax.numpy as jnp
 
 from robayesed.envs import create_location_ssm
+from robayesed.evaluation import spce
 from robayesed.policy import GaussPoolingPolicy
 from robayesed.policy import MultiHeadGaussDecoder
 from robayesed.policy import PairTokenizer
@@ -61,90 +61,6 @@ def make_random_policy() -> UniformPoolingPolicy:
         low=-jnp.ones(ssm.design_dim),
         high=jnp.ones(ssm.design_dim),
     )
-
-
-def sequential_prior_contrastive_estimate(
-    rng_key: jax.Array,
-    policy: GaussPoolingPolicy | UniformPoolingPolicy,
-    *,
-    exponent: float,
-    num_episodes: int,
-    num_prior_samples: int,
-    num_time_steps: int,
-) -> tuple[jax.Array, jax.Array]:
-    """Estimate sequential mutual information with prior contrastive samples.
-
-    ``num_prior_samples`` includes the positive parameter for each rollout.
-    The returned standard error is the Monte Carlo standard error over the
-    independent policy rollouts.
-    """
-    ssm = create_location_ssm(exponent=exponent)
-    likelihood = ssm.likelihood
-
-    rng_key, theta_key, contrast_key, init_key, rollout_key = random.split(rng_key, 5)
-    true_theta = random.multivariate_normal(
-        theta_key,
-        ssm.prior.mean,
-        ssm.prior.cov,
-        shape=(num_episodes,),
-    )
-    contrast_theta = random.multivariate_normal(
-        contrast_key,
-        ssm.prior.mean,
-        ssm.prior.cov,
-        shape=(num_episodes, num_prior_samples - 1),
-    )
-    candidate_theta = jnp.concatenate([true_theta[:, None], contrast_theta], axis=1)
-
-    init_obs = jax.vmap(likelihood.init)(random.split(init_key, num_episodes))
-    observations = jnp.zeros((num_episodes, num_time_steps + 1, ssm.obs_dim)).at[:, 0].set(init_obs)
-    designs = jnp.zeros((num_episodes, num_time_steps, ssm.design_dim))
-
-    def rollout_step(carry, time_index):
-        observations, designs, key = carry
-        key, design_key, observation_key = random.split(key, 3)
-        mask = (jnp.arange(num_time_steps) < time_index).astype(designs.dtype)
-        _, design, _ = policy.sample(design_key, observations, designs, mask)
-        current_obs = observations[:, time_index]
-        next_obs = jax.vmap(likelihood.sample)(
-            random.split(observation_key, num_episodes),
-            true_theta,
-            current_obs,
-            design,
-        )
-        return (
-            observations.at[:, time_index + 1].set(next_obs),
-            designs.at[:, time_index].set(design),
-            key,
-        ), None
-
-    (observations, designs, _), _ = jax.lax.scan(
-        rollout_step,
-        (observations, designs, rollout_key),
-        jnp.arange(num_time_steps),
-    )
-
-    def log_likelihood_at_step(next_obs, parameters, current_obs, design):
-        return jax.vmap(likelihood.log_prob, in_axes=(None, 0, None, None))(
-            next_obs,
-            parameters,
-            current_obs,
-            design,
-        )
-
-    log_likelihoods = jnp.zeros((num_episodes, num_prior_samples))
-    for time_index in range(num_time_steps):
-        log_likelihoods += jax.vmap(log_likelihood_at_step)(
-            observations[:, time_index + 1],
-            candidate_theta,
-            observations[:, time_index],
-            designs[:, time_index],
-        )
-
-    utilities = log_likelihoods[:, 0] - jax.nn.logsumexp(log_likelihoods, axis=1) + jnp.log(num_prior_samples)
-    estimate = jnp.mean(utilities)
-    standard_error = jnp.std(utilities, ddof=1) / jnp.sqrt(num_episodes)
-    return estimate, standard_error
 
 
 def main() -> None:
@@ -198,18 +114,18 @@ def main() -> None:
     else:
         policy = make_random_policy()
 
-    reference_estimate, reference_error = sequential_prior_contrastive_estimate(
+    reference_estimate, reference_error = spce(
         random.PRNGKey(args.seed),
+        create_location_ssm(exponent=2.0),
         policy,
-        exponent=2.0,
         num_episodes=args.num_episodes,
         num_prior_samples=args.num_prior_samples,
         num_time_steps=args.num_time_steps,
     )
-    deployment_estimate, deployment_error = sequential_prior_contrastive_estimate(
+    deployment_estimate, deployment_error = spce(
         random.PRNGKey(args.seed + 1),
+        create_location_ssm(exponent=args.true_exponent),
         policy,
-        exponent=args.true_exponent,
         num_episodes=args.num_episodes,
         num_prior_samples=args.num_prior_samples,
         num_time_steps=args.num_time_steps,
