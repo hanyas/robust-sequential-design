@@ -4,7 +4,13 @@ By default, the policy is loaded from a checkpoint produced by
 ``bamdp_location_pooling.py`` with its default policy architecture.  Passing
 ``--policy-type random`` evaluates an independent uniform policy instead and
 does not require a checkpoint.  The prior-contrastive estimate uses the same
-policy rollout for its positive parameter and all prior contrasts.
+policy rollout for its positive parameter and all prior contrasts.  Only the
+requested deployment exponent is reported; use ``--exponent 2`` for the
+matched trained model.
+For a trained policy, the script also reports the log density assigned to the
+true parameter by the alpha-tilted posterior after each generated trajectory.
+Under misspecification, this posterior uses the trained exponent (2) while
+the trajectory is generated with ``--exponent``.
 """
 
 import argparse
@@ -16,6 +22,7 @@ from jax import random
 import jax.numpy as jnp
 
 from robayesed.envs import create_location_ssm
+from robayesed.evaluation import robust_posterior_log_score
 from robayesed.evaluation import spce
 from robayesed.policy import GaussPoolingPolicy
 from robayesed.policy import MultiHeadGaussDecoder
@@ -24,6 +31,10 @@ from robayesed.policy import PoolingEncoder
 from robayesed.policy import Tanh
 from robayesed.policy import UniformPoolingPolicy
 from robayesed.utils import load_module_state
+
+
+_TRAINED_EXPONENT = 2.0
+_TRAINED_ALPHA = 0.995
 
 
 def make_policy(seed: int) -> GaussPoolingPolicy:
@@ -77,10 +88,12 @@ def main() -> None:
         help="Checkpoint for the trained policy; not needed for --policy-type random.",
     )
     parser.add_argument(
+        "--exponent",
         "--true-exponent",
+        dest="exponent",
         type=float,
         required=True,
-        help="Distance exponent for the deployment model; it must differ from 2.",
+        help="Distance exponent for the data-generating deployment model.",
     )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--num-episodes", type=int, default=512)
@@ -88,19 +101,28 @@ def main() -> None:
         "--num-prior-samples",
         type=int,
         default=512,
-        help="Positive parameter plus this many minus one prior contrasts per rollout.",
+        help=(
+            "Number of prior samples used for the sPCE contrasts and the "
+            "robust-posterior normalizer."
+        ),
     )
     parser.add_argument("--num-time-steps", type=int, default=30)
+    parser.add_argument(
+        "--alpha",
+        type=float,
+        default=_TRAINED_ALPHA,
+        help="Robustness parameter used by the trained alpha-tilted posterior.",
+    )
     args = parser.parse_args()
 
     if args.policy_type == "trained" and args.policy_checkpoint is None:
         parser.error("--policy-checkpoint is required when --policy-type is trained")
     if args.policy_checkpoint is not None and not args.policy_checkpoint.is_file():
         parser.error(f"Policy checkpoint does not exist: {args.policy_checkpoint}")
-    if args.true_exponent <= 0.0:
-        parser.error("--true-exponent must be positive")
-    if args.true_exponent == 2.0:
-        parser.error("--true-exponent must differ from the trained-model exponent 2")
+    if args.exponent <= 0.0:
+        parser.error("--exponent must be positive")
+    if args.alpha <= 0.0:
+        parser.error("--alpha must be positive")
     if args.num_episodes < 2:
         parser.error("--num-episodes must be at least 2 to estimate a standard error")
     if args.num_prior_samples < 2:
@@ -114,31 +136,36 @@ def main() -> None:
     else:
         policy = make_random_policy()
 
-    reference_estimate, reference_error = spce(
-        random.PRNGKey(args.seed),
-        create_location_ssm(exponent=2.0),
-        policy,
-        num_episodes=args.num_episodes,
-        num_prior_samples=args.num_prior_samples,
-        num_time_steps=args.num_time_steps,
-    )
     deployment_estimate, deployment_error = spce(
-        random.PRNGKey(args.seed + 1),
-        create_location_ssm(exponent=args.true_exponent),
+        random.key(args.seed),
+        create_location_ssm(exponent=args.exponent),
         policy,
         num_episodes=args.num_episodes,
         num_prior_samples=args.num_prior_samples,
         num_time_steps=args.num_time_steps,
     )
-
     print(
-        f"{args.policy_type} policy, exponent (2): "
-        f"sPCE = {float(reference_estimate):.6f} ± {float(reference_error):.6f}"
-    )
-    print(
-        f"{args.policy_type} policy, exponent ({args.true_exponent:g}): "
+        f"{args.policy_type} policy, exponent ({args.exponent:g}): "
         f"sPCE = {float(deployment_estimate):.6f} ± {float(deployment_error):.6f}"
     )
+
+    if args.policy_type == "trained":
+        posterior_task = create_location_ssm(exponent=_TRAINED_EXPONENT)
+        deployment_score, deployment_score_error = robust_posterior_log_score(
+            random.key(args.seed + 1),
+            posterior_task,
+            create_location_ssm(exponent=args.exponent),
+            policy,
+            alpha=args.alpha,
+            num_episodes=args.num_episodes,
+            num_prior_samples=args.num_prior_samples,
+            num_time_steps=args.num_time_steps,
+        )
+        print(
+            f"{args.policy_type} policy, exponent ({args.exponent:g}): "
+            f"robust posterior log score under trained model (alpha {args.alpha:g}) = "
+            f"{float(deployment_score):.6f} ± {float(deployment_score_error):.6f}"
+        )
 
 
 if __name__ == "__main__":
