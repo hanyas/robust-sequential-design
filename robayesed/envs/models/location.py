@@ -96,6 +96,7 @@ def create_location_bamdp(
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
     exponent: float = 2.0,
+    noise_scale: float = 0.5,
 ):
     """Location-finding BA-MDP with an SMC belief and robust info-gain reward.
 
@@ -110,6 +111,7 @@ def create_location_bamdp(
             Resampling function for the belief particles.
         exponent: Power applied to the Euclidean source distance in the
             likelihood. ``2.0`` reproduces the original task.
+        noise_scale: Observation noise standard deviation in the likelihood.
 
     Returns:
         BAMDP
@@ -121,7 +123,7 @@ def create_location_bamdp(
     from robayesed.envs.types import BAMDP
     from robayesed.envs.types import Normalizer
 
-    likelihood = LocationLikelihood(exponent=exponent)
+    likelihood = LocationLikelihood(exponent=exponent, noise_scale=noise_scale)
     prior = GaussianPrior(mean=_DEFAULT_PRIOR_MEAN, cov=_DEFAULT_PRIOR_COV)
     dynamics = SMCBeliefDynamics(
         prior=prior,
