@@ -50,6 +50,12 @@ def main():
         default=2.0,
         help="Power applied to the Euclidean source distance in the location likelihood.",
     )
+    p.add_argument(
+        "--noise-scale",
+        type=float,
+        default=0.5,
+        help="Observation noise standard deviation in the location likelihood.",
+    )
 
     p.add_argument("--custom-rwmh-scale", type=float, default=0.35)
     p.add_argument("--num-mcmc-moves", type=int, default=3)
@@ -112,6 +118,8 @@ def main():
     args = p.parse_args()
     if args.exponent <= 0.0:
         p.error("--exponent must be positive")
+    if args.noise_scale <= 0.0:
+        p.error("--noise-scale must be positive")
 
     run_dir = Path(args.runs_dir) / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     run_dir.mkdir(parents=True, exist_ok=False)
@@ -134,7 +142,10 @@ def main():
     metrics_file.flush()
     print(f"Saving evaluation metrics to {metrics_path}")
 
-    ssm = create_location_ssm(exponent=args.exponent)
+    ssm = create_location_ssm(
+        exponent=args.exponent,
+        noise_scale=args.noise_scale,
+    )
     rngs = nnx.Rngs(args.seed)
 
     if args.proposal_type == "custom-rwmh":
@@ -182,6 +193,7 @@ def main():
         num_particles=args.num_belief_particles,
         ess_threshold=args.ess_threshold,
         exponent=args.exponent,
+        noise_scale=args.noise_scale,
     )
     clone = create_location_bamdp(
         kernel=create_random_walk_kernel(
@@ -191,6 +203,7 @@ def main():
         num_particles=args.num_eval_belief_particles,
         ess_threshold=args.ess_threshold,
         exponent=args.exponent,
+        noise_scale=args.noise_scale,
     )
 
     def make_critic_encoder(rngs):
