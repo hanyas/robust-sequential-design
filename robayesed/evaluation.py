@@ -105,6 +105,34 @@ def spce(
         A pair containing the sPCE estimate and its Monte Carlo standard error
         across the independent policy rollouts.
     """
+    utilities = spce_utilities(
+        rng_key,
+        task,
+        policy,
+        num_episodes=num_episodes,
+        num_prior_samples=num_prior_samples,
+        num_time_steps=num_time_steps,
+    )
+    estimate = jnp.mean(utilities)
+    standard_error = jnp.std(utilities, ddof=1) / jnp.sqrt(num_episodes)
+    return estimate, standard_error
+
+
+def spce_utilities(
+    rng_key: jax.Array,
+    task: SSM,
+    policy: PoolingPolicy,
+    *,
+    num_episodes: int,
+    num_prior_samples: int,
+    num_time_steps: int,
+) -> jax.Array:
+    """Return one sequential prior-contrastive utility per rollout.
+
+    This lower-level form of :func:`spce` is useful when comparing policies:
+    the two utility vectors can be differenced before calculating a Monte
+    Carlo standard error for the policy gap.
+    """
     likelihood = task.likelihood
 
     rng_key, contrast_key, rollout_key = random.split(rng_key, 3)
@@ -117,13 +145,8 @@ def spce(
     )
     contrast_theta = task.prior.sample(contrast_key, (num_episodes, num_prior_samples - 1))
     candidate_theta = jnp.concatenate([true_theta[:, None], contrast_theta], axis=1)
-
     log_likelihoods = _path_log_likelihoods(likelihood, observations, designs, candidate_theta)
-
-    utilities = log_likelihoods[:, 0] - jax.nn.logsumexp(log_likelihoods, axis=1) + jnp.log(num_prior_samples)
-    estimate = jnp.mean(utilities)
-    standard_error = jnp.std(utilities, ddof=1) / jnp.sqrt(num_episodes)
-    return estimate, standard_error
+    return log_likelihoods[:, 0] - jax.nn.logsumexp(log_likelihoods, axis=1) + jnp.log(num_prior_samples)
 
 
 def robust_posterior_log_score(
