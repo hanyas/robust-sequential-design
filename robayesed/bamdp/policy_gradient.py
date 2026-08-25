@@ -193,7 +193,8 @@ def policy_gradient(
             Sibson robustness parameter. Must not equal 1, where the
             Feynman-Kac potentials degenerate to uniform.
         slew_rate: float
-            Penalty on design changes $\|\xi_t - \xi_{t-1}\|^2$.
+            Penalty on design changes $\|\xi_t - \xi_{t-1}\|^2$ inside the
+            risk-sensitive utility.
         entropy_mult: float
             Per-step entropy bonus weight passed to the E-step SMC sweep.
         num_time_steps: int
