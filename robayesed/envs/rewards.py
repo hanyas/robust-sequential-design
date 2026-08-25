@@ -6,12 +6,13 @@ from functools import partial
 
 import distrax
 import jax
-from jax import Array
 import jax.numpy as jnp
+from jax import Array
 
 from robayesed.inference.kalman import nominal_kalman_belief
 from robayesed.inference.tilting import nominal_log_weights_from_alpha
 from robayesed.types import BAMDPReward
+from robayesed.types import GaussianLikelihood
 from robayesed.types import KalmanBelief
 from robayesed.types import Likelihood
 from robayesed.types import MDPReward
@@ -85,7 +86,7 @@ def quadratic_reward(
     return reward_fn
 
 
-def robust_info_gain_reward(likelihood: Likelihood) -> BAMDPReward:
+def robust_info_gain_reward(likelihood: Likelihood) -> BAMDPReward[SMCBelief]:
     r"""Robust one-step information-gain increment $g_t^\alpha$.
 
     Args:
@@ -126,7 +127,7 @@ def robust_info_gain_reward(likelihood: Likelihood) -> BAMDPReward:
 
 def kalman_robust_info_gain_increment(
     alpha: float,
-    likelihood: Likelihood,
+    likelihood: GaussianLikelihood,
     prior: Prior,
     belief: KalmanBelief,
     next_observation: Array,
@@ -138,7 +139,7 @@ def kalman_robust_info_gain_increment(
     Args:
         alpha: float
             Robustness parameter.
-        likelihood: Likelihood
+        likelihood: GaussianLikelihood
             Linear-Gaussian likelihood exposing
             ``statistics(observation, design) -> (H, h, R)``.
         prior: Prior
@@ -187,13 +188,13 @@ def kalman_robust_info_gain_increment(
 
 
 def kalman_robust_info_gain_reward(
-    likelihood: Likelihood,
+    likelihood: GaussianLikelihood,
     prior: Prior,
-) -> BAMDPReward:
+) -> BAMDPReward[KalmanBelief]:
     r"""Robust closed-form one-step info-gain increment $g_t^\alpha$ for the linear-Gaussian case.
 
     Args:
-        likelihood: Likelihood
+        likelihood: GaussianLikelihood
             Linear-Gaussian likelihood exposing
             ``statistics(observation, design) -> (H, h, R)``.
         prior: Prior
@@ -231,5 +232,79 @@ def kalman_robust_info_gain_reward(
         design: Array,
     ) -> Array:
         return _vmapped_fn(alpha, next_observation, belief, observation, design)
+
+    return reward_fn
+
+
+def kalman_expected_info_gain_increment(
+    likelihood: GaussianLikelihood,
+    belief: KalmanBelief,
+    observation: Array,
+    design: Array,
+) -> Array:
+    r"""Conditional Shannon information gain for a Gaussian belief.
+
+    Args:
+        likelihood: GaussianLikelihood
+            Linear-Gaussian likelihood providing
+            ``statistics(observation, design) -> (H, h, R)``.
+        belief: KalmanBelief
+            Current Gaussian posterior over the model parameters.
+        observation: Array
+            Current observation $x_t$.
+        design: Array
+            Design $\xi_t$ applied at the current step.
+
+    Returns:
+        Array
+            Scalar conditional mutual information, equal to the reduction in
+            Gaussian log-determinant uncertainty after the next observation.
+    """
+    H, _, R = likelihood.statistics(observation, design)
+    prior_precision = jnp.linalg.inv(belief.cov)
+    observation_precision = jnp.linalg.inv(R)
+    posterior_precision = prior_precision + H.T @ observation_precision @ H
+    posterior_covariance = jnp.linalg.inv(posterior_precision)
+    return 0.5 * (jnp.linalg.slogdet(belief.cov)[1] - jnp.linalg.slogdet(posterior_covariance)[1])
+
+
+def kalman_expected_info_gain_reward(likelihood: GaussianLikelihood) -> BAMDPReward[KalmanBelief]:
+    """Build the exact risk-neutral information-gain reward.
+
+    Args:
+        likelihood: GaussianLikelihood
+            Linear-Gaussian likelihood providing the observation matrix and
+            covariance through ``statistics()``.
+
+    Returns:
+        BAMDPReward
+            Batched conditional Shannon information-gain reward. ``alpha`` and
+            ``next_observation`` are accepted for BAMDP compatibility but are
+            unused because the reward is determined by the current belief and
+            design.
+    """
+
+    @partial(jax.vmap, in_axes=(0, 0, 0))
+    def _vmapped_fn(
+        belief: KalmanBelief,
+        observation: Array,
+        design: Array,
+    ) -> Array:
+        return kalman_expected_info_gain_increment(
+            likelihood=likelihood,
+            belief=belief,
+            observation=observation,
+            design=design,
+        )
+
+    def reward_fn(
+        alpha: float,
+        next_observation: Array,
+        belief: KalmanBelief,
+        observation: Array,
+        design: Array,
+    ) -> Array:
+        del alpha, next_observation
+        return _vmapped_fn(belief, observation, design)
 
     return reward_fn
