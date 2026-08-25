@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 from functools import partial
-from typing import Callable, NamedTuple
+from typing import Callable
+from typing import NamedTuple
 
 import distrax
+import jax.numpy as jnp
 from distrax import Block
 from distrax import Lambda
 from distrax import MultivariateNormalDiag
-from distrax import MultivariateNormalTri
 from distrax import ScalarAffine
 from distrax import Transformed
 from jax import Array
-import jax.numpy as jnp
 
 from robayesed.inference.types import Kernel
 from robayesed.inference.weights import systematic_resampling
@@ -79,35 +79,6 @@ class CartpoleLikelihood(NamedTuple):
             - (cart_damp * ds + cart_stiff * s) * cos_q
             - (pole_damp * dq + pole_stiff * q) * cos_q**2 / l
         ) / (l * mc + l * mp * sin_q**2)
-
-        return self.step_size * jnp.array([ds, dq, dds, ddq])
-
-    def _drift(self, theta: Array, obs: Array, design: Array) -> Array:
-        s, q, ds, dq = obs
-        l, mp, mc = theta
-        u = self._bijector().forward(design)[0]
-
-        g = 9.81
-        cart_damp, cart_stiff = 1e-2, 1e-2
-        pole_damp, pole_stiff = 1e-2, 1e-2
-
-        sin_q = jnp.sin(q)
-        cos_q = jnp.cos(q)
-
-        # Uniform rod inertia about the pivot:
-        J = (4.0 / 3.0) * mp * l**2
-
-        # Mass-matrix entries for coordinates (s, q).
-        A = mc + mp
-        B = mp * l * cos_q
-
-        # Generalized force and torque.
-        rhs_s = u - cart_damp * ds - cart_stiff * s + mp * l * sin_q * dq**2
-        rhs_q = -mp * g * l * sin_q - pole_damp * dq - pole_stiff * q
-        inv_det = 1.0 / (A * J - B**2)
-
-        dds = inv_det * (J * rhs_s - B * rhs_q)
-        ddq = inv_det * (A * rhs_q - B * rhs_s)
 
         return self.step_size * jnp.array([ds, dq, dds, ddq])
 
