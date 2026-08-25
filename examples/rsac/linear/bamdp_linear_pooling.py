@@ -2,10 +2,10 @@
 
 import argparse
 
+import jax.numpy as jnp
 from distrax import Block
 from flax import nnx
 from jax import random
-import jax.numpy as jnp
 
 from robayesed.bamdp import actor_critic
 from robayesed.bamdp import smc_for_bamdp
@@ -36,7 +36,7 @@ def main():
     p.add_argument("--num-time-steps", type=int, default=50)
     p.add_argument("--num-belief-particles", type=int, default=128)
 
-    p.add_argument("--alpha", type=float, default=1.65)
+    p.add_argument("--alpha", type=float, default=0.9)
     p.add_argument("--discount", type=float, default=0.99)
 
     p.add_argument("--custom-rwmh-scale", type=float, default=1.25)
@@ -46,7 +46,7 @@ def main():
     p.add_argument(
         "--proposal-type",
         type=str,
-        default="learned-imh",
+        default="custom-rwmh",
         choices=("custom-rwmh", "learned-rwmh", "learned-imh"),
     )
     p.add_argument("--proposal-encoder-hidden", type=int, nargs="+", default=(128, 128))
