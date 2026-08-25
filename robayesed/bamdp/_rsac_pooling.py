@@ -5,19 +5,20 @@ from __future__ import annotations
 from functools import partial
 from typing import Callable
 
-from flax import nnx
 import jax
+import jax.numpy as jnp
+from flax import nnx
 from jax import Array
 from jax import random
-import jax.numpy as jnp
 
 from robayesed.bamdp._rsac_core import entropy_loss
-from robayesed.bamdp._rsac_core import exp_transform
 from robayesed.bamdp._rsac_core import init_critic_state
 from robayesed.bamdp._rsac_core import init_entropy_state
 from robayesed.bamdp._rsac_core import init_policy_state
 from robayesed.bamdp._rsac_core import init_proposal_state
 from robayesed.bamdp._rsac_core import make_warmup_policy
+from robayesed.bamdp._rsac_core import shifted_exponential_mean
+from robayesed.bamdp._rsac_core import shifted_exponential_mse
 from robayesed.bamdp._rsac_core import soft_value
 from robayesed.bamdp._rsac_core import update_proposal
 from robayesed.bamdp._rsac_core import update_target
@@ -124,13 +125,7 @@ def collect_rollout(
             observation=observation,
             design=design,
         )
-        reward = reward_fn(
-            alpha=alpha,
-            next_observation=next_observation,
-            belief=belief,
-            observation=observation,
-            design=design,
-        )
+        reward = reward_fn(alpha, next_observation, belief, observation, design)
 
         cache = cache._replace(
             observations=cache.observations.at[:, time_index + 1].set(next_observation),
@@ -240,7 +235,7 @@ def bellman_targets(
     entropy_value: Array,
     num_design_samples: int,
 ) -> Array:
-    """Risk-sensitive TD values in ``T_eta``-space, per transition.
+    """Raw risk-sensitive TD values, per transition.
 
     Args:
         rng_key: Array
@@ -264,7 +259,7 @@ def bellman_targets(
 
     Returns:
         Array
-            TD values in ``T_eta``-space, shape ``(B,)``.
+            Raw TD values, shape ``(B,)``.
     """
     observations = batch.observations
     designs = batch.designs
@@ -285,7 +280,7 @@ def bellman_targets(
     next_value = soft_value(soft_q, risk_param)
 
     td_values = batch.reward + discount * batch.continuation * next_value
-    return exp_transform(td_values, risk_param)
+    return td_values
 
 
 def critic_loss(
@@ -295,13 +290,13 @@ def critic_loss(
     *,
     risk_param: float,
 ) -> tuple[Array, Array]:
-    """MSE in ``T_eta``-space between per-head Q and shared values.
+    """Shifted MSE in ``T_eta``-space between per-head Q and raw TD values.
 
     Args:
         critics: PoolingCriticEnsemble
             Online critic ensemble.
         values: Array
-            Pre-computed TD values in ``T_eta``-space, shape ``(B,)``.
+            Pre-computed raw TD values, shape ``(B,)``.
         batch: TransitionBatch
             Sampled flat transitions supplying the observation / design
             caches, decision times, and the design taken at each row.
@@ -317,8 +312,7 @@ def critic_loss(
     mask = step_mask(batch.time_index, designs.shape[-2])
     hidden = critics.encode(observations=batch.observations, designs=designs, mask=mask)
     q_values = critics.evaluate(hidden, batch.design)
-    squared_errors = (exp_transform(q_values, risk_param) - values[None]) ** 2
-    loss = jnp.mean(squared_errors)
+    loss = shifted_exponential_mse(q_values, values[None], risk_param)
     return loss, jax.lax.stop_gradient(hidden)
 
 
@@ -375,7 +369,7 @@ def policy_loss(
     q_min = jnp.min(q_values, axis=0)
 
     soft_q = q_min - entropy_value * sampled_log_probs
-    loss = -jnp.mean(exp_transform(soft_q, risk_param))
+    loss = -shifted_exponential_mean(soft_q, risk_param)
     log_prob_mean = jnp.mean(sampled_log_probs)
     return loss, log_prob_mean
 
@@ -391,8 +385,8 @@ def policy_loss(
 def training_step(
     rng_key: Array,
     batch: TransitionBatch,
-    policy_state: PolicyState,
-    critic_state: CriticState,
+    policy_state: PolicyState[GaussPoolingPolicy],
+    critic_state: CriticState[PoolingCriticEnsemble],
     entropy_state: EntropyState,
     *,
     risk_param: float,

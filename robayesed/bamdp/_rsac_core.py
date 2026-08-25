@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from flax import nnx
+from typing import TypeVar
+
 import jax
-from jax import Array
 import jax.numpy as jnp
-from jax.scipy.special import logsumexp
 import optax
+from flax import nnx
+from jax import Array
+from jax.scipy.special import logsumexp
 
 from robayesed.bamdp.types import CriticState
 from robayesed.bamdp.types import EntropyMult
@@ -28,6 +30,9 @@ from robayesed.policy import UniformRecurrentPolicy
 from robayesed.types import BeliefDynamics
 from robayesed.types import Rollout
 from robayesed.utils import batch_data
+
+PolicyT = TypeVar("PolicyT", bound=Policy)
+CriticT = TypeVar("CriticT", bound=Critic)
 
 
 def make_optimizer(
@@ -81,10 +86,10 @@ def make_warmup_policy(policy: Policy, design_dim: int) -> Policy:
 
 
 def init_policy_state(
-    policy: Policy,
+    policy: PolicyT,
     learning_rate: float,
     max_gradient_norm: float | None = None,
-) -> PolicyState:
+) -> PolicyState[PolicyT]:
     """Bundle the online policy with its optimizer.
 
     Args:
@@ -106,12 +111,12 @@ def init_policy_state(
 
 
 def init_critic_state(
-    critics: Critic,
-    targets: Critic,
+    critics: CriticT,
+    targets: CriticT,
     learning_rate: float,
     polyak_step: float,
     max_gradient_norm: float | None = None,
-) -> CriticState:
+) -> CriticState[CriticT]:
     """Bundle the online critic ensemble with its Polyak twin and optimizer.
 
     Args:
@@ -224,6 +229,115 @@ def exp_transform(v: Array, risk_param: float) -> Array:
     return jnp.expm1(risk_param * v) / risk_param
 
 
+def _broadcast_mask(mask: Array | None, shape: tuple[int, ...]) -> Array | None:
+    """Broadcast a trailing-dimension loss mask to ``shape``."""
+    if mask is None:
+        return None
+    leading_dims = len(shape) - mask.ndim
+    return jnp.broadcast_to(mask.reshape((1,) * leading_dims + mask.shape), shape)
+
+
+def _masked_mean(values: Array, mask: Array | None) -> Array:
+    """Mean over every entry, optionally restricted by a broadcast mask."""
+    mask_b = _broadcast_mask(mask, values.shape)
+    if mask_b is None:
+        return jnp.mean(values)
+    denom = jnp.maximum(jnp.sum(mask_b), 1.0)
+    return jnp.sum(jnp.where(mask_b.astype(bool), values, 0.0)) / denom
+
+
+def _masked_max(values: Array, mask: Array | None) -> Array:
+    """Maximum over valid entries of ``values``."""
+    mask_b = _broadcast_mask(mask, values.shape)
+    if mask_b is None:
+        return jnp.max(values)
+    valid = mask_b.astype(bool)
+    masked_max = jnp.max(jnp.where(valid, values, -jnp.inf))
+    return jnp.where(jnp.any(valid), masked_max, 0.0)
+
+
+def shifted_exponential_mse(
+    predictions: Array,
+    targets: Array,
+    risk_param: float,
+    mask: Array | None = None,
+) -> Array:
+    """Numerically stable MSE between exponential-utility transforms.
+
+    A single stop-gradient maximum is subtracted from both exponent fields.
+    The result is the ordinary transformed-space MSE multiplied by one
+    positive scalar for the whole batch, so it has the same minimiser and
+    gradient direction without materialising potentially overflowing values.
+
+    Args:
+        predictions: Array
+            Raw critic predictions.
+        targets: Array
+            Raw TD targets, broadcastable to ``predictions``.
+        risk_param: float
+            Exponential-utility parameter eta.
+        mask: Array | None
+            Optional trailing-dimension mask (for recurrent burn-in).
+
+    Returns:
+        Array
+            Scalar shifted transformed-space MSE.
+    """
+    predictions, targets = jnp.broadcast_arrays(predictions, targets)
+    if risk_param == 0.0:
+        return _masked_mean(jnp.square(predictions - targets), mask)
+
+    pred_exponent = risk_param * predictions
+    target_exponent = risk_param * targets
+    shift = jax.lax.stop_gradient(
+        jnp.maximum(
+            _masked_max(pred_exponent, mask),
+            _masked_max(target_exponent, mask),
+        )
+    )
+    mask_b = _broadcast_mask(mask, pred_exponent.shape)
+    if mask_b is not None:
+        valid = mask_b.astype(bool)
+        pred_exponent = jnp.where(valid, pred_exponent, shift)
+        target_exponent = jnp.where(valid, target_exponent, shift)
+    residual = (jnp.exp(pred_exponent - shift) - jnp.exp(target_exponent - shift)) / risk_param
+    return _masked_mean(jnp.square(residual), mask)
+
+
+def shifted_exponential_mean(
+    values: Array,
+    risk_param: float,
+    mask: Array | None = None,
+) -> Array:
+    """Stable, gradient-equivalent mean exponential-utility objective.
+
+    The additive ``-1 / eta`` term in ``T_eta`` is parameter-independent and
+    omitted. Subtracting one stop-gradient maximum scales the full objective's
+    gradient by a positive batch-wide constant while preserving its direction.
+
+    Args:
+        values: Array
+            Raw values entering the utility transform.
+        risk_param: float
+            Exponential-utility parameter eta.
+        mask: Array | None
+            Optional trailing-dimension mask (for recurrent burn-in).
+
+    Returns:
+        Array
+            Scalar shifted objective.
+    """
+    if risk_param == 0.0:
+        return _masked_mean(values, mask)
+
+    exponent = risk_param * values
+    shift = jax.lax.stop_gradient(_masked_max(exponent, mask))
+    mask_b = _broadcast_mask(mask, exponent.shape)
+    if mask_b is not None:
+        exponent = jnp.where(mask_b.astype(bool), exponent, shift)
+    return _masked_mean(jnp.exp(exponent - shift), mask) / risk_param
+
+
 def soft_value(Y: Array, risk_param: float) -> Array:
     """Sample estimate of the soft value ``V`` from per-sample surrogates.
 
@@ -262,7 +376,7 @@ def entropy_loss(
         Array
             Scalar dual loss.
     """
-    return -entropy_mult.log_value.value * jax.lax.stop_gradient(log_prob + entropy_target)
+    return -entropy_mult.log_value[...] * jax.lax.stop_gradient(log_prob + entropy_target)
 
 
 def update_target(

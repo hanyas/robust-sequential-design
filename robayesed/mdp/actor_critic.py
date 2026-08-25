@@ -5,26 +5,27 @@ from __future__ import annotations
 from functools import partial
 from typing import Callable
 
-from flax import nnx
 import jax
+import jax.numpy as jnp
+from flax import nnx
 from jax import Array
 from jax import random
-import jax.numpy as jnp
 
 from robayesed.buffer import ReplayBuffer
 from robayesed.buffer import WindowBatch
-from robayesed.critic import Critic
+from robayesed.critic import RecurrentCriticEnsemble
 from robayesed.mdp._rsac_core import entropy_loss
-from robayesed.mdp._rsac_core import exp_transform
 from robayesed.mdp._rsac_core import init_critic_state
 from robayesed.mdp._rsac_core import init_entropy_state
 from robayesed.mdp._rsac_core import init_policy_state
+from robayesed.mdp._rsac_core import shifted_exponential_mean
+from robayesed.mdp._rsac_core import shifted_exponential_mse
 from robayesed.mdp._rsac_core import soft_value
 from robayesed.mdp._rsac_core import update_target
 from robayesed.mdp.types import CriticState
 from robayesed.mdp.types import EntropyState
 from robayesed.mdp.types import PolicyState
-from robayesed.policy import Policy
+from robayesed.policy import GaussRecurrentPolicy
 from robayesed.types import Cache
 from robayesed.types import Dynamics
 from robayesed.types import MDPReward
@@ -66,7 +67,7 @@ def masked_mean(x: Array, mask: Array) -> Array:
 )
 def collect_rollout(
     rng_key: Array,
-    policy: Policy,
+    policy: GaussRecurrentPolicy,
     dynamics: Dynamics,
     reward_fn: MDPReward,
     *,
@@ -156,7 +157,7 @@ def collect_rollout(
 
 def execute_policy(
     rng_key: Array,
-    policy: Policy,
+    policy: GaussRecurrentPolicy,
     dynamics: Dynamics,
     reward_fn: MDPReward,
     *,
@@ -207,8 +208,8 @@ def execute_policy(
 
 def bellman_targets(
     rng_key: Array,
-    policy: Policy,
-    targets: Critic,
+    policy: GaussRecurrentPolicy,
+    targets: RecurrentCriticEnsemble,
     batch: WindowBatch,
     *,
     risk_param: float,
@@ -216,7 +217,7 @@ def bellman_targets(
     entropy_value: Array,
     num_design_samples: int,
 ) -> Array:
-    """Risk-sensitive TD values in ``T_eta``-space, per transition.
+    """Raw risk-sensitive TD values, per transition.
 
     Args:
         rng_key: Array
@@ -240,7 +241,7 @@ def bellman_targets(
 
     Returns:
         Array
-            TD values in ``T_eta``-space, shape ``(W + L, N)``.
+            Raw TD values, shape ``(W + L, N)``.
     """
     observations = batch.observations
     designs = batch.designs
@@ -259,23 +260,23 @@ def bellman_targets(
     next_value = soft_value(soft_q, risk_param)
 
     td_values = batch.reward + discount * batch.continuation * next_value
-    return exp_transform(td_values, risk_param)
+    return td_values
 
 
 def critic_loss(
-    critics: Critic,
+    critics: RecurrentCriticEnsemble,
     values: Array,
     batch: WindowBatch,
     *,
     risk_param: float,
 ) -> tuple[Array, Array]:
-    """MSE in ``T_eta``-space between per-head Q and shared values.
+    """Shifted MSE in ``T_eta``-space between per-head Q and raw TD values.
 
     Args:
         critics: Critic
             Online critic ensemble.
         values: Array
-            Pre-computed TD values in ``T_eta``-space, shape ``(W + L, N)``.
+            Pre-computed raw TD values, shape ``(W + L, N)``.
         batch: WindowBatch
             Sampled episode windows supplying the time-major observation /
             design windows, the design taken at each step, and the burn-in
@@ -291,15 +292,14 @@ def critic_loss(
     designs = batch.designs
     hidden = critics.encode_pathwise(batch.observations, designs)[:-1]
     q_values = critics.evaluate(hidden, designs[1:])
-    squared_errors = (exp_transform(q_values, risk_param) - values[None]) ** 2
-    loss = masked_mean(squared_errors, batch.loss_mask)
+    loss = shifted_exponential_mse(q_values, values[None], risk_param, mask=batch.loss_mask)
     return loss, jax.lax.stop_gradient(hidden)
 
 
 def policy_loss(
     rng_key: Array,
-    policy: Policy,
-    critics: Critic,
+    policy: GaussRecurrentPolicy,
+    critics: RecurrentCriticEnsemble,
     critic_hidden: Array,
     batch: WindowBatch,
     *,
@@ -347,7 +347,7 @@ def policy_loss(
     q_min = jnp.min(q_values, axis=0)
 
     soft_q = q_min - entropy_value * sampled_log_probs
-    loss = -masked_mean(exp_transform(soft_q, risk_param), batch.loss_mask)
+    loss = -shifted_exponential_mean(soft_q, risk_param, mask=batch.loss_mask)
     log_prob_mean = masked_mean(sampled_log_probs, batch.loss_mask)
     return loss, log_prob_mean
 
@@ -455,9 +455,9 @@ def training_step(
 
 def actor_critic(
     rng_key: Array,
-    policy: Policy,
-    critics: Critic,
-    targets: Critic,
+    policy: GaussRecurrentPolicy,
+    critics: RecurrentCriticEnsemble,
+    targets: RecurrentCriticEnsemble,
     dynamics: Dynamics,
     reward_fn: MDPReward,
     *,
@@ -481,7 +481,7 @@ def actor_critic(
     entropy_decay_rate: float = 0.0,
     max_gradient_norm: float | None = None,
     callback: Callable | None = None,
-) -> Policy:
+) -> GaussRecurrentPolicy:
     """Risk-sensitive SAC training loop for fully-observed MDPs.
 
     Args:
