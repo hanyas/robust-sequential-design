@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 from functools import partial
-from typing import Callable, NamedTuple
+from typing import Callable
+from typing import NamedTuple
 
 import distrax
+import jax.numpy as jnp
 from distrax import Block
 from distrax import MultivariateNormalDiag
 from distrax import ScalarAffine
 from jax import Array
-import jax.numpy as jnp
 
 from robayesed.inference.types import Kernel
 from robayesed.inference.weights import systematic_resampling
@@ -49,6 +50,7 @@ class LinearLikelihood(NamedTuple):
     step_size: float = 0.05
     noise_scale: float = 0.1
     jitter_scale: float = 1e-4
+    drag_coeff: float = 0.0
 
     def _bijector(self):
         return Block(ScalarAffine(shift=_DESIGN_SHIFT, scale=_DESIGN_SCALE), ndims=1)
@@ -60,7 +62,9 @@ class LinearLikelihood(NamedTuple):
 
     def _drift(self, theta: Array, obs: Array, design: Array) -> Array:
         _, dq = obs
-        return self.step_size * jnp.array([dq, self._feature(obs, design) @ theta])
+        acceleration = self._feature(obs, design) @ theta
+        acceleration -= self.drag_coeff * dq * jnp.abs(dq)
+        return self.step_size * jnp.array([dq, acceleration])
 
     def _noise_std(self) -> Array:
         base = jnp.array([0.0, self.noise_scale])
@@ -81,11 +85,11 @@ class LinearLikelihood(NamedTuple):
     def log_prob(self, next_obs: Array, theta: Array, obs: Array, design: Array) -> Array:
         return self._dist(theta, obs, design).log_prob(next_obs)
 
-    def statistics(self, obs: Array, design: Array) -> tuple[Array, Array, Array]:
-        _, dq = obs
-        feat = self._feature(obs, design)
+    def statistics(self, observation: Array, design: Array) -> tuple[Array, Array, Array]:
+        _, dq = observation
+        feat = self._feature(observation, design)
         H = self.step_size * jnp.stack([jnp.zeros_like(feat), feat])
-        h = obs + self.step_size * jnp.array([dq, 0.0])
+        h = observation + self.step_size * jnp.array([dq, -self.drag_coeff * dq * jnp.abs(dq)])
         R = jnp.diag(self._noise_std() ** 2)
         return H, h, R
 
@@ -98,7 +102,7 @@ _DEFAULT_GOAL_COST = jnp.array([1.0, 0.1])
 _DEFAULT_DESIGN_COST = jnp.array([1e-3])
 
 
-def create_linear_ssm():
+def create_linear_ssm(drag_coeff: float = 0.0):
     """Linear state-space model with the default Gaussian prior.
 
     Returns:
@@ -108,7 +112,7 @@ def create_linear_ssm():
     from robayesed.envs.types import SSM
 
     return SSM(
-        likelihood=LinearLikelihood(),
+        likelihood=LinearLikelihood(drag_coeff=drag_coeff),
         prior=GaussianPrior(
             mean=_DEFAULT_PRIOR_MEAN,
             cov=jnp.diag(_DEFAULT_PRIOR_SCALE**2),
@@ -157,6 +161,7 @@ def create_linear_bamdp(
     num_particles: int = 128,
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
+    drag_coeff: float = 0.0,
 ):
     """Linear BA-MDP with an SMC belief and robust info-gain reward.
 
@@ -179,7 +184,7 @@ def create_linear_bamdp(
     from robayesed.envs.rewards import robust_info_gain_reward
     from robayesed.envs.types import BAMDP
 
-    likelihood = LinearLikelihood()
+    likelihood = LinearLikelihood(drag_coeff=drag_coeff)
     prior = GaussianPrior(
         mean=_DEFAULT_PRIOR_MEAN,
         cov=jnp.diag(_DEFAULT_PRIOR_SCALE**2),
@@ -200,7 +205,7 @@ def create_linear_bamdp(
     )
 
 
-def create_linear_kalman_bamdp():
+def create_linear_kalman_bamdp(drag_coeff: float = 0.0):
     """Linear BA-MDP with closed-form Kalman beliefs and rewards.
 
     Returns:
@@ -212,7 +217,7 @@ def create_linear_kalman_bamdp():
     from robayesed.envs.rewards import kalman_robust_info_gain_reward
     from robayesed.envs.types import BAMDP
 
-    likelihood = LinearLikelihood()
+    likelihood = LinearLikelihood(drag_coeff=drag_coeff)
     prior = GaussianPrior(
         mean=_DEFAULT_PRIOR_MEAN,
         cov=jnp.diag(_DEFAULT_PRIOR_SCALE**2),
