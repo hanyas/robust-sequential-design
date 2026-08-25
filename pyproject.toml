@@ -24,6 +24,10 @@ dependencies = [
 test = [
   "pytest>=8.0",
 ]
+lint = [
+  "black==26.5.1",
+  "isort==8.0.1",
+]
 
 [tool.setuptools.packages.find]
 include = ["robayesed*"]
@@ -34,7 +38,15 @@ testpaths = ["tests"]
 
 [tool.black]
 line-length = 120
+target-version = ["py311"]
 
 [tool.isort]
 profile = "black"
-line_length = 120
+force_single_line = true
+
+[tool.pylint.design]
+max-args = 10
+max-locals = 16
+
+[tool.pyright]
+stubPath = "typings"
