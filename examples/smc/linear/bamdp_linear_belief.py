@@ -2,11 +2,10 @@
 
 import argparse
 
+import jax.numpy as jnp
 from distrax import Block
 from flax import nnx
 from jax import random
-import jax.numpy as jnp
-import matplotlib.pyplot as plt
 
 from robayesed.bamdp import policy_gradient
 from robayesed.bamdp import smc_for_bamdp
@@ -23,10 +22,8 @@ from robayesed.inference import make_cov_proposal
 from robayesed.policy import BeliefTokenizer
 from robayesed.policy import GaussDecoder
 from robayesed.policy import GaussSetPolicy
-from robayesed.policy import MultiHeadGaussDecoder
 from robayesed.policy import SetEncoder
 from robayesed.policy import Tanh
-from robayesed.utils import enable_compilation_cache
 
 # jax.config.update("jax_enable_x64", True)
 
@@ -141,8 +138,8 @@ def main():
         ess_threshold=args.ess_threshold,
     )
 
-    prior_mean = env.dynamics.prior.mean
-    prior_std = jnp.sqrt(jnp.diag(env.dynamics.prior.cov))
+    prior_mean = ssm.prior.mean
+    prior_std = jnp.sqrt(jnp.diag(ssm.prior.cov))
 
     encoder = SetEncoder(
         tokenizer=BeliefTokenizer(

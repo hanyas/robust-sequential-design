@@ -8,46 +8,19 @@ from jax import Array
 
 from robayesed.bamdp import _rsac_pooling
 from robayesed.bamdp import _rsac_recurrent
-from robayesed.critic import Critic
 from robayesed.critic import PoolingCriticEnsemble
 from robayesed.critic import RecurrentCriticEnsemble
 from robayesed.policy import GaussPoolingPolicy
 from robayesed.policy import GaussRecurrentPolicy
-from robayesed.policy import Policy
 from robayesed.types import BAMDPReward
 from robayesed.types import BeliefDynamics
 
 
-def _route(policy, critics):
-    """Pick the implementation module for a given ``(policy, critics)`` pair.
-
-    Args:
-        policy:
-            Online policy instance; its concrete type selects the variant.
-        critics:
-            Online critic ensemble, or ``None``; validated against the
-            policy's variant when given.
-
-    Returns:
-        module
-            The implementation module of the selected variant.
-    """
-    if isinstance(policy, GaussPoolingPolicy):
-        if critics is not None and not isinstance(critics, PoolingCriticEnsemble):
-            raise TypeError("GaussPoolingPolicy requires a PoolingCriticEnsemble; " f"got {type(critics).__name__}.")
-        return _rsac_pooling
-    if isinstance(policy, GaussRecurrentPolicy):
-        if critics is not None and not isinstance(critics, RecurrentCriticEnsemble):
-            raise TypeError(f"GaussRecurrentPolicy requires a RecurrentCriticEnsemble; got {type(critics).__name__}.")  # fmt: skip
-        return _rsac_recurrent
-    raise TypeError(f"unsupported policy type {type(policy).__name__}; expected one of " "GaussPoolingPolicy, GaussRecurrentPolicy.")  # fmt: skip
-
-
 def actor_critic(
     rng_key: Array,
-    policy: Policy,
-    critics: Critic,
-    targets: Critic,
+    policy: GaussPoolingPolicy | GaussRecurrentPolicy,
+    critics: PoolingCriticEnsemble | RecurrentCriticEnsemble,
+    targets: PoolingCriticEnsemble | RecurrentCriticEnsemble,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     *,
@@ -73,7 +46,7 @@ def actor_critic(
     proposal_learning_rate: float = 3e-4,
     proposal_batch_size: int | None = None,
     callback: Callable | None = None,
-) -> Policy:
+) -> GaussPoolingPolicy | GaussRecurrentPolicy:
     """Train a BA-MDP risk-sensitive SAC policy.
 
     Args:
@@ -165,8 +138,47 @@ def actor_critic(
             The trained online policy (same concrete type as the input
             ``policy``).
     """
-    impl = _route(policy, critics)
-    return impl.train_actor_critic(
+    if isinstance(policy, GaussPoolingPolicy):
+        if not isinstance(critics, PoolingCriticEnsemble):
+            raise TypeError(f"GaussPoolingPolicy requires a PoolingCriticEnsemble; got {type(critics).__name__}.")
+        if not isinstance(targets, PoolingCriticEnsemble):
+            raise TypeError(f"GaussPoolingPolicy requires pooling target critics; got {type(targets).__name__}.")
+        return _rsac_pooling.train_actor_critic(
+            rng_key=rng_key,
+            policy=policy,
+            critics=critics,
+            targets=targets,
+            dynamics=dynamics,
+            reward_fn=reward_fn,
+            alpha=alpha,
+            discount=discount,
+            entropy_init_mult=entropy_init_mult,
+            num_time_steps=num_time_steps,
+            num_sim_envs=num_sim_envs,
+            max_buffer_size=max_buffer_size,
+            min_buffer_size=min_buffer_size,
+            window_length=window_length,
+            burn_in_length=burn_in_length,
+            num_learning_epochs=num_learning_epochs,
+            num_shared_updates=num_shared_updates,
+            shared_batch_size=shared_batch_size,
+            num_design_samples=num_design_samples,
+            policy_learning_rate=policy_learning_rate,
+            critic_learning_rate=critic_learning_rate,
+            polyak_learning_rate=polyak_learning_rate,
+            entropy_learning_rate=entropy_learning_rate,
+            entropy_decay_rate=entropy_decay_rate,
+            max_gradient_norm=max_gradient_norm,
+            proposal_learning_rate=proposal_learning_rate,
+            proposal_batch_size=proposal_batch_size,
+            callback=callback,
+        )
+
+    if not isinstance(critics, RecurrentCriticEnsemble):
+        raise TypeError(f"GaussRecurrentPolicy requires a RecurrentCriticEnsemble; got {type(critics).__name__}.")
+    if not isinstance(targets, RecurrentCriticEnsemble):
+        raise TypeError(f"GaussRecurrentPolicy requires recurrent target critics; got {type(targets).__name__}.")
+    return _rsac_recurrent.train_actor_critic(
         rng_key=rng_key,
         policy=policy,
         critics=critics,
@@ -200,7 +212,7 @@ def actor_critic(
 
 def execute_policy(
     rng_key: Array,
-    policy: Policy,
+    policy: GaussPoolingPolicy | GaussRecurrentPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     *,
@@ -237,8 +249,18 @@ def execute_policy(
             ``designs[:, t]`` is the design chosen at decision time
             ``t``, and ``rewards`` of shape ``(N, T)``.
     """
-    impl = _route(policy, critics=None)
-    return impl.execute_policy(
+    if isinstance(policy, GaussPoolingPolicy):
+        return _rsac_pooling.execute_policy(
+            rng_key=rng_key,
+            policy=policy,
+            dynamics=dynamics,
+            reward_fn=reward_fn,
+            alpha=alpha,
+            num_time_steps=num_time_steps,
+            num_sim_envs=num_sim_envs,
+            stochastic=stochastic,
+        )
+    return _rsac_recurrent.execute_policy(
         rng_key=rng_key,
         policy=policy,
         dynamics=dynamics,

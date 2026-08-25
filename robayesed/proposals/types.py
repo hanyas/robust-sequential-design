@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+from abc import ABC
+from abc import abstractmethod
 
+from distrax import Bijector
+from flax import nnx
 from jax import Array
 
 
-class ParameterProposal(Protocol):
-    """Minimal API for history-conditioned proposals."""
+class ParameterProposal(nnx.Module, ABC):
+    """Abstract NNX module for history-conditioned parameter proposals."""
 
+    @property
+    @abstractmethod
+    def bijector(self) -> Bijector | None: ...
+
+    @abstractmethod
     def log_prob(
         self,
         theta: Array,
@@ -18,6 +26,7 @@ class ParameterProposal(Protocol):
         mask: Array,
     ) -> Array: ...
 
+    @abstractmethod
     def sample_and_log_prob(
         self,
         rng_key: Array,
@@ -27,6 +36,7 @@ class ParameterProposal(Protocol):
         mask: Array,
     ) -> tuple[Array, Array]: ...
 
+    @abstractmethod
     def prefix_log_prob(
         self,
         theta: Array,

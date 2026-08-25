@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from jax import Array
 import jax.numpy as jnp
+from jax import Array
 
 from robayesed.types import GaussianLikelihood
 from robayesed.types import KalmanBelief

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
+import jax.numpy as jnp
 from jax import Array
 from jax import random
-import jax.numpy as jnp
 
 from robayesed.types import Rollout
 

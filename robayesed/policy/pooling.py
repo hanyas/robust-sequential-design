@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import jax.numpy as jnp
+import optax
 from distrax import Bijector
 from flax import nnx
 from jax import Array
-import jax.numpy as jnp
-import optax
 
 from robayesed.arch import PoolingEncoder
 from robayesed.policy.decoder import GaussDecoder
@@ -312,7 +312,7 @@ def train_gauss_pooling_policy(
     Returns:
         tuple[Array, Array]
             Scalar M-step loss and the global L2 gradient norm before the
-            optimizer update (``optax.global_norm``).
+            optimizer update.
     """
 
     def loss_fn(p: GaussPoolingPolicy) -> Array:
@@ -320,6 +320,6 @@ def train_gauss_pooling_policy(
         return -1.0 * sign * jnp.mean(log_probs)
 
     loss, grads = nnx.value_and_grad(loss_fn)(policy)
-    grad_norm = optax.global_norm(grads)
+    grad_norm = optax.tree.norm(grads)
     optimizer.update(policy, grads)
     return loss, grad_norm

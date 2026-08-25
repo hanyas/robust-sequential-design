@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import jax
+import jax.numpy as jnp
 from jax import Array
 from jax import random
-import jax.numpy as jnp
 
 from robayesed.envs import create_linear_ssm
 from robayesed.inference import effective_sample_size
@@ -104,7 +104,7 @@ def run_ibis(
             )
 
         def false_fn(current_belief: SMCBelief) -> tuple[SMCBelief, Array]:
-            return current_belief, jnp.nan
+            return current_belief, jnp.asarray(jnp.nan)
 
         belief, move_acceptance = jax.lax.cond(
             pred=should_move,

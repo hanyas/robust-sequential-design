@@ -1,15 +1,15 @@
 from __future__ import annotations
 
-from flax import nnx
 import jax
+import jax.numpy as jnp
+from flax import nnx
 from jax import Array
 from jax import random
-import jax.numpy as jnp
 
-from robayesed.inference.types import Kernel
 from robayesed.inference.statistics import full_gaussian_log_prob
-from robayesed.inference.tilting import log_alpha_target
 from robayesed.inference.statistics import weighted_moments
+from robayesed.inference.tilting import log_alpha_target
+from robayesed.inference.types import Kernel
 from robayesed.proposals import ParameterProposal
 from robayesed.types import Likelihood
 from robayesed.types import Prior
@@ -279,6 +279,8 @@ class LearnedIndependentKernel:
 
     @property
     def module(self) -> ParameterProposal:
+        if self.proposal is None:
+            raise RuntimeError("the live proposal module is unavailable inside a transformed kernel")
         return self.proposal
 
     def _current_state(self):
@@ -300,6 +302,8 @@ class LearnedIndependentKernel:
         num_moves = self.num_moves
         num_particles = belief.particles.shape[0]
 
+        if self.graphdef is None:
+            raise RuntimeError("the learned kernel has no proposal graph definition")
         proposal = nnx.merge(self.graphdef, self._current_state())
         mask = (jnp.arange(designs.shape[-2]) < time_index).astype(designs.dtype)
         log_r_current = proposal.log_prob(belief.particles, observations, designs, mask)
@@ -366,7 +370,7 @@ class LearnedIndependentKernel:
 def create_learned_independent_kernel(
     proposal: ParameterProposal,
     num_moves: int = 4,
-) -> Kernel:
+) -> LearnedIndependentKernel:
     """Create a trainable learned independent-MH kernel.
 
     Args:

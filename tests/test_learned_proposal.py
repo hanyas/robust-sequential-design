@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import distrax
-from flax import nnx
 import jax
-from jax import Array
-from jax import random
 import jax.numpy as jnp
 import optax
 import pytest
+from flax import nnx
+from jax import Array
+from jax import random
 
 from robayesed.envs import SMCBeliefDynamics
 from robayesed.envs import create_linear_ssm
+from robayesed.envs.models.linear import GaussianPrior
 from robayesed.inference import FlowProposalHead
 from robayesed.inference import GaussProposalHead
 from robayesed.inference import PoolingEncoder
@@ -28,10 +29,10 @@ from robayesed.inference import pretrain_parameter_proposal
 from robayesed.inference import systematic_resampling
 from robayesed.inference import train_independent_parameter_proposal
 from robayesed.inference import train_random_walk_parameter_proposal
+from robayesed.inference.imh import LearnedIndependentKernel
 from robayesed.inference.types import TrainableKernel
 from robayesed.policy import UniformRecurrentPolicy
 from robayesed.types import Likelihood
-from robayesed.types import Prior
 from robayesed.utils import load_module_state
 from robayesed.utils import save_module_state
 from tests.test_independent_kernel import _generate_trajectory
@@ -41,12 +42,12 @@ from tests.test_independent_kernel import _run_kalman
 
 def _make_proposal(
     likelihood: Likelihood,
-    prior: Prior,
+    prior: GaussianPrior,
     seed: int = 0,
     full_covariance: bool = False,
     step_model: bool = False,
     bijector=None,
-) -> PoolingProposal:
+) -> PoolingProposal[GaussProposalHead]:
     rngs = nnx.Rngs(seed)
     encoder = PoolingEncoder(
         tokenizer=TransitionTokenizer(obs_dim=likelihood.obs_dim, design_dim=likelihood.design_dim),
@@ -70,10 +71,10 @@ def _make_proposal(
 
 def _make_flow_proposal(
     likelihood: Likelihood,
-    prior: Prior,
+    prior: GaussianPrior,
     seed: int = 0,
     bijector=None,
-) -> PoolingProposal:
+) -> PoolingProposal[FlowProposalHead]:
     rngs = nnx.Rngs(seed)
     encoder = PoolingEncoder(
         tokenizer=TransitionTokenizer(obs_dim=likelihood.obs_dim, design_dim=likelihood.design_dim),
@@ -335,7 +336,7 @@ def test_random_walk_pair_training_decreases_nll() -> None:
     step_proposal = _make_proposal(ssm.likelihood, ssm.prior, seed=2, step_model=True)
     kernel = create_learned_random_walk_kernel(step_proposal, num_moves=1)
     optimizer = nnx.Optimizer(
-        kernel.module,
+        step_proposal,
         optax.chain(optax.clip_by_global_norm(10.0), optax.adam(1e-2)),
         wrt=nnx.Param,
     )
@@ -396,7 +397,12 @@ def test_parameter_updates_reach_jitted_sweep_without_retrace() -> None:
     @jax.jit
     def probe(dyn: SMCBeliefDynamics) -> Array:
         traces.append(None)
-        module = nnx.merge(dyn.kernel.graphdef, dyn.kernel.state)
+        if not isinstance(dyn.kernel, LearnedIndependentKernel):
+            raise TypeError("expected a learned independent kernel")
+        graphdef = dyn.kernel.graphdef
+        if graphdef is None:
+            raise RuntimeError("learned kernel has no proposal graph definition")
+        module = nnx.merge(graphdef, dyn.kernel.state)
         return module.log_prob(theta, observations, designs, mask)
 
     before = probe(dynamics)

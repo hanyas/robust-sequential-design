@@ -2,18 +2,19 @@
 
 from __future__ import annotations
 
-from functools import partial
 import math
-from typing import Callable, NamedTuple
+from functools import partial
+from typing import Callable
+from typing import NamedTuple
 
 import distrax
+import jax
+import jax.numpy as jnp
 from distrax import Block
 from distrax import Lambda
 from distrax import ScalarAffine
 from distrax import Transformed
-import jax
 from jax import Array
-import jax.numpy as jnp
 from jax.scipy.special import log_ndtr
 
 from robayesed.inference.types import Kernel
@@ -122,7 +123,7 @@ class ElasticityLikelihood(NamedTuple):
 
         lower = y <= self.epsilon
         upper = y >= 1.0 - self.epsilon
-        return jnp.where(lower, log_lower, jnp.where(upper, log_upper, log_cont))
+        return jax.lax.select(lower, log_lower, jax.lax.select(upper, log_upper, log_cont))
 
     def init(self, rng_key: Array) -> Array:
         return jnp.zeros(1)

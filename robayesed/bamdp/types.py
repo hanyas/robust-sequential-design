@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+from typing import Generic
 from typing import NamedTuple
+from typing import TypeVar
 
+import jax.numpy as jnp
 from flax import nnx
 from jax import Array
-import jax.numpy as jnp
 
 from robayesed.critic import Critic
 from robayesed.inference import TrainableKernel
 from robayesed.policy import Policy
+
+PolicyT = TypeVar("PolicyT", bound=Policy)
+CriticT = TypeVar("CriticT", bound=Critic)
 
 
 class EntropyMult(nnx.Module):
@@ -21,10 +26,10 @@ class EntropyMult(nnx.Module):
 
     @property
     def value(self) -> Array:
-        return jnp.exp(self.log_value.value)
+        return jnp.exp(self.log_value[...])
 
 
-class PolicyState(NamedTuple):
+class PolicyState(NamedTuple, Generic[PolicyT]):
     """Policy learner state.
 
     Fields:
@@ -34,11 +39,11 @@ class PolicyState(NamedTuple):
             Adam optimizer over the policy's Params.
     """
 
-    module: Policy
+    module: PolicyT
     optimizer: nnx.Optimizer
 
 
-class CriticState(NamedTuple):
+class CriticState(NamedTuple, Generic[CriticT]):
     """Critic learner state.
 
     Fields:
@@ -52,8 +57,8 @@ class CriticState(NamedTuple):
             The target ensemble's soft-update step.
     """
 
-    module: Critic
-    target: Critic
+    module: CriticT
+    target: CriticT
     optimizer: nnx.Optimizer
     polyak_step: float
 

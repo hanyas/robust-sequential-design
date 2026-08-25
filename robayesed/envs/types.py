@@ -2,24 +2,31 @@
 
 from __future__ import annotations
 
+from typing import Generic
 from typing import NamedTuple
+from typing import TypeVar
 
+import jax.numpy as jnp
 from flax import nnx
 from jax import Array
-import jax.numpy as jnp
+from jax.typing import ArrayLike
 
 from robayesed.types import BAMDPReward
 from robayesed.types import BeliefDynamics
+from robayesed.types import BeliefT
 from robayesed.types import Dynamics
 from robayesed.types import Likelihood
 from robayesed.types import MDPReward
 from robayesed.types import Prior
 
+LikelihoodT = TypeVar("LikelihoodT", bound=Likelihood)
+PriorT = TypeVar("PriorT", bound=Prior)
+
 
 class Normalizer(nnx.Module):
     """Constant per-dim affine layer mapping ``[low, high] -> [-1, 1]``."""
 
-    def __init__(self, low: Array, high: Array):
+    def __init__(self, low: ArrayLike, high: ArrayLike):
         low = jnp.asarray(low)
         high = jnp.asarray(high)
         self.center = nnx.data(0.5 * (low + high))
@@ -32,11 +39,11 @@ class Normalizer(nnx.Module):
         return self.center + y * self.half_span
 
 
-class SSM(NamedTuple):
+class SSM(NamedTuple, Generic[LikelihoodT, PriorT]):
     """State-space model: observation likelihood + prior over its parameters."""
 
-    likelihood: Likelihood
-    prior: Prior
+    likelihood: LikelihoodT
+    prior: PriorT
     normalizer: Normalizer | None = None
 
     @property
@@ -67,11 +74,11 @@ class MDP(NamedTuple):
         return self.dynamics.design_dim
 
 
-class BAMDP(NamedTuple):
+class BAMDP(NamedTuple, Generic[BeliefT]):
     """Belief-augmented MDP: belief-conditioned dynamics + robust reward."""
 
-    dynamics: BeliefDynamics
-    reward_fn: BAMDPReward
+    dynamics: BeliefDynamics[BeliefT]
+    reward_fn: BAMDPReward[BeliefT]
     normalizer: Normalizer | None = None
 
     @property

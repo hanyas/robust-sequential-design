@@ -5,9 +5,9 @@ from __future__ import annotations
 from typing import NamedTuple
 
 import jax
+import jax.numpy as jnp
 from jax import Array
 from jax import random
-import jax.numpy as jnp
 
 from robayesed.envs import LogNormalPrior
 from robayesed.envs import SMCBeliefDynamics
@@ -23,12 +23,32 @@ class _FlatLikelihood(NamedTuple):
     design_dim: int = 1
     param_dim: int = 1
 
-    def log_prob(self, next_observation: Array, theta: Array, observation: Array, design: Array) -> Array:
+    def init(self, rng_key: Array) -> Array:
+        return jnp.zeros((self.obs_dim,))
+
+    def sample(
+        self,
+        rng_key: Array,
+        theta: Array,
+        observations: Array,
+        design: Array,
+    ) -> Array:
+        return jnp.zeros_like(observations)
+
+    def log_prob(
+        self,
+        next_observations: Array,
+        theta: Array,
+        observations: Array,
+        design: Array,
+    ) -> Array:
         return jnp.asarray(0.0)
 
 
 class _RecordingKernel(NamedTuple):
     """Move kernel that reports the ESS fraction of the cloud it receives."""
+
+    name = "recording"
 
     def apply(
         self,

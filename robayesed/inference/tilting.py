@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import jax
-from jax import Array
 import jax.numpy as jnp
+from jax import Array
 
 from robayesed.inference.weights import normalize_log_weights
 from robayesed.types import Likelihood

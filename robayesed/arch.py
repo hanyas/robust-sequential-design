@@ -11,12 +11,13 @@ circular.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Sequence
+from typing import TYPE_CHECKING
+from typing import Sequence
 
-from flax import nnx
 import jax
-from jax import Array
 import jax.numpy as jnp
+from flax import nnx
+from jax import Array
 
 if TYPE_CHECKING:
     from robayesed.types import Tokenizer
@@ -373,7 +374,7 @@ class WeightedPMA(nnx.Module):
 
         x_n = self.norm_x(x_flat)
 
-        q = jnp.broadcast_to(self.seed.value, (B, 1, D))
+        q = jnp.broadcast_to(self.seed[...], (B, 1, D))
         q_n = self.norm_q(q)
 
         Q = self.q_proj(q_n).reshape(B, 1, H, Dh)
@@ -428,16 +429,14 @@ class SetEncoder(nnx.Module):
         self.tokenizer = tokenizer
         self.output_dim = int(output_dim)
 
-        attention_kwargs = dict(
-            hidden_dim=hidden_dim,
-            num_heads=num_heads,
-            rngs=rngs,
-        )
-
         self.input_proj = nnx.Linear(tokenizer.raw_dim, hidden_dim, rngs=rngs)
-        self.blocks = nnx.List([SetAttentionBlock(**attention_kwargs) for _ in range(num_blocks)])
+        self.blocks = nnx.List(
+            [SetAttentionBlock(hidden_dim=hidden_dim, num_heads=num_heads, rngs=rngs) for _ in range(num_blocks)]
+        )
         self.final_norm = nnx.LayerNorm(hidden_dim, rngs=rngs)
-        self.pmas = nnx.List([WeightedPMA(**attention_kwargs) for _ in range(tokenizer.num_weights)])
+        self.pmas = nnx.List(
+            [WeightedPMA(hidden_dim=hidden_dim, num_heads=num_heads, rngs=rngs) for _ in range(tokenizer.num_weights)]
+        )
         self.output_proj = nnx.Linear(tokenizer.num_weights * hidden_dim, output_dim, rngs=rngs)
 
     @staticmethod

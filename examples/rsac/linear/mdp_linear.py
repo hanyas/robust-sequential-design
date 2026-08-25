@@ -2,12 +2,12 @@
 
 import argparse
 
+import jax.numpy as jnp
+import matplotlib.pyplot as plt
 from distrax import Block
 from flax import nnx
 from jax import random
-import jax.numpy as jnp
 from jax.scipy.special import logsumexp
-import matplotlib.pyplot as plt
 
 from robayesed.critic import CriticHead
 from robayesed.critic import create_recurrent_critic_ensemble
@@ -27,9 +27,8 @@ def plot_trajectories(observations, designs):
     design_dim = designs.shape[2]
     n_rows = obs_dim + design_dim
 
-    fig, axes = plt.subplots(n_rows, 1, figsize=(8, 2.5 * n_rows), sharex=False)
-    if n_rows == 1:
-        axes = [axes]
+    fig, _ = plt.subplots(n_rows, 1, figsize=(8, 2.5 * n_rows), sharex=False)
+    axes = fig.axes
 
     for i in range(obs_dim):
         axes[i].plot(observations[:, :, i].T, color="steelblue", alpha=0.4, lw=1)

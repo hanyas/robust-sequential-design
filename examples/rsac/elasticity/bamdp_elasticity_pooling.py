@@ -2,10 +2,10 @@
 
 import argparse
 
+import jax.numpy as jnp
 from distrax import Block
 from flax import nnx
 from jax import random
-import jax.numpy as jnp
 
 from robayesed.bamdp import actor_critic
 from robayesed.bamdp import smc_for_bamdp

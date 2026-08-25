@@ -2,12 +2,10 @@
 
 import argparse
 
+import jax.numpy as jnp
 from distrax import Block
 from flax import nnx
-import jax
 from jax import random
-import jax.numpy as jnp
-import matplotlib.pyplot as plt
 
 from robayesed.bamdp import policy_gradient
 from robayesed.bamdp import smc_for_bamdp
@@ -21,7 +19,6 @@ from robayesed.inference import create_learned_independent_kernel
 from robayesed.inference import create_learned_random_walk_kernel
 from robayesed.inference import create_random_walk_kernel
 from robayesed.inference import make_cov_proposal
-from robayesed.policy import GaussDecoder
 from robayesed.policy import GaussPoolingPolicy
 from robayesed.policy import MultiHeadGaussDecoder
 from robayesed.policy import PairTokenizer

@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import Callable
 
 import jax
-from jax import Array
 import jax.numpy as jnp
+from jax import Array
 
 from robayesed.inference.weights import effective_sample_size
 from robayesed.inference.weights import normalize_log_weights

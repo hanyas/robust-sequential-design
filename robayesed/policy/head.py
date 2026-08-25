@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import jax.numpy as jnp
 from distrax import Bijector
 from distrax import MultivariateNormalDiag
 from distrax import Transformed
 from flax import nnx
 from jax import Array
 from jax import random
-import jax.numpy as jnp
 
 from robayesed.policy.decoder import GaussDecoder
 

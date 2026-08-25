@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol, runtime_checkable
+from typing import Any
+from typing import Protocol
+from typing import runtime_checkable
 
 from jax import Array
 
@@ -13,7 +15,8 @@ from robayesed.types import SMCBelief
 class RecurrentPolicy(Protocol):
     r"""Recurrent design policy $\pi_\phi(\xi_t \mid x_t, \xi_{t-1}, h_{t-1})$."""
 
-    dim: int
+    @property
+    def dim(self) -> int: ...
 
     def reset(self, batch_size: int) -> Any: ...
 
@@ -82,7 +85,8 @@ class RecurrentPolicy(Protocol):
 class PoolingPolicy(Protocol):
     r"""Permutation-invariant deep-set design policy"""
 
-    dim: int
+    @property
+    def dim(self) -> int: ...
 
     def reset(self, batch_size: int) -> None: ...
 
@@ -131,7 +135,8 @@ class PoolingPolicy(Protocol):
 class SetPolicy(Protocol):
     r"""Belief-conditioned design policy $\pi_\phi(\xi_t \mid b_t, x_t)$."""
 
-    dim: int
+    @property
+    def dim(self) -> int: ...
 
     def reset(self, batch_size: int) -> Any: ...
 

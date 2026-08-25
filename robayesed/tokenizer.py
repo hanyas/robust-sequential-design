@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import jax.numpy as jnp
 from flax import nnx
 from jax import Array
-import jax.numpy as jnp
 
 if TYPE_CHECKING:
     from robayesed.envs.types import Normalizer
@@ -185,5 +185,7 @@ class BeliefTokenizer(nnx.Module):
         log_alpha = jnp.log(weights + 1e-12)
         if not self.use_nominal:
             return tokens, log_alpha[..., None]
+        if nominal_weights is None:
+            raise ValueError("nominal_weights is required when use_nominal=True")
         log_nominal = jnp.log(nominal_weights + 1e-12)
         return tokens, jnp.stack([log_alpha, log_nominal], axis=-1)

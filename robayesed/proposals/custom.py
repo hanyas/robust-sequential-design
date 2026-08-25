@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Callable
 
+import jax.numpy as jnp
 from jax import Array
 from jax import random
-import jax.numpy as jnp
 
 
 def make_cov_proposal(scale: float = 1.0) -> Callable:

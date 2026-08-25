@@ -1,37 +1,12 @@
-"""J_alpha from ``execute_policy`` returns vs from ``smc_for_bamdp`` log-evidence.
-
-The RSAC eval callbacks used to estimate the risk-sensitive objective by rolling
-out ``execute_policy`` and forming, from the per-episode returns ``R``,
-
-    J_alpha = (logsumexp(risk_param * R) - log N) / risk_param.
-
-They now read ``log_evidence`` straight out of ``smc_for_bamdp`` and set
-
-    J_alpha = log_evidence / risk_param.
-
-Both rollout paths draw the next observation from the same alpha-tilted
-belief-predictive ``dynamics.sample`` and score it with the same ``reward_fn``.
-``smc_for_bamdp`` adds history log-weights, optional resampling, a slew penalty
-and an entropy bonus on top. Under the eval settings the callbacks actually use
--- ``slew_rate=0``, ``ess_threshold=0`` (history resampling disabled) and no
-entropy term -- the per-step log-evidence increment is
-``logsumexp(W + risk_param * r) - logsumexp(W)``, and with the weights never
-resampled these telescope to ``logsumexp(risk_param * R) - log N``. So the two
-J_alpha expressions are the *same* estimator, not merely two estimators of the
-same quantity.
-
-``test_smc_log_evidence_matches_return_logsumexp`` pins the exact identity down
-on shared trajectories; ``test_execute_policy_and_smc_agree_on_jalpha`` checks
-the two full pipelines land on the same value up to Monte-Carlo noise.
-"""
+"""J_alpha from ``execute_policy`` returns vs from ``smc_for_bamdp`` log-evidence."""
 
 from __future__ import annotations
 
+import jax.numpy as jnp
 from distrax import Block
 from flax import nnx
 from jax import Array
 from jax import random
-import jax.numpy as jnp
 from jax.scipy.special import logsumexp
 
 from robayesed.bamdp import execute_policy

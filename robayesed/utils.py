@@ -1,15 +1,17 @@
 from __future__ import annotations
 
-from functools import partial
 import math
-from pathlib import Path
 import pickle
-from typing import Any, Sequence, TypeVar
+from functools import partial
+from pathlib import Path
+from typing import Any
+from typing import Sequence
+from typing import TypeVar
 
 import jax
+import jax.numpy as jnp
 from jax import Array
 from jax import random
-import jax.numpy as jnp
 
 T = TypeVar("T")
 
@@ -31,17 +33,17 @@ def custom_split(rng_key: Array, num: int) -> tuple[Array, Array]:
     return keys[0], keys[1:]
 
 
-def tree_take(tree: Any, indices: Array) -> Any:
+def tree_take(tree: T, indices: Array) -> T:
     """Index into every leaf of a pytree along its leading axis.
 
     Args:
-        tree: Any
+        tree: T
             Pytree whose leaves are arrays (or None).
         indices: Array
             Integer indices to select.
 
     Returns:
-        Any
+        T
             Pytree with the same structure, leaves indexed by indices.
     """
     return jax.tree.map(
@@ -179,7 +181,7 @@ def save_module_state(path: str | Path, module) -> None:
     """
     from flax import nnx
 
-    state = jax.device_get(nnx.state(module).to_pure_dict())
+    state = jax.device_get(nnx.to_pure_dict(nnx.state(module)))
     with open(path, "wb") as f:
         pickle.dump(state, f)
 
@@ -198,7 +200,7 @@ def load_module_state(path: str | Path, module) -> None:
     with open(path, "rb") as f:
         pure_state = pickle.load(f)
     state = nnx.state(module)
-    state.replace_by_pure_dict(pure_state)
+    nnx.replace_by_pure_dict(state, pure_state)
     nnx.update(module, state)
 
 

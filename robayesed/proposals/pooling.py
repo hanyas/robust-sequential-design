@@ -2,20 +2,26 @@
 
 from __future__ import annotations
 
+from typing import Generic
+from typing import TypeVar
+
+from distrax import Bijector
 from flax import nnx
 from jax import Array
 
 from robayesed.arch import PoolingEncoder
-from robayesed.proposals import FlowProposalHead
-from robayesed.proposals import GaussProposalHead
+from robayesed.proposals.head import FlowProposalHead
+from robayesed.proposals.head import GaussProposalHead
+from robayesed.proposals.types import ParameterProposal
 
 ProposalHead = GaussProposalHead | FlowProposalHead
+ProposalHeadT = TypeVar("ProposalHeadT", bound=ProposalHead)
 
 
-class PoolingProposal(nnx.Module):
+class PoolingProposal(ParameterProposal, Generic[ProposalHeadT]):
     """History-conditioned proposal over theta: pooling encoder -> density head."""
 
-    def __init__(self, encoder: PoolingEncoder, head: ProposalHead):
+    def __init__(self, encoder: PoolingEncoder, head: ProposalHeadT):
         """Store the transition-history encoder and the proposal density head.
 
         Args:
@@ -32,6 +38,11 @@ class PoolingProposal(nnx.Module):
     @property
     def dim(self) -> int:
         return self.head.dim
+
+    @property
+    def bijector(self) -> Bijector | None:
+        """Optional parameter-space bijector used by the proposal head."""
+        return self.head.bijector
 
     def log_prob(
         self,

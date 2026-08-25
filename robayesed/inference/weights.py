@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import jax
+import jax.numpy as jnp
 from jax import Array
 from jax import random
-import jax.numpy as jnp
 
 
 def normalize_log_weights(log_weights: Array) -> tuple[Array, Array]:

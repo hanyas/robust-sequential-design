@@ -1,16 +1,9 @@
-"""ReplayBuffer views against hand-indexed episode content.
-
-Episodes are filled with content that encodes its own (episode, step)
-coordinates, so every sampled batch can be checked cell by cell: window
-sampling must reproduce the old EpisodeBuffer semantics (zero-prepended
-designs, burn-in loss mask, terminal continuation), and step sampling must
-gather the design/reward/continuation the old stored-mask path recovered.
-"""
+"""ReplayBuffer views against hand-indexed episode content."""
 
 from __future__ import annotations
 
-from jax import random
 import jax.numpy as jnp
+from jax import random
 
 from robayesed.buffer import ReplayBuffer
 from robayesed.types import Rollout

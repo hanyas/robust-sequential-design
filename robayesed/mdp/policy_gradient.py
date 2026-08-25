@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import Callable
 
-from flax import nnx
 import jax
+import optax
+from flax import nnx
 from jax import Array
 from jax import random
-import optax
 
 from robayesed.inference import systematic_resampling
 from robayesed.mdp._smc_core import backward_tracing

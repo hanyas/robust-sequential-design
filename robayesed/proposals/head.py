@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from typing import Sequence
 
+import jax
+import jax.numpy as jnp
 from distrax import Bijector
 from distrax import MultivariateNormalDiag
 from distrax import MultivariateNormalTri
 from distrax import Transformed
 from flax import nnx
-import jax
 from jax import Array
-import jax.numpy as jnp
 
 
 class GaussProposalHead(nnx.Module):

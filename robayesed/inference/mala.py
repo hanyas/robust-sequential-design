@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import jax
+import jax.numpy as jnp
 from jax import Array
 from jax import random
-import jax.numpy as jnp
 
 from robayesed.inference.statistics import gaussian_log_prob
 from robayesed.inference.tilting import log_alpha_target

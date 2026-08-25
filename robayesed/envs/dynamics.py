@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from functools import partial
-from typing import Callable, NamedTuple
+from typing import Callable
+from typing import NamedTuple
 
 import distrax
 import jax
+import jax.numpy as jnp
 from jax import Array
 from jax import random
-import jax.numpy as jnp
 
 from robayesed.inference.ibis import initialize_smc_belief
 from robayesed.inference.ibis import resample_smc_belief
@@ -27,6 +28,8 @@ from robayesed.types import KalmanBelief
 from robayesed.types import Likelihood
 from robayesed.types import Prior
 from robayesed.types import SMCBelief
+
+_NAN = jnp.array(jnp.nan)
 
 
 class ParametricDynamics(NamedTuple):
@@ -206,7 +209,7 @@ class SMCBeliefDynamics(NamedTuple):
             )
 
         def no_move(current: SMCBelief) -> tuple[SMCBelief, Array]:
-            return current, jnp.nan
+            return current, _NAN
 
         next_belief, move_acceptance = jax.lax.cond(should_move, do_move, no_move, belief)
         info = BeliefInfo(
@@ -283,9 +286,9 @@ class KalmanBeliefDynamics(NamedTuple):
             design=design,
         )
         info = BeliefInfo(
-            ess=jnp.nan,
+            ess=_NAN,
             resampled=jnp.zeros((), dtype=bool),
-            move_acceptance=jnp.nan,
+            move_acceptance=_NAN,
         )
         return next_belief, info
 
@@ -336,9 +339,8 @@ class KalmanBeliefDynamics(NamedTuple):
         H, h, R = self.likelihood.statistics(observation, design)
         pred_mean = H @ nominal.mean + h
         pred_cov = R + H @ nominal.cov @ H.T
-        return distrax.MultivariateNormalFullCovariance(loc=pred_mean, covariance_matrix=pred_cov).log_prob(
-            next_observation
-        )
+        dist = distrax.MultivariateNormalFullCovariance(loc=pred_mean, covariance_matrix=pred_cov)
+        return dist.log_prob(next_observation)
 
 
 jax.tree_util.register_pytree_node(KalmanBeliefDynamics, _kalman_flatten, _kalman_unflatten)

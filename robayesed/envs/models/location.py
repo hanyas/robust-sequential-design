@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from functools import partial
-from typing import Callable, NamedTuple
+from typing import Callable
+from typing import NamedTuple
 
 import distrax
+import jax.numpy as jnp
 from distrax import Block
 from distrax import ScalarAffine
 from jax import Array
-import jax.numpy as jnp
 
 from robayesed.envs.models.linear import GaussianPrior
 from robayesed.inference.types import Kernel

@@ -2,15 +2,29 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, NamedTuple, Protocol, Union, runtime_checkable
+from typing import Any
+from typing import Callable
+from typing import NamedTuple
+from typing import Protocol
+from typing import TypeAlias
+from typing import TypeVar
+from typing import Union
+from typing import runtime_checkable
 
 from flax.core import FrozenDict
 from jax import Array
 
 Parameters = dict[str, Any] | FrozenDict[str, Any]
+BeliefT = TypeVar("BeliefT")
 
-MDPReward = Callable[[Array, Array], Array]
-BAMDPReward = Callable[[float, Array, "SMCBelief | KalmanBelief", Array, Array], Array]
+
+class MDPReward(Protocol):
+    """Reward callable used by an MDP."""
+
+    def __call__(self, observation: Array, design: Array) -> Array: ...
+
+
+BAMDPReward: TypeAlias = Callable[[float, Array, BeliefT, Array, Array], Array]
 
 
 @runtime_checkable
@@ -26,9 +40,14 @@ class Prior(Protocol):
 class Likelihood(Protocol):
     r"""Generative observation model $p(x_{t+1} \mid x_t, \xi_t, \theta)$."""
 
-    obs_dim: int
-    design_dim: int
-    param_dim: int
+    @property
+    def obs_dim(self) -> int: ...
+
+    @property
+    def design_dim(self) -> int: ...
+
+    @property
+    def param_dim(self) -> int: ...
 
     def init(self, rng_key: Array) -> Array: ...
 
@@ -55,7 +74,7 @@ class GaussianLikelihood(Likelihood, Protocol):
 
     def statistics(
         self,
-        observations: Array,
+        observation: Array,
         design: Array,
     ) -> tuple[Array, Array, Array]: ...
 
@@ -64,37 +83,54 @@ class GaussianLikelihood(Likelihood, Protocol):
 class Dynamics(Protocol):
     r"""Sample-able transition $p(x_{t+1} \mid x_t, \xi_t)$."""
 
-    obs_dim: int
-    design_dim: int
+    @property
+    def likelihood(self) -> Likelihood: ...
+
+    @property
+    def obs_dim(self) -> int: ...
+
+    @property
+    def design_dim(self) -> int: ...
 
     def sample(
         self,
         rng_key: Array,
-        observations: Array,
+        observation: Array,
         design: Array,
     ) -> Array: ...
 
     def log_prob(
         self,
-        next_observations: Array,
-        observations: Array,
+        next_observation: Array,
+        observation: Array,
         design: Array,
     ) -> Array: ...
 
 
 @runtime_checkable
-class BeliefDynamics(Protocol):
+class BeliefDynamics(Protocol[BeliefT]):
     r"""Belief-conditioned transition for a Bayes-adaptive MDP."""
 
-    obs_dim: int
-    design_dim: int
-    param_dim: int
+    @property
+    def prior(self) -> Prior: ...
+
+    @property
+    def likelihood(self) -> Likelihood: ...
+
+    @property
+    def obs_dim(self) -> int: ...
+
+    @property
+    def design_dim(self) -> int: ...
+
+    @property
+    def param_dim(self) -> int: ...
 
     def sample(
         self,
         rng_key: Array,
         alpha: float,
-        belief: "SMCBelief | KalmanBelief",
+        belief: BeliefT,
         observation: Array,
         design: Array,
     ) -> Array: ...
@@ -103,7 +139,7 @@ class BeliefDynamics(Protocol):
         self,
         next_observation: Array,
         alpha: float,
-        belief: "SMCBelief | KalmanBelief",
+        belief: BeliefT,
         observation: Array,
         design: Array,
     ) -> Array: ...
@@ -111,22 +147,22 @@ class BeliefDynamics(Protocol):
     def init_belief(
         self,
         rng_key: Array,
-    ) -> "SMCBelief | KalmanBelief": ...
+    ) -> BeliefT: ...
 
     def update_belief(
         self,
         rng_key: Array,
         alpha: float,
-        belief: "SMCBelief | KalmanBelief",
+        belief: BeliefT,
         observations: Array,
         designs: Array,
         time_index: int,
-    ) -> tuple["SMCBelief | KalmanBelief", "BeliefInfo"]: ...
+    ) -> tuple[BeliefT, "BeliefInfo"]: ...
 
 
 @runtime_checkable
 class Tokenizer(Protocol):
-    """Turns raw inputs into a weighted set of per-element tokens."""
+    """Turns tokenizer-specific raw inputs into weighted element tokens."""
 
     @property
     def raw_dim(self) -> int: ...
@@ -134,7 +170,7 @@ class Tokenizer(Protocol):
     @property
     def num_weights(self) -> int: ...
 
-    def __call__(self, *raw: Array) -> tuple[Array, Array]: ...
+    def __call__(self, *args: Any, **kwargs: Any) -> tuple[Array, Array]: ...
 
 
 class SMCBelief(NamedTuple):
@@ -225,16 +261,17 @@ class Particles(NamedTuple):
     """Collection of trajectory particles for SMC-based MDP control.
 
     Attributes:
-        carry: list[Array]
+        carry: list[Array] | None
             Recurrent policy carry state for each particle (one entry per
-            GRU cell, leading particle axis).
+            GRU cell, leading particle axis), or ``None`` for stateless
+            pooling and belief-set policies.
         observations: Array
             Current observations.
         designs: Array
             Most recent designs.
     """
 
-    carry: list[Array]
+    carry: list[Array] | None
     observations: Array
     designs: Array
 

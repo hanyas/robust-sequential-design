@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import jax
-from jax import Array
 import jax.numpy as jnp
+from jax import Array
 from jax.scipy.linalg import solve_triangular
 
 

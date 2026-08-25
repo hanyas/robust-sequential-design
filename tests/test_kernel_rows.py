@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import jax
+import jax.numpy as jnp
 from distrax import Block
 from flax import nnx
-import jax
 from jax import random
-import jax.numpy as jnp
 
 from robayesed.bamdp import smc_for_bamdp
 from robayesed.bamdp.policy_gradient import flatten_kernel_rows

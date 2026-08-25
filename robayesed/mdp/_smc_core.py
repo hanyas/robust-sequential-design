@@ -5,9 +5,9 @@ from __future__ import annotations
 from typing import Callable
 
 import jax
+import jax.numpy as jnp
 from jax import Array
 from jax import random
-import jax.numpy as jnp
 
 from robayesed.inference import effective_sample_size
 from robayesed.inference import normalize_log_weights
@@ -117,6 +117,8 @@ def smc_step(
     ancestors = history.ancestors
 
     # --- sample / mean action from policy ---
+    if particles.carry is None:
+        raise TypeError("recurrent policy particles must carry recurrent state")
     rng_key, sub_key = random.split(rng_key, 2)
     next_carry, design_sample, design_mean = policy.sample(
         rng_key=sub_key,

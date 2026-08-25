@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import jax
-from jax import Array
-from jax import random
 import jax.numpy as jnp
 import pytest
+from jax import Array
+from jax import random
 
 from robayesed.envs import create_linear_ssm
 from robayesed.envs.types import SSM

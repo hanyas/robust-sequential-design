@@ -2,11 +2,10 @@
 
 import argparse
 
+import jax.numpy as jnp
 from distrax import Block
 from flax import nnx
 from jax import random
-import jax.numpy as jnp
-import matplotlib.pyplot as plt
 
 from robayesed.bamdp import policy_gradient
 from robayesed.bamdp import smc_for_bamdp
@@ -16,7 +15,6 @@ from robayesed.policy import MultiHeadGaussDecoder
 from robayesed.policy import PoolingEncoder
 from robayesed.policy import Tanh
 from robayesed.policy import TransitionTokenizer
-from robayesed.utils import enable_compilation_cache
 
 # jax.config.update("jax_enable_x64", True)
 

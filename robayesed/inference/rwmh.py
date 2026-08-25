@@ -2,14 +2,14 @@ from __future__ import annotations
 
 from typing import Callable
 
-from flax import nnx
 import jax
+import jax.numpy as jnp
+from flax import nnx
 from jax import Array
 from jax import random
-import jax.numpy as jnp
 
-from robayesed.inference.types import Kernel
 from robayesed.inference.tilting import log_alpha_target
+from robayesed.inference.types import Kernel
 from robayesed.proposals import ParameterProposal
 from robayesed.types import Likelihood
 from robayesed.types import Prior
@@ -250,6 +250,8 @@ class LearnedRandomWalkKernel:
 
     @property
     def module(self) -> ParameterProposal:
+        if self.proposal is None:
+            raise RuntimeError("the live proposal module is unavailable inside a transformed kernel")
         return self.proposal
 
     def _current_state(self):
@@ -271,6 +273,8 @@ class LearnedRandomWalkKernel:
         num_moves = self.num_moves
         num_particles = belief.particles.shape[0]
 
+        if self.graphdef is None:
+            raise RuntimeError("the learned kernel has no proposal graph definition")
         proposal = nnx.merge(self.graphdef, self._current_state())
         mask = (jnp.arange(designs.shape[-2]) < time_index).astype(designs.dtype)
 
@@ -336,7 +340,7 @@ class LearnedRandomWalkKernel:
 def create_learned_random_walk_kernel(
     proposal: ParameterProposal,
     num_moves: int = 4,
-) -> Kernel:
+) -> LearnedRandomWalkKernel:
     """Create a trainable learned random-walk MH kernel.
 
     Args:
@@ -349,7 +353,7 @@ def create_learned_random_walk_kernel(
         Kernel
             Trainable SMC rejuvenation kernel.
     """
-    if proposal.head.bijector is not None:
+    if proposal.bijector is not None:
         raise ValueError(
             "the learned random-walk kernel adds steps in theta-space; "
             "construct its step proposal without a bijector and handle "

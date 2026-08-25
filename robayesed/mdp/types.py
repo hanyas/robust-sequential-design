@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
+import jax.numpy as jnp
 from flax import nnx
 from jax import Array
-import jax.numpy as jnp
 
-from robayesed.critic import Critic
-from robayesed.policy import Policy
+from robayesed.critic import RecurrentCriticEnsemble
+from robayesed.policy import GaussRecurrentPolicy
 
 
 class EntropyMult(nnx.Module):
@@ -20,7 +20,7 @@ class EntropyMult(nnx.Module):
 
     @property
     def value(self) -> Array:
-        return jnp.exp(self.log_value.value)
+        return jnp.exp(self.log_value[...])
 
 
 class PolicyState(NamedTuple):
@@ -33,7 +33,7 @@ class PolicyState(NamedTuple):
             Adam optimizer over the policy's Params.
     """
 
-    module: Policy
+    module: GaussRecurrentPolicy
     optimizer: nnx.Optimizer
 
 
@@ -51,8 +51,8 @@ class CriticState(NamedTuple):
             The target ensemble's soft-update step.
     """
 
-    module: Critic
-    target: Critic
+    module: RecurrentCriticEnsemble
+    target: RecurrentCriticEnsemble
     optimizer: nnx.Optimizer
     polyak_step: float
 

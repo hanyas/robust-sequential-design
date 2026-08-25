@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from typing import Callable
 
-from flax import nnx
-import jax
-from jax import Array
 import jax.numpy as jnp
+from flax import nnx
+from jax import Array
 
 from robayesed.arch import RecurrentEncoder
 from robayesed.critic.head import CriticHead

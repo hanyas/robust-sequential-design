@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Sequence
 
+import jax.numpy as jnp
 from flax import nnx
 from jax import Array
-import jax.numpy as jnp
 
 
 class GaussDecoder(nnx.Module):
@@ -72,7 +72,7 @@ class GaussDecoder(nnx.Module):
             x = nnx.relu(layer(x))
         mean = self.head_mean(x)
 
-        log_std = jnp.clip(self.log_std.value, self.min_log_std, self.max_log_std)
+        log_std = jnp.clip(self.log_std[...], self.min_log_std, self.max_log_std)
         log_std = jnp.broadcast_to(log_std, mean.shape)
         return mean, log_std
 
@@ -81,7 +81,7 @@ class GaussDecoder(nnx.Module):
         return self.output_dim
 
 
-class MultiHeadGaussDecoder(nnx.Module):
+class MultiHeadGaussDecoder(GaussDecoder):
     """Maps a hidden state to a Gaussian with a state-dependent log-std."""
 
     def __init__(

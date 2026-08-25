@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from typing import Callable
 
-from flax import nnx
 import jax
-from jax import Array
-from jax import random
 import jax.numpy as jnp
 import optax
+from flax import nnx
+from jax import Array
+from jax import random
 
 from robayesed.proposals.types import ParameterProposal
 from robayesed.types import Likelihood
@@ -58,7 +58,7 @@ def train_independent_parameter_proposal(
         return jnp.mean(jax.vmap(row_nll)(particles, weights, observations, designs, masks))
 
     loss, grads = nnx.value_and_grad(loss_fn)(proposal)
-    grad_norm = optax.global_norm(grads)
+    grad_norm = optax.tree.norm(grads)
     optimizer.update(proposal, grads)
     return loss, grad_norm
 

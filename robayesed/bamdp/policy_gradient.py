@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from typing import Callable
 
-from flax import nnx
 import jax
-from jax import Array
-from jax import random
 import jax.numpy as jnp
 import optax
+from flax import nnx
+from jax import Array
+from jax import random
 
 from robayesed.bamdp._smc_core import backward_tracing
 from robayesed.bamdp._smc_core import smc_for_bamdp
@@ -247,26 +247,28 @@ def policy_gradient(
     sign = 1.0 if alpha > 1.0 else -1.0
 
     kernel = getattr(dynamics, "kernel", None)
-    train_kernel = isinstance(kernel, TrainableKernel)
+    trainable_kernel = kernel if isinstance(kernel, TrainableKernel) else None
+    kernel_optimizer: nnx.Optimizer | None = None
+    train_kernel_fn: Callable | None = None
+    kernel_batch_size = proposal_batch_size if proposal_batch_size is not None else policy_batch_size
 
-    if train_kernel:
+    if trainable_kernel is not None:
         kernel_optimizer = nnx.Optimizer(
-            kernel.module,
+            trainable_kernel.module,
             optax.chain(
                 optax.clip_by_global_norm(max_gradient_norm),
                 optax.adam(proposal_learning_rate),
             ),
             wrt=nnx.Param,
         )
-        if proposal_batch_size is None:
-            proposal_batch_size = policy_batch_size
-        if isinstance(kernel, LearnedRandomWalkKernel):
+        if isinstance(trainable_kernel, LearnedRandomWalkKernel):
             train_kernel_fn = train_random_walk_parameter_proposal
-        elif isinstance(kernel, LearnedIndependentKernel):
+        elif isinstance(trainable_kernel, LearnedIndependentKernel):
             train_kernel_fn = train_independent_parameter_proposal
         else:
             raise ValueError(
-                f"no training routine for kernel {kernel.name!r}; add a " "train_... function and dispatch it here."
+                f"no training routine for kernel {trainable_kernel.name!r}; add a "
+                "train_... function and dispatch it here."
             )
 
     if callback is not None:
@@ -290,15 +292,6 @@ def policy_gradient(
             stochastic=True,
         )
 
-        if train_kernel:
-            (
-                kernel_particles,
-                kernel_weights,
-                kernel_observations,
-                kernel_designs,
-                kernel_masks,
-            ) = flatten_kernel_rows(history=history, beliefs=beliefs)
-
         rng_key, sub_key = random.split(rng_key)
         (
             traced_particles,
@@ -315,6 +308,8 @@ def policy_gradient(
         grad_norms: list[Array] = []
 
         if isinstance(policy, GaussSetPolicy):
+            if not isinstance(traced_beliefs, SMCBelief):
+                raise TypeError("GaussSetPolicy requires particle-based beliefs")
             (
                 flat_designs,
                 flat_observations,
@@ -328,15 +323,15 @@ def policy_gradient(
             rng_key, sub_key = random.split(rng_key)
             batch_indices = batch_data(sub_key, num_triples, policy_batch_size)
             for batch_idx in batch_indices:
-                beliefs = jax.tree.map(lambda x: x[batch_idx, ...], flat_beliefs)
-                designs = jax.tree.map(lambda x: x[batch_idx, ...], flat_designs)
-                observations = jax.tree.map(lambda x: x[batch_idx, ...], flat_observations)
+                batch_beliefs = jax.tree.map(lambda x: x[batch_idx, ...], flat_beliefs)
+                batch_designs = jax.tree.map(lambda x: x[batch_idx, ...], flat_designs)
+                batch_observations = jax.tree.map(lambda x: x[batch_idx, ...], flat_observations)
                 loss, grad_norm = train_gauss_set_policy(
                     policy=policy,
                     optimizer=optimizer,
-                    designs=designs,
-                    beliefs=beliefs,
-                    observations=observations,
+                    designs=batch_designs,
+                    beliefs=batch_beliefs,
+                    observations=batch_observations,
                     sign=sign,
                 )
                 losses.append(loss)
@@ -381,13 +376,24 @@ def policy_gradient(
         kernel_losses: list[Array] = []
         kernel_grad_norms: list[Array] = []
 
-        if train_kernel:
+        if trainable_kernel is not None:
+            if train_kernel_fn is None or kernel_optimizer is None:
+                raise RuntimeError("trainable kernel was not initialized")
+            if not isinstance(beliefs, SMCBelief):
+                raise TypeError("trainable kernels require particle-based beliefs")
+            (
+                kernel_particles,
+                kernel_weights,
+                kernel_observations,
+                kernel_designs,
+                kernel_masks,
+            ) = flatten_kernel_rows(history=history, beliefs=beliefs)
             num_rows = kernel_weights.shape[0]
             rng_key, sub_key = random.split(rng_key)
-            batch_indices = batch_data(sub_key, num_rows, proposal_batch_size)
+            batch_indices = batch_data(sub_key, num_rows, kernel_batch_size)
             for batch_idx in batch_indices:
                 loss, grad_norm = train_kernel_fn(
-                    proposal=kernel.module,
+                    proposal=trainable_kernel.module,
                     optimizer=kernel_optimizer,
                     particles=kernel_particles[batch_idx],
                     weights=kernel_weights[batch_idx],

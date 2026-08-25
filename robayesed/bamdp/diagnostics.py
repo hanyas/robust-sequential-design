@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Callable
 
+import jax.numpy as jnp
 from jax import Array
 from jax import random
-import jax.numpy as jnp
 
 from robayesed.bamdp._smc_core import smc_for_bamdp
 from robayesed.inference import systematic_resampling
