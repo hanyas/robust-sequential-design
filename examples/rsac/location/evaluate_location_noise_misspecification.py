@@ -19,13 +19,13 @@ import argparse
 import math
 from pathlib import Path
 
+import jax.numpy as jnp
 from distrax import Block
 from flax import nnx
 from jax import random
-import jax.numpy as jnp
 
 from robayesed.envs import create_location_ssm
-from robayesed.evaluation import spce
+from robayesed.evaluation import estimate_spce
 from robayesed.policy import GaussPoolingPolicy
 from robayesed.policy import MultiHeadGaussDecoder
 from robayesed.policy import PairTokenizer
@@ -33,7 +33,6 @@ from robayesed.policy import PoolingEncoder
 from robayesed.policy import Tanh
 from robayesed.policy import UniformPoolingPolicy
 from robayesed.utils import load_module_state
-
 
 _TRAINED_NOISE_SCALE = 0.5
 
@@ -83,6 +82,7 @@ def noise_scale_kl_divergence(noise_ratio: float) -> float:
 
 
 def main() -> None:
+    """Evaluate a trained or random policy under noise misspecification."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--policy-type",
@@ -102,8 +102,7 @@ def main() -> None:
         type=float,
         required=True,
         help=(
-            "Deployment noise standard deviation divided by the trained-model "
-            "value; use a value below or above 1."
+            "Deployment noise standard deviation divided by the trained-model " "value; use a value below or above 1."
         ),
     )
     parser.add_argument("--seed", type=int, default=42)
@@ -116,11 +115,12 @@ def main() -> None:
     )
     parser.add_argument("--num-time-steps", type=int, default=30)
     args = parser.parse_args()
+    policy_checkpoint: Path | None = args.policy_checkpoint
 
-    if args.policy_type == "trained" and args.policy_checkpoint is None:
+    if args.policy_type == "trained" and policy_checkpoint is None:
         parser.error("--policy-checkpoint is required when --policy-type is trained")
-    if args.policy_checkpoint is not None and not args.policy_checkpoint.is_file():
-        parser.error(f"Policy checkpoint does not exist: {args.policy_checkpoint}")
+    if policy_checkpoint is not None and not policy_checkpoint.is_file():
+        parser.error(f"Policy checkpoint does not exist: {policy_checkpoint}")
     if args.true_noise_ratio <= 0.0:
         parser.error("--true-noise-ratio must be positive")
     if args.true_noise_ratio == 1.0:
@@ -134,37 +134,40 @@ def main() -> None:
 
     if args.policy_type == "trained":
         policy = make_policy(args.seed)
-        load_module_state(args.policy_checkpoint, policy)
+        if policy_checkpoint is None:
+            raise RuntimeError("validated policy checkpoint is missing")
+        load_module_state(policy_checkpoint, policy)
     else:
         policy = make_random_policy()
 
-    reference_estimate, reference_error = spce(
-        random.PRNGKey(args.seed),
-        create_location_ssm(noise_scale=_TRAINED_NOISE_SCALE),
-        policy,
-        num_episodes=args.num_episodes,
-        num_prior_samples=args.num_prior_samples,
+    reference_ssm = create_location_ssm(noise_scale=_TRAINED_NOISE_SCALE)
+    reference_spce = estimate_spce(
+        rng_key=random.PRNGKey(args.seed),
+        likelihood=reference_ssm.likelihood,
+        prior=reference_ssm.prior,
+        policy=policy,
+        num_trajectories=args.num_episodes,
+        num_parameter_samples=args.num_prior_samples,
         num_time_steps=args.num_time_steps,
     )
     deployment_noise_scale = _TRAINED_NOISE_SCALE * args.true_noise_ratio
-    deployment_estimate, deployment_error = spce(
-        random.PRNGKey(args.seed + 1),
-        create_location_ssm(noise_scale=deployment_noise_scale),
-        policy,
-        num_episodes=args.num_episodes,
-        num_prior_samples=args.num_prior_samples,
+    deployment_ssm = create_location_ssm(noise_scale=deployment_noise_scale)
+    deployment_spce = estimate_spce(
+        rng_key=random.PRNGKey(args.seed + 1),
+        likelihood=deployment_ssm.likelihood,
+        prior=deployment_ssm.prior,
+        policy=policy,
+        num_trajectories=args.num_episodes,
+        num_parameter_samples=args.num_prior_samples,
         num_time_steps=args.num_time_steps,
     )
 
-    print(
-        f"{args.policy_type} policy, noise ratio (1): "
-        f"sPCE = {float(reference_estimate):.6f} ± {float(reference_error):.6f}"
-    )
+    print(f"{args.policy_type} policy, noise ratio (1): sPCE = {float(reference_spce):.6f}")
     print(
         f"{args.policy_type} policy, noise ratio ({args.true_noise_ratio:g}, "
         f"scale {deployment_noise_scale:g}), "
         f"KL(q||p0) = {noise_scale_kl_divergence(args.true_noise_ratio):.6f}: "
-        f"sPCE = {float(deployment_estimate):.6f} ± {float(deployment_error):.6f}"
+        f"sPCE = {float(deployment_spce):.6f}"
     )
 
 

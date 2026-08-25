@@ -266,6 +266,18 @@ class UniformPoolingPolicy(nnx.Module):
         next_design = self.head.sample(rng_key, observations.shape[:-2])
         return None, next_design, next_design
 
+    def mean(
+        self,
+        observations: Array,
+        designs: Array,
+        mask: Array,
+    ) -> tuple[None, Array]:
+        """Return the midpoint of the uniform design range."""
+        del designs, mask
+        midpoint = 0.5 * (self.head.low + self.head.high)
+        mean = jnp.broadcast_to(midpoint, observations.shape[:-2] + (self.dim,))
+        return None, mean
+
 
 @nnx.jit
 def train_gauss_pooling_policy(

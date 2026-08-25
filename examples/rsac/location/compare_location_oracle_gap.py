@@ -18,13 +18,13 @@ import re
 import shlex
 from pathlib import Path
 
+import jax.numpy as jnp
 from distrax import Block
 from flax import nnx
 from jax import random
-import jax.numpy as jnp
 
 from robayesed.envs import create_location_ssm
-from robayesed.evaluation import spce_utilities
+from robayesed.evaluation import sample_spce_utilities
 from robayesed.policy import GaussPoolingPolicy
 from robayesed.policy import MultiHeadGaussDecoder
 from robayesed.policy import PairTokenizer
@@ -82,9 +82,7 @@ def run_config(run_dir: Path) -> tuple[float, float]:
 def checkpoint_for_run(run_dir: Path) -> Path:
     checkpoints = sorted(run_dir.glob("**/policy.pkl"), key=lambda path: path.stat().st_mtime)
     if len(checkpoints) != 1:
-        raise ValueError(
-            f"Expected exactly one policy.pkl below {run_dir}, found {len(checkpoints)}"
-        )
+        raise ValueError(f"Expected exactly one policy.pkl below {run_dir}, found {len(checkpoints)}")
     return checkpoints[0]
 
 
@@ -103,7 +101,7 @@ def evaluate_gap(
     num_prior_samples: int,
     num_time_steps: int,
 ) -> dict[str, float]:
-    task = create_location_ssm(exponent=exponent, noise_scale=noise_scale)
+    ssm = create_location_ssm(exponent=exponent, noise_scale=noise_scale)
     reference_policy = make_policy(seed)
     load_module_state(reference_checkpoint, reference_policy)
     candidate_policy = make_policy(seed + 1)
@@ -111,17 +109,23 @@ def evaluate_gap(
 
     # Each policy sees the same parameter/contrast draws and random-number
     # streams.  Its own actions still determine its trajectory.
-    key = random.key(seed + 2)
-    reference_utilities = spce_utilities(
-        key, task, reference_policy,
-        num_episodes=num_episodes,
-        num_prior_samples=num_prior_samples,
+    evaluation_key = random.key(seed + 2)
+    reference_utilities = sample_spce_utilities(
+        rng_key=evaluation_key,
+        likelihood=ssm.likelihood,
+        prior=ssm.prior,
+        policy=reference_policy,
+        num_trajectories=num_episodes,
+        num_parameter_samples=num_prior_samples,
         num_time_steps=num_time_steps,
     )
-    candidate_utilities = spce_utilities(
-        key, task, candidate_policy,
-        num_episodes=num_episodes,
-        num_prior_samples=num_prior_samples,
+    candidate_utilities = sample_spce_utilities(
+        rng_key=evaluation_key,
+        likelihood=ssm.likelihood,
+        prior=ssm.prior,
+        policy=candidate_policy,
+        num_trajectories=num_episodes,
+        num_parameter_samples=num_prior_samples,
         num_time_steps=num_time_steps,
     )
     differences = candidate_utilities - reference_utilities
@@ -162,8 +166,17 @@ def main() -> None:
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     fieldnames = [
-        "candidate_run", "exponent", "noise_scale", "reference_spce", "oracle_spce",
-        "gap", "gap_se", "gap_ci95_low", "gap_ci95_high", "gap_z", "gap_p_two_sided",
+        "candidate_run",
+        "exponent",
+        "noise_scale",
+        "reference_spce",
+        "oracle_spce",
+        "gap",
+        "gap_se",
+        "gap_ci95_low",
+        "gap_ci95_high",
+        "gap_z",
+        "gap_p_two_sided",
     ]
     with args.output.open("w", newline="") as output_file:
         writer = csv.DictWriter(output_file, fieldnames=fieldnames)
@@ -172,7 +185,8 @@ def main() -> None:
             try:
                 exponent, noise_scale = run_config(run_dir)
                 result = evaluate_gap(
-                    reference_checkpoint, checkpoint_for_run(run_dir),
+                    reference_checkpoint,
+                    checkpoint_for_run(run_dir),
                     exponent=exponent,
                     noise_scale=noise_scale,
                     seed=args.seed + 10_000 * index,

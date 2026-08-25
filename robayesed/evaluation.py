@@ -1,218 +1,323 @@
-"""Evaluation utilities for sequential experimental design policies."""
+"""Evaluation utilities for sequential experimental-design policies."""
 
 from __future__ import annotations
 
 import jax
-from jax import random
 import jax.numpy as jnp
+from jax import Array
+from jax import random
 
-from robayesed.envs.types import SSM
 from robayesed.inference.tilting import log_alpha_target
-from robayesed.policy.types import PoolingPolicy
+from robayesed.policy.pooling import GaussPoolingPolicy
+from robayesed.policy.pooling import UniformPoolingPolicy
+from robayesed.types import Likelihood
+from robayesed.types import Prior
+
+EvaluationPolicy = GaussPoolingPolicy | UniformPoolingPolicy
 
 
-def _policy_rollout(
-    rng_key: jax.Array,
-    task: SSM,
-    policy: PoolingPolicy,
+def _simulate_trajectories(
+    rng_key: Array,
+    prior: Prior,
+    likelihood: Likelihood,
+    policy: EvaluationPolicy,
     *,
-    num_episodes: int,
+    num_trajectories: int,
     num_time_steps: int,
-) -> tuple[jax.Array, jax.Array, jax.Array]:
-    """Generate true parameters and policy-controlled trajectories."""
-    rng_key, theta_key, init_key, rollout_key = random.split(rng_key, 4)
-    true_theta = task.prior.sample(theta_key, (num_episodes,))
+    stochastic: bool,
+) -> tuple[Array, Array, Array]:
+    """Generate parameters and policy-controlled trajectories."""
+    rng_key = random.key_data(keys=rng_key)
+    parameter_key, initial_key, rollout_key = random.split(key=rng_key, num=3)
+    parameters = prior.sample(
+        rng_key=parameter_key,
+        sample_shape=(num_trajectories,),
+    )
+    initial_observations = jax.vmap(fun=likelihood.init)(random.split(key=initial_key, num=num_trajectories))
+    observations = jnp.zeros(shape=(num_trajectories, num_time_steps + 1, likelihood.obs_dim))
+    observations = observations.at[:, 0].set(initial_observations)
+    designs = jnp.zeros(shape=(num_trajectories, num_time_steps, likelihood.design_dim))
 
-    init_obs = jax.vmap(task.likelihood.init)(random.split(init_key, num_episodes))
-    observations = jnp.zeros((num_episodes, num_time_steps + 1, task.obs_dim)).at[:, 0].set(init_obs)
-    designs = jnp.zeros((num_episodes, num_time_steps, task.design_dim))
-
-    def rollout_step(carry, time_index):
-        observations, designs, key = carry
-        key, design_key, observation_key = random.split(key, 3)
-        mask = (jnp.arange(num_time_steps) < time_index).astype(designs.dtype)
-        _, design, _ = policy.sample(design_key, observations, designs, mask)
-        current_obs = observations[:, time_index]
-        next_obs = jax.vmap(task.likelihood.sample)(
-            random.split(observation_key, num_episodes),
-            true_theta,
-            current_obs,
+    def step(carry, time_index):
+        observation_cache, design_cache, key = carry
+        key, design_key, observation_key = random.split(key=key, num=3)
+        mask = (jnp.arange(num_time_steps) < time_index).astype(design_cache.dtype)
+        if stochastic:
+            _, design, _ = policy.sample(
+                rng_key=design_key,
+                observations=observation_cache,
+                designs=design_cache,
+                mask=mask,
+            )
+        else:
+            _, design = policy.mean(
+                observations=observation_cache,
+                designs=design_cache,
+                mask=mask,
+            )
+        next_observation = jax.vmap(fun=likelihood.sample)(
+            random.split(key=observation_key, num=num_trajectories),
+            parameters,
+            observation_cache[:, time_index],
             design,
         )
         return (
-            observations.at[:, time_index + 1].set(next_obs),
-            designs.at[:, time_index].set(design),
+            observation_cache.at[:, time_index + 1].set(next_observation),
+            design_cache.at[:, time_index].set(design),
             key,
         ), None
 
     (observations, designs, _), _ = jax.lax.scan(
-        rollout_step,
-        (observations, designs, rollout_key),
-        jnp.arange(num_time_steps),
+        f=step,
+        init=(observations, designs, rollout_key),
+        xs=jnp.arange(num_time_steps),
     )
-    return true_theta, observations, designs
+    return parameters, observations, designs
 
 
 def _path_log_likelihoods(
-    likelihood,
-    observations: jax.Array,
-    designs: jax.Array,
-    parameters: jax.Array,
-) -> jax.Array:
-    """Evaluate path log likelihoods for episode-specific parameter samples."""
-    num_episodes, num_samples = parameters.shape[:2]
-    log_likelihoods = jnp.zeros((num_episodes, num_samples))
+    likelihood: Likelihood,
+    observations: Array,
+    designs: Array,
+    parameters: Array,
+) -> Array:
+    """Evaluate every parameter sample against its associated trajectory."""
+    num_trajectories, num_parameter_samples = parameters.shape[:2]
 
-    def log_likelihood_at_step(next_obs, episode_parameters, current_obs, design):
-        return jax.vmap(likelihood.log_prob, in_axes=(None, 0, None, None))(
-            next_obs,
-            episode_parameters,
-            current_obs,
+    def evaluate_trajectory(next_observation, trajectory_parameters, observation, design):
+        return jax.vmap(
+            fun=likelihood.log_prob,
+            in_axes=(None, 0, None, None),
+        )(
+            next_observation,
+            trajectory_parameters,
+            observation,
             design,
         )
 
-    for time_index in range(designs.shape[1]):
-        log_likelihoods += jax.vmap(log_likelihood_at_step)(
-            observations[:, time_index + 1],
+    def accumulate(log_likelihoods, trajectory_step):
+        next_observations, current_observations, current_designs = trajectory_step
+        step_log_likelihoods = jax.vmap(fun=evaluate_trajectory)(
+            next_observations,
             parameters,
-            observations[:, time_index],
-            designs[:, time_index],
+            current_observations,
+            current_designs,
         )
+        return log_likelihoods + step_log_likelihoods, None
+
+    log_likelihoods, _ = jax.lax.scan(
+        f=accumulate,
+        init=jnp.zeros(shape=(num_trajectories, num_parameter_samples)),
+        xs=(
+            jnp.swapaxes(a=observations[:, 1:], axis1=0, axis2=1),
+            jnp.swapaxes(a=observations[:, :-1], axis1=0, axis2=1),
+            jnp.swapaxes(a=designs, axis1=0, axis2=1),
+        ),
+    )
     return log_likelihoods
 
 
-def spce(
-    rng_key: jax.Array,
-    task: SSM,
-    policy: PoolingPolicy,
+def sample_spce_utilities(
+    rng_key: Array,
+    prior: Prior,
+    likelihood: Likelihood,
+    policy: EvaluationPolicy,
     *,
-    num_episodes: int,
-    num_prior_samples: int,
+    num_trajectories: int,
+    num_parameter_samples: int,
     num_time_steps: int,
-) -> tuple[jax.Array, jax.Array]:
-    """Estimate a policy's sequential prior-contrastive evidence.
+    stochastic: bool = True,
+) -> Array:
+    """Sample one sequential prior-contrastive utility per trajectory.
 
     Args:
-        rng_key: JAX random key for the Monte Carlo estimate.
-        task: State-space task defining the prior and observation likelihood.
-        policy: Pooling policy to roll out on ``task``.
-        num_episodes: Number of independent policy rollouts.
-        num_prior_samples: Number of candidate parameters per rollout,
-            including the true parameter.
-        num_time_steps: Number of sequential design and observation steps.
+        rng_key: Array
+            Random key for parameters, trajectories, and prior contrasts.
+        prior: Prior
+            Distribution used to sample true and contrastive parameters.
+        likelihood: Likelihood
+            Observation model used for simulation and likelihood evaluation.
+        policy: EvaluationPolicy
+            Pooling policy used to select designs.
+        num_trajectories: int
+            Number of independently simulated trajectories.
+        num_parameter_samples: int
+            Number of prior samples used for each contrastive estimate.
+        num_time_steps: int
+            Number of sequential design steps in each trajectory.
+        stochastic: bool
+            Whether to sample designs. If false, use policy means.
 
     Returns:
-        A pair containing the sPCE estimate and its Monte Carlo standard error
-        across the independent policy rollouts.
+        Array
+            One sPCE utility for each simulated trajectory.
     """
-    utilities = spce_utilities(
-        rng_key,
-        task,
-        policy,
-        num_episodes=num_episodes,
-        num_prior_samples=num_prior_samples,
+    contrast_key, rollout_key = random.split(key=rng_key, num=2)
+    true_parameters, observations, designs = _simulate_trajectories(
+        rng_key=rollout_key,
+        likelihood=likelihood,
+        prior=prior,
+        policy=policy,
+        num_trajectories=num_trajectories,
         num_time_steps=num_time_steps,
+        stochastic=stochastic,
     )
-    estimate = jnp.mean(utilities)
-    standard_error = jnp.std(utilities, ddof=1) / jnp.sqrt(num_episodes)
-    return estimate, standard_error
+    contrast_parameters = prior.sample(
+        rng_key=contrast_key,
+        sample_shape=(
+            num_trajectories,
+            num_parameter_samples - 1,
+        ),
+    )
+    candidate_parameters = jnp.concatenate(
+        arrays=[true_parameters[:, None], contrast_parameters],
+        axis=1,
+    )
+    log_likelihoods = _path_log_likelihoods(
+        likelihood=likelihood,
+        observations=observations,
+        designs=designs,
+        parameters=candidate_parameters,
+    )
+    return log_likelihoods[:, 0] - jax.nn.logsumexp(a=log_likelihoods, axis=1) + jnp.log(num_parameter_samples)
 
 
-def spce_utilities(
-    rng_key: jax.Array,
-    task: SSM,
-    policy: PoolingPolicy,
+def estimate_spce(
+    rng_key: Array,
+    prior: Prior,
+    likelihood: Likelihood,
+    policy: EvaluationPolicy,
     *,
-    num_episodes: int,
-    num_prior_samples: int,
+    num_trajectories: int,
+    num_parameter_samples: int,
     num_time_steps: int,
-) -> jax.Array:
-    """Return one sequential prior-contrastive utility per rollout.
+    stochastic: bool = True,
+) -> Array:
+    """Estimate sequential prior-contrastive evidence for a policy.
 
-    This lower-level form of :func:`spce` is useful when comparing policies:
-    the two utility vectors can be differenced before calculating a Monte
-    Carlo standard error for the policy gap.
+    Args:
+        rng_key: Array
+            Random key for the Monte Carlo estimate.
+        prior: Prior
+            Distribution used to sample true and contrastive parameters.
+        likelihood: Likelihood
+            Observation model used for simulation and likelihood evaluation.
+        policy: EvaluationPolicy
+            Pooling policy used to select designs.
+        num_trajectories: int
+            Number of independently simulated trajectories.
+        num_parameter_samples: int
+            Number of prior samples used for each contrastive estimate.
+        num_time_steps: int
+            Number of sequential design steps in each trajectory.
+        stochastic: bool
+            Whether to sample designs. If false, use policy means.
+
+    Returns:
+        Array
+            Scalar sPCE estimate.
     """
-    likelihood = task.likelihood
-
-    rng_key, contrast_key, rollout_key = random.split(rng_key, 3)
-    true_theta, observations, designs = _policy_rollout(
-        rollout_key,
-        task,
-        policy,
-        num_episodes=num_episodes,
+    utilities = sample_spce_utilities(
+        rng_key=rng_key,
+        prior=prior,
+        likelihood=likelihood,
+        policy=policy,
+        num_trajectories=num_trajectories,
+        num_parameter_samples=num_parameter_samples,
         num_time_steps=num_time_steps,
+        stochastic=stochastic,
     )
-    contrast_theta = task.prior.sample(contrast_key, (num_episodes, num_prior_samples - 1))
-    candidate_theta = jnp.concatenate([true_theta[:, None], contrast_theta], axis=1)
-    log_likelihoods = _path_log_likelihoods(likelihood, observations, designs, candidate_theta)
-    return log_likelihoods[:, 0] - jax.nn.logsumexp(log_likelihoods, axis=1) + jnp.log(num_prior_samples)
+    return jnp.mean(a=utilities)
 
 
-def robust_posterior_log_score(
-    rng_key: jax.Array,
-    posterior_task: SSM,
-    data_task: SSM,
-    policy: PoolingPolicy,
+def estimate_robust_posterior_log_score(
+    rng_key: Array,
+    inference_likelihood: Likelihood,
+    inference_prior: Prior,
+    data_likelihood: Likelihood,
+    data_prior: Prior,
     *,
+    policy: EvaluationPolicy,
     alpha: float,
-    num_episodes: int,
-    num_prior_samples: int,
+    num_trajectories: int,
+    num_parameter_samples: int,
     num_time_steps: int,
-) -> tuple[jax.Array, jax.Array]:
+) -> Array:
     r"""Estimate the robust posterior log score of the true parameter.
 
-    The posterior is the alpha-tilted posterior under ``posterior_task``:
+    The posterior is defined by ``inference_prior`` and
+    ``inference_likelihood``:
 
     .. math::
 
         q_\alpha(\theta \mid x, \xi) \propto
         p_0(\theta) p(x \mid \xi, \theta)^\alpha.
 
-    Trajectories are generated under ``data_task``.  This separation makes the
-    function useful for misspecification experiments: the posterior remains
-    the trained model while the data-generating likelihood changes.  The
-    posterior normalizer is estimated with ``num_prior_samples`` independent
-    draws from ``posterior_task.prior``.  The returned standard error is over
-    the independent generated trajectories.
+    Args:
+        rng_key: Array
+            Random key for trajectories and normalizer samples.
+        inference_likelihood: Likelihood
+            Observation model defining the alpha-tilted posterior.
+        inference_prior: Prior
+            Parameter prior defining the alpha-tilted posterior.
+        data_likelihood: Likelihood
+            Observation model used to generate evaluation trajectories.
+        data_prior: Prior
+            Parameter prior used to generate evaluation trajectories.
+        policy: EvaluationPolicy
+            Pooling policy used to select designs.
+        alpha: float
+            Positive likelihood-tempering parameter.
+        num_trajectories: int
+            Number of independently simulated trajectories.
+        num_parameter_samples: int
+            Number of prior samples used to estimate each normalizer.
+        num_time_steps: int
+            Number of sequential design steps in each trajectory.
+
+    Returns:
+        Array
+            Scalar mean log score.
     """
     if alpha <= 0.0:
         raise ValueError("alpha must be positive")
 
-    rng_key, contrast_key, rollout_key = random.split(rng_key, 3)
-    true_theta, observations, designs = _policy_rollout(
-        rollout_key,
-        data_task,
-        policy,
-        num_episodes=num_episodes,
+    normalizer_key, rollout_key = random.split(key=rng_key, num=2)
+    true_parameters, observations, designs = _simulate_trajectories(
+        rng_key=rollout_key,
+        likelihood=data_likelihood,
+        prior=data_prior,
+        policy=policy,
+        num_trajectories=num_trajectories,
         num_time_steps=num_time_steps,
+        stochastic=True,
     )
-    contrast_theta = posterior_task.prior.sample(
-        contrast_key,
-        (num_episodes, num_prior_samples),
+    scores = (
+        jax.vmap(
+            fun=log_alpha_target,
+            in_axes=(None, None, None, 0, 0, 0, None),
+        )(
+            alpha,
+            inference_prior,
+            inference_likelihood,
+            true_parameters,
+            observations,
+            designs,
+            num_time_steps,
+        )[0]
+        - jax.nn.logsumexp(
+            a=alpha
+            * _path_log_likelihoods(
+                likelihood=inference_likelihood,
+                observations=observations,
+                designs=designs,
+                parameters=inference_prior.sample(
+                    rng_key=normalizer_key,
+                    sample_shape=(num_trajectories, num_parameter_samples),
+                ),
+            ),
+            axis=1,
+        )
+        + jnp.log(num_parameter_samples)
     )
-
-    log_target, _, _ = jax.vmap(
-        log_alpha_target,
-        in_axes=(None, None, None, 0, 0, 0, None),
-    )(
-        alpha,
-        posterior_task.prior,
-        posterior_task.likelihood,
-        true_theta,
-        observations,
-        designs,
-        num_time_steps,
-    )
-    contrast_log_likelihood = _path_log_likelihoods(
-        posterior_task.likelihood,
-        observations,
-        designs,
-        contrast_theta,
-    )
-    log_normalizer = jax.nn.logsumexp(alpha * contrast_log_likelihood, axis=1)
-    log_normalizer -= jnp.log(num_prior_samples)
-    scores = log_target - log_normalizer
-    estimate = jnp.mean(scores)
-    standard_error = jnp.std(scores, ddof=1) / jnp.sqrt(num_episodes)
-    return estimate, standard_error
+    return jnp.mean(a=scores)

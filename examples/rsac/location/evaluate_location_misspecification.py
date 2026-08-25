@@ -16,14 +16,14 @@ the trajectory is generated with ``--exponent``.
 import argparse
 from pathlib import Path
 
+import jax.numpy as jnp
 from distrax import Block
 from flax import nnx
 from jax import random
-import jax.numpy as jnp
 
 from robayesed.envs import create_location_ssm
-from robayesed.evaluation import robust_posterior_log_score
-from robayesed.evaluation import spce
+from robayesed.evaluation import estimate_robust_posterior_log_score
+from robayesed.evaluation import estimate_spce
 from robayesed.policy import GaussPoolingPolicy
 from robayesed.policy import MultiHeadGaussDecoder
 from robayesed.policy import PairTokenizer
@@ -31,7 +31,6 @@ from robayesed.policy import PoolingEncoder
 from robayesed.policy import Tanh
 from robayesed.policy import UniformPoolingPolicy
 from robayesed.utils import load_module_state
-
 
 _TRAINED_EXPONENT = 2.0
 _TRAINED_ALPHA = 0.995
@@ -75,6 +74,7 @@ def make_random_policy() -> UniformPoolingPolicy:
 
 
 def main() -> None:
+    """Evaluate a trained or random policy under exponent misspecification."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--policy-type",
@@ -101,10 +101,7 @@ def main() -> None:
         "--num-prior-samples",
         type=int,
         default=512,
-        help=(
-            "Number of prior samples used for the sPCE contrasts and the "
-            "robust-posterior normalizer."
-        ),
+        help=("Number of prior samples used for the sPCE contrasts and the " "robust-posterior normalizer."),
     )
     parser.add_argument("--num-time-steps", type=int, default=30)
     parser.add_argument(
@@ -114,11 +111,12 @@ def main() -> None:
         help="Robustness parameter used by the trained alpha-tilted posterior.",
     )
     args = parser.parse_args()
+    policy_checkpoint: Path | None = args.policy_checkpoint
 
-    if args.policy_type == "trained" and args.policy_checkpoint is None:
+    if args.policy_type == "trained" and policy_checkpoint is None:
         parser.error("--policy-checkpoint is required when --policy-type is trained")
-    if args.policy_checkpoint is not None and not args.policy_checkpoint.is_file():
-        parser.error(f"Policy checkpoint does not exist: {args.policy_checkpoint}")
+    if policy_checkpoint is not None and not policy_checkpoint.is_file():
+        parser.error(f"Policy checkpoint does not exist: {policy_checkpoint}")
     if args.exponent <= 0.0:
         parser.error("--exponent must be positive")
     if args.alpha <= 0.0:
@@ -132,39 +130,42 @@ def main() -> None:
 
     if args.policy_type == "trained":
         policy = make_policy(args.seed)
-        load_module_state(args.policy_checkpoint, policy)
+        if policy_checkpoint is None:
+            raise RuntimeError("validated policy checkpoint is missing")
+        load_module_state(policy_checkpoint, policy)
     else:
         policy = make_random_policy()
 
-    deployment_estimate, deployment_error = spce(
-        random.key(args.seed),
-        create_location_ssm(exponent=args.exponent),
-        policy,
-        num_episodes=args.num_episodes,
-        num_prior_samples=args.num_prior_samples,
+    data_ssm = create_location_ssm(exponent=args.exponent)
+    deployment_spce = estimate_spce(
+        rng_key=random.key(args.seed),
+        likelihood=data_ssm.likelihood,
+        prior=data_ssm.prior,
+        policy=policy,
+        num_trajectories=args.num_episodes,
+        num_parameter_samples=args.num_prior_samples,
         num_time_steps=args.num_time_steps,
     )
-    print(
-        f"{args.policy_type} policy, exponent ({args.exponent:g}): "
-        f"sPCE = {float(deployment_estimate):.6f} ± {float(deployment_error):.6f}"
-    )
+    print(f"{args.policy_type} policy, exponent ({args.exponent:g}): sPCE = {float(deployment_spce):.6f}")
 
     if args.policy_type == "trained":
-        posterior_task = create_location_ssm(exponent=_TRAINED_EXPONENT)
-        deployment_score, deployment_score_error = robust_posterior_log_score(
-            random.key(args.seed + 1),
-            posterior_task,
-            create_location_ssm(exponent=args.exponent),
-            policy,
+        inference_ssm = create_location_ssm(exponent=_TRAINED_EXPONENT)
+        deployment_score = estimate_robust_posterior_log_score(
+            rng_key=random.key(args.seed + 1),
+            inference_likelihood=inference_ssm.likelihood,
+            inference_prior=inference_ssm.prior,
+            data_likelihood=data_ssm.likelihood,
+            data_prior=data_ssm.prior,
+            policy=policy,
             alpha=args.alpha,
-            num_episodes=args.num_episodes,
-            num_prior_samples=args.num_prior_samples,
+            num_trajectories=args.num_episodes,
+            num_parameter_samples=args.num_prior_samples,
             num_time_steps=args.num_time_steps,
         )
         print(
             f"{args.policy_type} policy, exponent ({args.exponent:g}): "
             f"robust posterior log score under trained model (alpha {args.alpha:g}) = "
-            f"{float(deployment_score):.6f} ± {float(deployment_score_error):.6f}"
+            f"{float(deployment_score):.6f}"
         )
 
 
