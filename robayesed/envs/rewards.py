@@ -20,37 +20,6 @@ from robayesed.types import Prior
 from robayesed.types import SMCBelief
 
 
-def robust_info_gain_increment(
-    alpha: float,
-    belief: SMCBelief,
-    log_likelihoods: Array,
-) -> tuple[Array, Array]:
-    r"""Compute the one-step robust information increment and log-potential.
-
-    Args:
-        alpha: float
-            Robustness parameter in (0, 1).
-        belief: SMCBelief
-            Current alpha-tilted SMC belief, before incorporating
-            the new log-likelihoods.
-        log_likelihoods: Array
-            Per-particle log-likelihoods
-            $\log f(x_{t+1} \mid x_t, \xi_t, \theta^{(i)})$.
-
-    Returns:
-        tuple[Array, Array]
-            Log increment $g_t^\alpha$ and log potential $\log \Psi_t$.
-    """
-    log_nom_weights, _ = nominal_log_weights_from_alpha(belief, alpha)
-    log_E_alpha_f_alpha = jax.nn.logsumexp(belief.log_weights + alpha * log_likelihoods)
-    log_E_nom_f = jax.nn.logsumexp(log_nom_weights + log_likelihoods)
-
-    log_increment = (log_E_alpha_f_alpha - alpha * log_E_nom_f) / (alpha - 1.0)
-    log_potential = log_E_alpha_f_alpha / alpha - log_E_nom_f
-
-    return log_increment, log_potential
-
-
 def quadratic_reward(
     goal: Array,
     goal_cost: Array,
@@ -84,6 +53,79 @@ def quadratic_reward(
         return _vmapped_fn(observation, design)
 
     return reward_fn
+
+
+def expected_info_gain_increment(
+    belief: SMCBelief,
+    log_likelihoods: Array,
+) -> Array:
+    r"""Particle estimate of the risk-neutral information-gain increment.
+
+    Args:
+        belief: SMCBelief
+            Current ordinary Bayesian belief, before incorporating the new
+            observation.
+        log_likelihoods: Array
+            Per-particle log-likelihoods
+            $\log f(x_{t+1} \mid x_t, \xi_t, \theta^{(i)})$.
+
+    Returns:
+        Array
+            Posterior expectation of the log likelihood-to-predictive ratio.
+            Its expectation over the posterior predictive is the conditional
+            Shannon information gain.
+    """
+    log_E_nom_f = jax.nn.logsumexp(belief.log_weights + log_likelihoods)
+    log_posterior_weights = belief.log_weights + log_likelihoods - log_E_nom_f
+    posterior_weights = jnp.exp(log_posterior_weights)
+    log_f_over_E_nom_f = jnp.where(
+        posterior_weights > 0.0,
+        log_likelihoods - log_E_nom_f,
+        0.0,
+    )
+    return jnp.sum(posterior_weights * log_f_over_E_nom_f)
+
+
+def robust_info_gain_increment(
+    alpha: float,
+    belief: SMCBelief,
+    log_likelihoods: Array,
+) -> tuple[Array, Array]:
+    r"""Compute the one-step robust information increment and log-potential.
+
+    Args:
+        alpha: float
+            Robustness parameter in (0, 1]. At one, returns the exact
+            risk-neutral Bayesian information gain.
+        belief: SMCBelief
+            Current alpha-tilted SMC belief, before incorporating
+            the new log-likelihoods.
+        log_likelihoods: Array
+            Per-particle log-likelihoods
+            $\log f(x_{t+1} \mid x_t, \xi_t, \theta^{(i)})$.
+
+    Returns:
+        tuple[Array, Array]
+            Log increment $g_t^\alpha$ and log potential $\log \Psi_t$.
+    """
+
+    def risk_neutral(_):
+        log_increment = expected_info_gain_increment(
+            belief=belief,
+            log_likelihoods=log_likelihoods,
+        )
+        return log_increment, jnp.zeros_like(log_increment)
+
+    def risk_sensitive(_):
+        log_nom_weights, _ = nominal_log_weights_from_alpha(belief, alpha)
+        log_E_alpha_f_alpha = jax.nn.logsumexp(belief.log_weights + alpha * log_likelihoods)
+        log_E_nom_f = jax.nn.logsumexp(log_nom_weights + log_likelihoods)
+
+        log_increment = (log_E_alpha_f_alpha - alpha * log_E_nom_f) / (alpha - 1.0)
+        log_potential = log_E_alpha_f_alpha / alpha - log_E_nom_f
+        return log_increment, log_potential
+
+    return jax.lax.cond(alpha == 1.0, risk_neutral, risk_sensitive, operand=None)
 
 
 def robust_info_gain_reward(likelihood: Likelihood) -> BAMDPReward[SMCBelief]:
@@ -157,34 +199,45 @@ def kalman_robust_info_gain_increment(
         Array
             Scalar robust info-gain increment $g_t^\alpha$.
     """
-    H, h, R = likelihood.statistics(observation, design)
-    d = next_observation.shape[-1]
 
-    nominal = nominal_kalman_belief(belief, prior, alpha)
+    def risk_neutral(_):
+        return kalman_expected_info_gain_increment(
+            likelihood=likelihood,
+            belief=belief,
+            observation=observation,
+            design=design,
+        )
 
-    # fmt: off
-    pred_mean_nom = H @ nominal.mean + h
-    pred_cov_nom = R + H @ nominal.cov @ H.T
-    log_E_nom_f = distrax.MultivariateNormalFullCovariance(
-        loc=pred_mean_nom, covariance_matrix=pred_cov_nom
-    ).log_prob(next_observation)
+    def risk_sensitive(_):
+        H, h, R = likelihood.statistics(observation, design)
+        d = next_observation.shape[-1]
 
-    pred_mean_alpha = H @ belief.mean + h
-    pred_cov_alpha = R / alpha + H @ belief.cov @ H.T
-    log_pdf_alpha = distrax.MultivariateNormalFullCovariance(
-        loc=pred_mean_alpha, covariance_matrix=pred_cov_alpha
-    ).log_prob(next_observation)
-    # fmt: on
+        nominal = nominal_kalman_belief(belief, prior, alpha)
 
-    # Constant from rewriting N(.; ., R)^alpha as a scaled N(.; ., R/alpha).
-    log_C = (
-        -(alpha - 1.0) * d / 2.0 * jnp.log(2.0 * jnp.pi)
-        - (alpha - 1.0) / 2.0 * jnp.linalg.slogdet(R)[1]
-        - d / 2.0 * jnp.log(alpha)
-    )
-    log_E_alpha_f_alpha = log_C + log_pdf_alpha
+        # fmt: off
+        pred_mean_nom = H @ nominal.mean + h
+        pred_cov_nom = R + H @ nominal.cov @ H.T
+        log_E_nom_f = distrax.MultivariateNormalFullCovariance(
+            loc=pred_mean_nom, covariance_matrix=pred_cov_nom
+        ).log_prob(next_observation)
 
-    return (log_E_alpha_f_alpha - alpha * log_E_nom_f) / (alpha - 1.0)
+        pred_mean_alpha = H @ belief.mean + h
+        pred_cov_alpha = R / alpha + H @ belief.cov @ H.T
+        log_pdf_alpha = distrax.MultivariateNormalFullCovariance(
+            loc=pred_mean_alpha, covariance_matrix=pred_cov_alpha
+        ).log_prob(next_observation)
+        # fmt: on
+
+        # Constant from rewriting N(.; ., R)^alpha as a scaled N(.; ., R/alpha).
+        log_C = (
+            -(alpha - 1.0) * d / 2.0 * jnp.log(2.0 * jnp.pi)
+            - (alpha - 1.0) / 2.0 * jnp.linalg.slogdet(R)[1]
+            - d / 2.0 * jnp.log(alpha)
+        )
+        log_E_alpha_f_alpha = log_C + log_pdf_alpha
+        return (log_E_alpha_f_alpha - alpha * log_E_nom_f) / (alpha - 1.0)
+
+    return jax.lax.cond(alpha == 1.0, risk_neutral, risk_sensitive, operand=None)
 
 
 def kalman_robust_info_gain_reward(
