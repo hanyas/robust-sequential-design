@@ -35,7 +35,7 @@ def main():
     p.add_argument("--num-history-particles", type=int, default=256)
     p.add_argument("--num-belief-particles", type=int, default=128)
 
-    p.add_argument("--alpha", type=float, default=0.9)
+    p.add_argument("--alpha", type=float, default=0.9995)
     p.add_argument("--slew-rate", type=float, default=0.01)
 
     p.add_argument("--ess-threshold", type=float, default=0.75)
