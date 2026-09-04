@@ -55,6 +55,7 @@ def main():
 
     p.add_argument("--risk-param", type=float, default=0.01)
     p.add_argument("--discount", type=float, default=0.99)
+    p.add_argument("--slew-rate", type=float, default=0.0)
 
     p.add_argument("--num-learning-epochs", type=int, default=100)
     p.add_argument("--num-shared-updates", type=int, default=64)
@@ -156,6 +157,7 @@ def main():
             policy=policy,
             dynamics=mdp.dynamics,
             reward_fn=mdp.reward_fn,
+            slew_rate=args.slew_rate,
             num_time_steps=args.num_time_steps,
             num_sim_envs=args.num_eval_episodes,
             stochastic=True,
@@ -187,6 +189,7 @@ def main():
         reward_fn=mdp.reward_fn,
         risk_param=args.risk_param,
         discount=args.discount,
+        slew_rate=args.slew_rate,
         entropy_init_mult=args.entropy_init_mult,
         num_time_steps=args.num_time_steps,
         num_sim_envs=args.num_sim_envs,
@@ -217,6 +220,7 @@ def main():
         policy=policy,
         dynamics=mdp.dynamics,
         reward_fn=mdp.reward_fn,
+        slew_rate=args.slew_rate,
         num_time_steps=args.num_time_steps,
         num_sim_envs=args.num_eval_episodes,
         stochastic=False,

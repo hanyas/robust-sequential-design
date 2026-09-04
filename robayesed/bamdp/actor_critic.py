@@ -26,6 +26,7 @@ def actor_critic(
     *,
     alpha: float,
     discount: float = 0.99,
+    slew_rate: float = 0.0,
     entropy_init_mult: float = 1.0,
     num_time_steps: int,
     num_sim_envs: int,
@@ -72,6 +73,9 @@ def actor_critic(
             ``risk_param = (alpha - 1) / alpha``.
         discount: float
             Reward discount factor gamma.
+        slew_rate: float
+            Penalty on squared changes between consecutive designs. The
+            initial previous design is zero.
         entropy_init_mult: float
             Initial value of the SAC entropy multiplier. With
             ``entropy_learning_rate=None`` this is also the fixed value used
@@ -152,6 +156,7 @@ def actor_critic(
             reward_fn=reward_fn,
             alpha=alpha,
             discount=discount,
+            slew_rate=slew_rate,
             entropy_init_mult=entropy_init_mult,
             num_time_steps=num_time_steps,
             num_sim_envs=num_sim_envs,
@@ -187,6 +192,7 @@ def actor_critic(
         reward_fn=reward_fn,
         alpha=alpha,
         discount=discount,
+        slew_rate=slew_rate,
         entropy_init_mult=entropy_init_mult,
         num_time_steps=num_time_steps,
         num_sim_envs=num_sim_envs,
@@ -217,6 +223,7 @@ def execute_policy(
     reward_fn: BAMDPReward,
     *,
     alpha: float,
+    slew_rate: float = 0.0,
     num_time_steps: int,
     num_sim_envs: int,
     stochastic: bool = True,
@@ -235,6 +242,9 @@ def execute_policy(
             Per-step reward.
         alpha: float
             Sibson robustness parameter.
+        slew_rate: float
+            Penalty on squared changes between consecutive designs. The
+            initial previous design is zero.
         num_time_steps: int
             Episode horizon ``T``.
         num_sim_envs: int
@@ -256,6 +266,7 @@ def execute_policy(
             dynamics=dynamics,
             reward_fn=reward_fn,
             alpha=alpha,
+            slew_rate=slew_rate,
             num_time_steps=num_time_steps,
             num_sim_envs=num_sim_envs,
             stochastic=stochastic,
@@ -266,6 +277,7 @@ def execute_policy(
         dynamics=dynamics,
         reward_fn=reward_fn,
         alpha=alpha,
+        slew_rate=slew_rate,
         num_time_steps=num_time_steps,
         num_sim_envs=num_sim_envs,
         stochastic=stochastic,

@@ -69,6 +69,7 @@ def collect_rollout(
     reward_fn: BAMDPReward,
     *,
     alpha: float,
+    slew_rate: float = 0.0,
     num_time_steps: int,
     num_sim_envs: int,
     stochastic: bool = True,
@@ -87,6 +88,9 @@ def collect_rollout(
         alpha: float
             Sibson robustness parameter threaded into ``dynamics`` and
             ``reward_fn``.
+        slew_rate: float
+            Penalty on squared changes between consecutive designs. The
+            initial previous design is zero.
         num_time_steps: int
             Episode horizon ``T``.
         num_sim_envs: int
@@ -116,6 +120,8 @@ def collect_rollout(
             mask=mask,
         )
         design = jnp.where(stochastic, design_sample, design_mean)
+        # At time_index = 0 this wraps to the cache's still-zero last design.
+        previous_design = cache.designs[:, time_index - 1]
 
         observation = cache.observations[:, time_index]
         next_observation = dynamics.sample(
@@ -126,6 +132,7 @@ def collect_rollout(
             design=design,
         )
         reward = reward_fn(alpha, next_observation, belief, observation, design)
+        reward -= slew_rate * jnp.sum(jnp.square(design - previous_design), axis=-1)
 
         cache = cache._replace(
             observations=cache.observations.at[:, time_index + 1].set(next_observation),
@@ -176,6 +183,7 @@ def execute_policy(
     reward_fn: BAMDPReward,
     *,
     alpha: float,
+    slew_rate: float = 0.0,
     num_time_steps: int,
     num_sim_envs: int,
     stochastic: bool = True,
@@ -193,6 +201,9 @@ def execute_policy(
             Per-step reward.
         alpha: float
             Sibson robustness parameter.
+        slew_rate: float
+            Penalty on squared changes between consecutive designs. The
+            initial previous design is zero.
         num_time_steps: int
             Episode horizon ``T``.
         num_sim_envs: int
@@ -213,6 +224,7 @@ def execute_policy(
         dynamics=dynamics,
         reward_fn=reward_fn,
         alpha=alpha,
+        slew_rate=slew_rate,
         num_time_steps=num_time_steps,
         num_sim_envs=num_sim_envs,
         stochastic=stochastic,
@@ -485,6 +497,7 @@ def train_actor_critic(
     *,
     alpha: float,
     discount: float = 0.99,
+    slew_rate: float = 0.0,
     entropy_init_mult: float = 1.0,
     num_time_steps: int,
     num_sim_envs: int,
@@ -559,6 +572,7 @@ def train_actor_critic(
             dynamics=dynamics,
             reward_fn=reward_fn,
             alpha=alpha,
+            slew_rate=slew_rate,
             num_time_steps=num_time_steps,
             num_sim_envs=num_sim_envs,
         )

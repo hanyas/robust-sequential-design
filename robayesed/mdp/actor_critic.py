@@ -71,6 +71,7 @@ def collect_rollout(
     dynamics: Dynamics,
     reward_fn: MDPReward,
     *,
+    slew_rate: float = 0.0,
     num_time_steps: int,
     num_sim_envs: int,
     stochastic: bool = True,
@@ -86,6 +87,9 @@ def collect_rollout(
             Sample-able transition.
         reward_fn: MDPReward
             ``reward_fn(observation, design) -> reward``.
+        slew_rate: float
+            Penalty on squared changes between consecutive designs. The
+            initial previous design is zero.
         num_time_steps: int
             Episode horizon ``T``.
         num_sim_envs: int
@@ -121,6 +125,7 @@ def collect_rollout(
             design=design,
         )
         reward = reward_fn(observation, design)
+        reward -= slew_rate * jnp.sum(jnp.square(design - prev_design), axis=-1)
 
         cache = cache._replace(
             observations=cache.observations.at[:, time_index + 1].set(next_observation),
@@ -161,6 +166,7 @@ def execute_policy(
     dynamics: Dynamics,
     reward_fn: MDPReward,
     *,
+    slew_rate: float = 0.0,
     num_time_steps: int,
     num_sim_envs: int,
     stochastic: bool = True,
@@ -176,6 +182,9 @@ def execute_policy(
             Sample-able transition.
         reward_fn: MDPReward
             ``reward_fn(observation, design) -> reward``.
+        slew_rate: float
+            Penalty on squared changes between consecutive designs. The
+            initial previous design is zero.
         num_time_steps: int
             Episode horizon ``T``.
         num_sim_envs: int
@@ -195,6 +204,7 @@ def execute_policy(
         policy=policy,
         dynamics=dynamics,
         reward_fn=reward_fn,
+        slew_rate=slew_rate,
         num_time_steps=num_time_steps,
         num_sim_envs=num_sim_envs,
         stochastic=stochastic,
@@ -463,6 +473,7 @@ def actor_critic(
     *,
     risk_param: float,
     discount: float = 0.99,
+    slew_rate: float = 0.0,
     entropy_init_mult: float = 1.0,
     num_time_steps: int,
     num_sim_envs: int,
@@ -504,6 +515,9 @@ def actor_critic(
             conversion is applied.
         discount: float
             Reward discount factor gamma.
+        slew_rate: float
+            Penalty on squared changes between consecutive designs. The
+            initial previous design is zero.
         entropy_init_mult: float
             Initial value of the SAC entropy multiplier. With
             ``entropy_learning_rate=None`` this is also the fixed value used
@@ -591,6 +605,7 @@ def actor_critic(
             policy=policy,
             dynamics=dynamics,
             reward_fn=reward_fn,
+            slew_rate=slew_rate,
             num_time_steps=num_time_steps,
             num_sim_envs=num_sim_envs,
         )

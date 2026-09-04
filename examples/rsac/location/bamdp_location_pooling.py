@@ -43,6 +43,7 @@ def main():
 
     p.add_argument("--alpha", type=float, default=0.995)
     p.add_argument("--discount", type=float, default=0.9)
+    p.add_argument("--slew-rate", type=float, default=0.0)
     p.add_argument(
         "--exponent",
         type=float,
@@ -268,7 +269,7 @@ def main():
             dynamics=clone.dynamics,
             reward_fn=clone.reward_fn,
             alpha=args.alpha,
-            slew_rate=0.0,
+            slew_rate=args.slew_rate,
             entropy_mult=0.0,
             num_time_steps=args.num_time_steps,
             num_particles=args.num_eval_history_particles,
@@ -316,6 +317,7 @@ def main():
         reward_fn=env.reward_fn,
         alpha=args.alpha,
         discount=args.discount,
+        slew_rate=args.slew_rate,
         entropy_init_mult=args.entropy_init_mult,
         num_time_steps=args.num_time_steps,
         num_sim_envs=args.num_sim_envs,

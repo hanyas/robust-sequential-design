@@ -198,9 +198,10 @@ def smc_step(
     )
 
     rewards = reward_fn(alpha, next_observations, belief, particles.observations, designs)
-    slew = jax.vmap(jnp.dot)(designs - particles.designs, designs - particles.designs)
-
-    log_w_inc = risk_param * (rewards - slew_rate * slew) - entropy_mult * log_probs
+    log_w_inc = (
+        risk_param * (rewards - slew_rate * jnp.sum(jnp.square(designs - particles.designs), axis=-1))
+        - entropy_mult * log_probs
+    )
     log_evidence_inc = jax.nn.logsumexp(history.log_weights + log_w_inc) - jax.nn.logsumexp(history.log_weights)
     next_log_weights, next_weights = normalize_log_weights(history.log_weights + log_w_inc)
 
