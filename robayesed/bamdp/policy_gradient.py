@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from typing import Callable
 
 import jax
@@ -31,6 +32,8 @@ from robayesed.types import History
 from robayesed.types import Particles
 from robayesed.types import SMCBelief
 from robayesed.utils import batch_data
+
+_ALPHA_ONE_CLIP = 0.9995
 
 
 @jax.jit
@@ -190,8 +193,9 @@ def policy_gradient(
         reward_fn: BAMDPReward
             ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t^alpha``.
         alpha: float
-            Sibson robustness parameter. Must not equal 1, where the
-            Feynman-Kac potentials degenerate to uniform.
+            Sibson robustness parameter. Exactly ``1`` is approximated by
+            ``0.9995`` because the Feynman-Kac potentials degenerate to
+            uniform at one.
         slew_rate: float
             Penalty on design changes $\|\xi_t - \xi_{t-1}\|^2$ inside the
             risk-sensitive utility.
@@ -229,12 +233,13 @@ def policy_gradient(
             The updated policy module.
     """
     if alpha == 1.0:
-        raise ValueError(
-            "policy_gradient is degenerate at alpha == 1: the Feynman-Kac "
-            "potentials are uniform, so the twisted path measure carries no "
-            "design signal and the M-step sign flips into minimising the "
-            "policy's own log-likelihood; choose alpha != 1."
+        warnings.warn(
+            f"policy_gradient received alpha == 1.0; clipping it to {_ALPHA_ONE_CLIP:g} "
+            "because the Feynman-Kac potentials are degenerate at exactly one.",
+            RuntimeWarning,
+            stacklevel=2,
         )
+        alpha = _ALPHA_ONE_CLIP
 
     optimizer = nnx.Optimizer(
         policy,
