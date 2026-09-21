@@ -11,6 +11,8 @@ from flax import nnx
 from jax import Array
 from jax.scipy.special import logsumexp
 
+from robayesed.bamdp.schedules import EntropySchedule
+from robayesed.bamdp.schedules import entropy_schedule_value
 from robayesed.bamdp.types import CriticState
 from robayesed.bamdp.types import EntropyMult
 from robayesed.bamdp.types import EntropyState
@@ -149,6 +151,8 @@ def init_entropy_state(
     design_dim: int,
     learning_rate: float | None,
     max_gradient_norm: float | None = None,
+    entropy_schedule: EntropySchedule | None = None,
+    entropy_decay_rate: float = 0.0,
 ) -> EntropyState:
     """Build the SAC v2 entropy-multiplier state.
 
@@ -165,12 +169,23 @@ def init_entropy_state(
             log value. ``None`` keeps the multiplier fixed.
         max_gradient_norm: float | None
             Global-norm clip shared with the other optimizers.
+        entropy_schedule: EntropySchedule | None
+            Optional coefficient schedule; requires disabled dual learning
+            and target decay. Its epoch-zero value initializes the module.
+        entropy_decay_rate: float
+            Target-entropy decay, incompatible with a coefficient schedule.
 
     Returns:
         EntropyState
-            The entropy learner state; ``optimizer`` is ``None`` when the
-            multiplier is fixed.
+            The entropy learner state; ``optimizer`` is ``None`` for fixed
+            and scheduled multipliers.
     """
+    if entropy_schedule is not None:
+        if not callable(entropy_schedule):
+            raise TypeError("entropy_schedule must be callable")
+        if learning_rate is not None or entropy_decay_rate != 0.0:
+            raise ValueError("entropy_schedule requires entropy_learning_rate=None and entropy_decay_rate=0")
+        init_value = entropy_schedule_value(entropy_schedule, 0)
     module = EntropyMult(init_value=init_value)
     return EntropyState(
         module=module,

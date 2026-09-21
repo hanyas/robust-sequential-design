@@ -70,7 +70,7 @@ class EntropyState(NamedTuple):
         module: EntropyMult
             Log-parameterised multiplier, mutated in place.
         optimizer: nnx.Optimizer | None
-            Dual optimizer; ``None`` keeps the multiplier fixed.
+            Dual optimizer; ``None`` uses a fixed or scheduled multiplier.
         target: Array
             Target design log-probability (scalar), decayed per epoch.
     """

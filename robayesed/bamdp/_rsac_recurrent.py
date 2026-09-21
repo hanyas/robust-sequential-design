@@ -22,6 +22,8 @@ from robayesed.bamdp._rsac_core import shifted_exponential_mse
 from robayesed.bamdp._rsac_core import soft_value
 from robayesed.bamdp._rsac_core import update_proposal
 from robayesed.bamdp._rsac_core import update_target
+from robayesed.bamdp.schedules import EntropySchedule
+from robayesed.bamdp.schedules import entropy_schedule_value
 from robayesed.bamdp.types import CriticState
 from robayesed.bamdp.types import EntropyState
 from robayesed.bamdp.types import PolicyState
@@ -474,6 +476,7 @@ def training_step(
         "critic/loss": critic_loss_value,
         "policy/loss": policy_loss_value,
         "policy/log_prob": log_prob,
+        "policy/action_entropy": -log_prob,
         "entropy/value": entropy_value,
     }
 
@@ -517,10 +520,12 @@ def train_actor_critic(
     polyak_learning_rate: float = 0.005,
     entropy_learning_rate: float | None = 3e-4,
     entropy_decay_rate: float = 0.0,
+    entropy_schedule: EntropySchedule | None = None,
     max_gradient_norm: float | None = None,
     proposal_learning_rate: float = 3e-4,
     proposal_batch_size: int | None = None,
     evaluation_callback: Callable | None = None,
+    metrics_callback: Callable[[int, dict[str, Array]], None] | None = None,
 ) -> GaussRecurrentPolicy:
     """Risk-sensitive SAC training loop on the BA-MDP, recurrent variant.
 
@@ -549,6 +554,8 @@ def train_actor_critic(
         design_dim=dynamics.design_dim,
         learning_rate=entropy_learning_rate,
         max_gradient_norm=max_gradient_norm,
+        entropy_schedule=entropy_schedule,
+        entropy_decay_rate=entropy_decay_rate,
     )
     proposal_state = init_proposal_state(
         dynamics=dynamics,
@@ -596,6 +603,8 @@ def train_actor_critic(
             )
 
     for epoch in range(num_learning_epochs):
+        if entropy_schedule is not None:
+            entropy_state.module.log_value[...] = jnp.log(entropy_schedule_value(entropy_schedule, epoch))
         if evaluation_callback is not None:
             evaluation_callback(epoch)
 
@@ -612,10 +621,11 @@ def train_actor_critic(
                 batch_size=proposal_batch,
             )
 
+        epoch_metrics = []
         for _ in range(num_shared_updates):
             rng_key, sample_key, step_key = random.split(rng_key, 3)
             batch = buffer.sample_windows(buffer_state, sample_key, shared_batch_size)
-            training_step(
+            metrics = training_step(
                 rng_key=step_key,
                 batch=batch,
                 policy_state=policy_state,
@@ -624,6 +634,13 @@ def train_actor_critic(
                 discount=discount,
                 risk_param=risk_param,
                 num_design_samples=num_design_samples,
+            )
+            if metrics_callback is not None:
+                epoch_metrics.append(metrics)
+
+        if metrics_callback is not None:
+            metrics_callback(
+                epoch + 1, jax.tree.map(lambda *xs: jnp.stack(xs), *epoch_metrics) if epoch_metrics else {}
             )
 
         if entropy_state.optimizer is not None:

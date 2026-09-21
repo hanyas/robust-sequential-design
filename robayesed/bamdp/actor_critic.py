@@ -8,6 +8,7 @@ from jax import Array
 
 from robayesed.bamdp import _rsac_pooling
 from robayesed.bamdp import _rsac_recurrent
+from robayesed.bamdp.schedules import EntropySchedule
 from robayesed.critic import PoolingCriticEnsemble
 from robayesed.critic import RecurrentCriticEnsemble
 from robayesed.policy import GaussPoolingPolicy
@@ -43,10 +44,12 @@ def actor_critic(
     polyak_learning_rate: float = 0.005,
     entropy_learning_rate: float | None = 3e-4,
     entropy_decay_rate: float = 0.0,
+    entropy_schedule: EntropySchedule | None = None,
     max_gradient_norm: float | None = None,
     proposal_learning_rate: float = 3e-4,
     proposal_batch_size: int | None = None,
     evaluation_callback: Callable | None = None,
+    metrics_callback: Callable[[int, dict[str, Array]], None] | None = None,
 ) -> GaussPoolingPolicy | GaussRecurrentPolicy:
     """Train a BA-MDP risk-sensitive SAC policy.
 
@@ -79,7 +82,7 @@ def actor_critic(
         entropy_init_mult: float
             Initial value of the SAC entropy multiplier. With
             ``entropy_learning_rate=None`` this is also the fixed value used
-            throughout training.
+            throughout training unless ``entropy_schedule`` is provided.
         num_time_steps: int
             Episode horizon ``T``.
         num_sim_envs: int
@@ -116,10 +119,16 @@ def actor_critic(
         entropy_learning_rate: float | None
             Adam learning rate for the SAC v2 dual update on
             ``log entropy_init_mult``. ``None`` keeps the multiplier fixed at
-            ``entropy_init_mult``.
+            ``entropy_init_mult`` unless ``entropy_schedule`` is provided.
         entropy_decay_rate: float
             Per-epoch decrement applied to ``entropy_target``. Only takes
             effect when ``entropy_learning_rate`` is set.
+        entropy_schedule: EntropySchedule | None
+            Optional callable from zero-based learning epoch to a finite,
+            positive scalar multiplier. Evaluated before each epoch's updates;
+            its epoch-zero value overrides ``entropy_init_mult``. Requires
+            ``entropy_learning_rate=None`` and ``entropy_decay_rate=0``.
+            The actor and critic targets use the same scheduled coefficient.
         max_gradient_norm: float | None
             If set, clip the global gradient norm to this value before every
             Adam step, applied identically to the policy, critic, entropy,
@@ -136,6 +145,14 @@ def actor_critic(
         evaluation_callback: Callable | None
             ``fn(epoch)`` called at the start of every training epoch and
             once more after the final epoch.
+        metrics_callback: Callable | None
+            Optional ``fn(completed_epoch, metrics)`` called after each
+            epoch's gradient updates. Epochs are numbered from one; each
+            metric is an array with one entry per shared update. Receives
+            an empty dict when there are no updates. ``entropy/value`` is
+            the applied multiplier; ``policy/action_entropy`` is the sampled
+            conditional action entropy on replay histories. The existing
+            ``evaluation_callback(epoch)`` interface and timing are unchanged.
 
     Returns:
         Policy
@@ -173,10 +190,12 @@ def actor_critic(
             polyak_learning_rate=polyak_learning_rate,
             entropy_learning_rate=entropy_learning_rate,
             entropy_decay_rate=entropy_decay_rate,
+            entropy_schedule=entropy_schedule,
             max_gradient_norm=max_gradient_norm,
             proposal_learning_rate=proposal_learning_rate,
             proposal_batch_size=proposal_batch_size,
             evaluation_callback=evaluation_callback,
+            metrics_callback=metrics_callback,
         )
 
     if not isinstance(critics, RecurrentCriticEnsemble):
@@ -209,10 +228,12 @@ def actor_critic(
         polyak_learning_rate=polyak_learning_rate,
         entropy_learning_rate=entropy_learning_rate,
         entropy_decay_rate=entropy_decay_rate,
+        entropy_schedule=entropy_schedule,
         max_gradient_norm=max_gradient_norm,
         proposal_learning_rate=proposal_learning_rate,
         proposal_batch_size=proposal_batch_size,
         evaluation_callback=evaluation_callback,
+        metrics_callback=metrics_callback,
     )
 
 
