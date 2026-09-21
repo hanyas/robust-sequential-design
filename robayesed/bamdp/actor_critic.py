@@ -46,7 +46,7 @@ def actor_critic(
     max_gradient_norm: float | None = None,
     proposal_learning_rate: float = 3e-4,
     proposal_batch_size: int | None = None,
-    callback: Callable | None = None,
+    evaluation_callback: Callable | None = None,
 ) -> GaussPoolingPolicy | GaussRecurrentPolicy:
     """Train a BA-MDP risk-sensitive SAC policy.
 
@@ -133,7 +133,7 @@ def actor_critic(
         proposal_batch_size: int | None
             Mini-batch size for the proposal M-step; defaults to
             ``shared_batch_size`` when ``None``.
-        callback: Callable | None
+        evaluation_callback: Callable | None
             ``fn(epoch)`` called at the start of every training epoch and
             once more after the final epoch.
 
@@ -176,7 +176,7 @@ def actor_critic(
             max_gradient_norm=max_gradient_norm,
             proposal_learning_rate=proposal_learning_rate,
             proposal_batch_size=proposal_batch_size,
-            callback=callback,
+            evaluation_callback=evaluation_callback,
         )
 
     if not isinstance(critics, RecurrentCriticEnsemble):
@@ -212,7 +212,7 @@ def actor_critic(
         max_gradient_norm=max_gradient_norm,
         proposal_learning_rate=proposal_learning_rate,
         proposal_batch_size=proposal_batch_size,
-        callback=callback,
+        evaluation_callback=evaluation_callback,
     )
 
 

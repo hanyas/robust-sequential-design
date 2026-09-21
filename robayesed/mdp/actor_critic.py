@@ -491,7 +491,7 @@ def actor_critic(
     entropy_learning_rate: float | None = 3e-4,
     entropy_decay_rate: float = 0.0,
     max_gradient_norm: float | None = None,
-    callback: Callable | None = None,
+    evaluation_callback: Callable | None = None,
 ) -> GaussRecurrentPolicy:
     """Risk-sensitive SAC training loop for fully-observed MDPs.
 
@@ -562,7 +562,7 @@ def actor_critic(
             If set, clip the global gradient norm to this value before every
             Adam step, applied identically to the policy, critic, and entropy
             optimizers. ``None`` disables clipping.
-        callback: Callable | None
+        evaluation_callback: Callable | None
             ``fn(epoch)`` called at the start of every training epoch and
             once more after the final epoch.
 
@@ -615,8 +615,8 @@ def actor_critic(
         buffer_state = buffer.insert(buffer_state, collect(rollout_key))
 
     for epoch in range(num_learning_epochs):
-        if callback is not None:
-            callback(epoch)
+        if evaluation_callback is not None:
+            evaluation_callback(epoch)
 
         rng_key, rollout_key = random.split(rng_key)
         buffer_state = buffer.insert(buffer_state, collect(rollout_key))
@@ -638,7 +638,7 @@ def actor_critic(
         if entropy_state.optimizer is not None:
             entropy_state = entropy_state._replace(target=entropy_state.target - entropy_decay_rate)
 
-    if callback is not None:
-        callback(num_learning_epochs)
+    if evaluation_callback is not None:
+        evaluation_callback(num_learning_epochs)
 
     return policy

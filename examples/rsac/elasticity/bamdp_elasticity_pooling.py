@@ -147,7 +147,7 @@ def main():
 
     rng_key = random.PRNGKey(args.seed)
 
-    def callback(epoch):
+    def evaluation_callback(epoch):
         if epoch % args.eval_every != 0:
             return
         history, _, log_evidence, _, belief_info = smc_for_bamdp(
@@ -208,7 +208,7 @@ def main():
         entropy_learning_rate=args.entropy_learning_rate if args.entropy_learning_rate > 0.0 else None,
         entropy_decay_rate=args.entropy_decay_rate,
         max_gradient_norm=args.max_gradient_norm,
-        callback=callback,
+        evaluation_callback=evaluation_callback,
     )
     print("\nTraining complete.")
 

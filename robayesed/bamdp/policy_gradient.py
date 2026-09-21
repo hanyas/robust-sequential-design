@@ -179,7 +179,7 @@ def policy_gradient(
     proposal_learning_rate: float = 3e-4,
     proposal_batch_size: int | None = None,
     max_gradient_norm: float = 10.0,
-    callback: Callable | None = None,
+    evaluation_callback: Callable | None = None,
 ) -> GaussRecurrentPolicy | GaussPoolingPolicy | GaussSetPolicy:
     r"""Policy-gradient loop for the BA-MDP (score-climbing / inclusive-KL M-step): alternate nested SMC (E) and policy gradient (M).
 
@@ -225,8 +225,9 @@ def policy_gradient(
         max_gradient_norm: float
             Global L2 gradient-norm clip applied before both M-steps'
             Adam updates.
-        callback: Callable | None
-            Optional fn(epoch, diagnostics) called each epoch.
+        evaluation_callback: Callable | None
+            Optional ``fn(epoch, diagnostics)`` called initially as
+            ``fn(0, None)`` and after each completed epoch.
 
     Returns:
         GaussRecurrentPolicy | GaussPoolingPolicy | GaussSetPolicy
@@ -276,8 +277,8 @@ def policy_gradient(
                 "train_... function and dispatch it here."
             )
 
-    if callback is not None:
-        callback(0, None)
+    if evaluation_callback is not None:
+        evaluation_callback(0, None)
 
     for epoch in range(num_epochs):
 
@@ -418,7 +419,7 @@ def policy_gradient(
             "kernel_losses": jnp.stack(kernel_losses) if kernel_losses else jnp.zeros((0,)),
             "kernel_grad_norms": jnp.stack(kernel_grad_norms) if kernel_grad_norms else jnp.zeros((0,)),
         }
-        if callback is not None:
-            callback(epoch + 1, diagnostics)
+        if evaluation_callback is not None:
+            evaluation_callback(epoch + 1, diagnostics)
 
     return policy

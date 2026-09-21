@@ -260,7 +260,7 @@ def main():
 
     rng_key = random.PRNGKey(args.seed)
 
-    def callback(epoch):
+    def evaluation_callback(epoch):
         if epoch % args.eval_every != 0:
             return
         history, _, log_evidence, _, belief_info = smc_for_bamdp(
@@ -335,7 +335,7 @@ def main():
         max_gradient_norm=args.max_gradient_norm,
         proposal_learning_rate=args.proposal_learning_rate,
         proposal_batch_size=args.proposal_batch_size,
-        callback=callback,
+        evaluation_callback=evaluation_callback,
     )
     save_module_state(policy_checkpoint, policy)
     metrics_file.close()

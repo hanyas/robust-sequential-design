@@ -520,7 +520,7 @@ def train_actor_critic(
     max_gradient_norm: float | None = None,
     proposal_learning_rate: float = 3e-4,
     proposal_batch_size: int | None = None,
-    callback: Callable | None = None,
+    evaluation_callback: Callable | None = None,
 ) -> GaussRecurrentPolicy:
     """Risk-sensitive SAC training loop on the BA-MDP, recurrent variant.
 
@@ -596,8 +596,8 @@ def train_actor_critic(
             )
 
     for epoch in range(num_learning_epochs):
-        if callback is not None:
-            callback(epoch)
+        if evaluation_callback is not None:
+            evaluation_callback(epoch)
 
         rng_key, rollout_key = random.split(rng_key)
         rollout = collect(rollout_key, policy)
@@ -629,7 +629,7 @@ def train_actor_critic(
         if entropy_state.optimizer is not None:
             entropy_state = entropy_state._replace(target=entropy_state.target - entropy_decay_rate)
 
-    if callback is not None:
-        callback(num_learning_epochs)
+    if evaluation_callback is not None:
+        evaluation_callback(num_learning_epochs)
 
     return policy

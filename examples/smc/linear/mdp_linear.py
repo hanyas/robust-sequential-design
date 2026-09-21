@@ -104,7 +104,7 @@ def main():
 
     rng_key = random.PRNGKey(args.seed)
 
-    def callback(epoch):
+    def evaluation_callback(epoch):
         history = smc_for_mdp(
             rng_key=random.fold_in(rng_key, epoch),
             policy=policy,
@@ -139,7 +139,7 @@ def main():
         num_epochs=args.num_epochs,
         policy_batch_size=args.policy_batch_size,
         policy_learning_rate=args.policy_learning_rate,
-        callback=callback,
+        evaluation_callback=evaluation_callback,
     )
     print("\nTraining complete.")
 

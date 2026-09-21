@@ -34,7 +34,7 @@ def policy_gradient(
     num_epochs: int,
     policy_batch_size: int,
     policy_learning_rate: float = 3e-4,
-    callback: Callable | None = None,
+    evaluation_callback: Callable | None = None,
 ) -> GaussRecurrentPolicy:
     """Policy-gradient loop (score-climbing / inclusive-KL M-step): alternate SMC (E) and policy gradient (M).
 
@@ -63,9 +63,9 @@ def policy_gradient(
             Mini-batch size for M-step gradient updates.
         policy_learning_rate: float
             Adam learning rate for the policy M-step.
-        callback: Callable | None
-            Optional ``fn(epoch)`` called at the start of every epoch and
-            once more after the final epoch.
+        evaluation_callback: Callable | None
+            Optional ``fn(epoch)`` called initially as ``fn(0)`` and after
+            each completed epoch.
 
     Returns:
         GaussRecurrentPolicy
@@ -73,8 +73,8 @@ def policy_gradient(
     """
     optimizer = nnx.Optimizer(policy, optax.adamw(policy_learning_rate), wrt=nnx.Param)
 
-    if callback is not None:
-        callback(0)
+    if evaluation_callback is not None:
+        evaluation_callback(0)
 
     for epoch in range(num_epochs):
         # --- E-step: SMC forward sweep ---
@@ -108,7 +108,7 @@ def policy_gradient(
                 designs=designs,
             )
 
-        if callback is not None:
-            callback(epoch + 1)
+        if evaluation_callback is not None:
+            evaluation_callback(epoch + 1)
 
     return policy

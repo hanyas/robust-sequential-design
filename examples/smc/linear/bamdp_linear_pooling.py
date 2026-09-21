@@ -162,7 +162,7 @@ def main():
         bijector=Block(Tanh(), ndims=1),
     )
 
-    def callback(epoch, diagnostics):
+    def evaluation_callback(epoch, diagnostics):
         history, _, log_evidence, _, _ = smc_for_bamdp(
             rng_key=random.fold_in(rng_key, epoch),
             policy=policy,
@@ -214,7 +214,7 @@ def main():
         proposal_learning_rate=args.proposal_learning_rate,
         proposal_batch_size=args.proposal_batch_size,
         max_gradient_norm=args.max_gradient_norm,
-        callback=callback,
+        evaluation_callback=evaluation_callback,
     )
     print("\nTraining complete.")
 
