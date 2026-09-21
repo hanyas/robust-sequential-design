@@ -13,7 +13,7 @@ from robayesed.critic.head import CriticHead
 
 
 class PoolingCriticEnsemble(nnx.Module):
-    """Shared ``PoolingEncoder`` with an ensemble-axis ``CriticHead``."""
+    """Shared history encoder with an ensemble-axis ``CriticHead``."""
 
     def __init__(self, encoder: PoolingEncoder, heads: CriticHead, num_heads: int):
         """Store the shared encoder and the ensemble-axis head.

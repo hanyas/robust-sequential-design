@@ -1,4 +1,4 @@
-"""NNX permutation-invariant deep-set Gaussian policy over (design, observation) history pairs."""
+"""NNX deep-set Gaussian policy with direct latest-pair input."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from robayesed.policy.head import UniformPolicyHead
 
 
 class GaussPoolingPolicy(nnx.Module):
-    """Permutation-invariant deep-set policy: history encoder -> Gaussian head."""
+    """Gaussian policy using pooled history plus the latest observation/design pair."""
 
     def __init__(
         self,
@@ -29,10 +29,8 @@ class GaussPoolingPolicy(nnx.Module):
             encoder: PoolingEncoder
                 Permutation-invariant deep-set encoder over history pairs.
             decoder: GaussDecoder
-                Maps the pooled history encoding (concatenated with the current
-                observation and last design) to (mean, log_std) of the base
-                Gaussian. Its ``input_dim`` must be
-                ``pooling_dim + obs_dim + design_dim``.
+                Maps the decoder input to (mean, log_std) of the base Gaussian.
+                Its ``input_dim`` must be ``encoder.dim + obs_dim + design_dim``.
             bijector: Bijector
                 Invertible map applied to the base Gaussian (e.g. Tanh
                 squash) to produce the sampling distribution.
@@ -76,10 +74,9 @@ class GaussPoolingPolicy(nnx.Module):
             Array
                 Pooled history encoding concatenated with the current
                 observation and last design, shape
-                ``(..., pooling_dim + obs_dim + design_dim)``.
+                ``(..., encoder.dim + obs_dim + design_dim)``.
         """
         pooled = self.encoder(observations, designs, mask.astype(designs.dtype))
-
         k = mask.sum(-1).astype(jnp.int32)
         k = jnp.broadcast_to(k, observations.shape[:-2])
 

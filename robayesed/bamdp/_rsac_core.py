@@ -39,7 +39,7 @@ CriticT = TypeVar("CriticT", bound=Critic)
 
 def make_optimizer(
     model: nnx.Module,
-    learning_rate: float,
+    learning_rate: float | optax.Schedule,
     max_gradient_norm: float | None = None,
 ) -> nnx.Optimizer:
     """Adam optimizer over a module's Params, optionally global-norm clipped.
@@ -47,7 +47,7 @@ def make_optimizer(
     Args:
         model: nnx.Module
             Module whose ``nnx.Param`` leaves are optimized.
-        learning_rate: float
+        learning_rate: float | optax.Schedule
             Adam learning rate.
         max_gradient_norm: float | None
             If set, clip the gradient's global norm to this value before the
@@ -63,7 +63,7 @@ def make_optimizer(
     return nnx.Optimizer(model, tx, wrt=nnx.Param)
 
 
-def make_warmup_policy(policy: Policy, design_dim: int) -> Policy:
+def make_warmup_policy(policy: Policy, design_dim: int) -> UniformPoolingPolicy | UniformRecurrentPolicy:
     """Uniform warm-start policy matched to the learnable policy's type.
 
     Args:
@@ -71,11 +71,11 @@ def make_warmup_policy(policy: Policy, design_dim: int) -> Policy:
             The learnable online policy; its concrete type selects the
             matching paramless uniform sampler.
         design_dim: int
-            Design dimensionality; the uniform range is the squashed
-            ``[-1, 1]^design_dim`` the learnable policy also emits.
+            Design dimensionality; samples are uniform on
+            ``[-1, 1]^design_dim`` in normalized action coordinates.
 
     Returns:
-        Policy
+        UniformPoolingPolicy | UniformRecurrentPolicy
             A paramless uniform policy usable by ``collect_rollout``.
     """
     low = -jnp.ones(design_dim)
@@ -89,7 +89,7 @@ def make_warmup_policy(policy: Policy, design_dim: int) -> Policy:
 
 def init_policy_state(
     policy: PolicyT,
-    learning_rate: float,
+    learning_rate: float | optax.Schedule,
     max_gradient_norm: float | None = None,
 ) -> PolicyState[PolicyT]:
     """Bundle the online policy with its optimizer.
@@ -97,7 +97,7 @@ def init_policy_state(
     Args:
         policy: Policy
             Online policy.
-        learning_rate: float
+        learning_rate: float | optax.Schedule
             Adam learning rate.
         max_gradient_norm: float | None
             Global-norm clip shared with the other optimizers.
@@ -115,8 +115,8 @@ def init_policy_state(
 def init_critic_state(
     critics: CriticT,
     targets: CriticT,
-    learning_rate: float,
     polyak_step: float,
+    learning_rate: float | optax.Schedule,
     max_gradient_norm: float | None = None,
 ) -> CriticState[CriticT]:
     """Bundle the online critic ensemble with its Polyak twin and optimizer.
@@ -127,7 +127,7 @@ def init_critic_state(
         targets: Critic
             Target ensemble of the same concrete type, Polyak-averaged
             from ``critics``.
-        learning_rate: float
+        learning_rate: float | optax.Schedule
             Adam learning rate.
         polyak_step: float
             The target ensemble's soft-update step.

@@ -91,7 +91,8 @@ def actor_critic(
             Replay-buffer capacity in episodes.
         min_buffer_size: int
             Buffer fill in episodes at which the warm-up phase ends and
-            gradient updates begin.
+            gradient updates begin. Warm-up always uses a uniform policy on
+            ``[-1, 1]^design_dim``, constructed by ``make_warmup_policy``.
         window_length: int
             ``L``, size of the loss-contributing tail of each sampled
             window. Recurrent variant only; pass ``0`` (or ``T``) for

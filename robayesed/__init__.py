@@ -19,8 +19,8 @@ from robayesed.envs import SSM
 from robayesed.envs import BeliefDynamics
 from robayesed.envs import CartpoleLikelihood
 from robayesed.envs import Dynamics
-from robayesed.envs import GaussianPrior
 from robayesed.envs import GaussianMixturePrior
+from robayesed.envs import GaussianPrior
 from robayesed.envs import LinearLikelihood
 from robayesed.envs import LocationLikelihood
 from robayesed.envs import LogNormalPrior
@@ -29,8 +29,8 @@ from robayesed.envs import SMCBeliefDynamics
 from robayesed.envs import create_cartpole_bamdp
 from robayesed.envs import create_cartpole_ssm
 from robayesed.envs import create_linear_bamdp
-from robayesed.envs import create_linear_mixture_bamdp
 from robayesed.envs import create_linear_mdp
+from robayesed.envs import create_linear_mixture_bamdp
 from robayesed.envs import create_linear_ssm
 from robayesed.envs import create_location_bamdp
 from robayesed.envs import create_location_ssm

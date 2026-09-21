@@ -31,6 +31,7 @@ from robayesed.buffer import ReplayBuffer
 from robayesed.buffer import TransitionBatch
 from robayesed.critic import PoolingCriticEnsemble
 from robayesed.policy import GaussPoolingPolicy
+from robayesed.policy import UniformPoolingPolicy
 from robayesed.types import BAMDPReward
 from robayesed.types import BeliefDynamics
 from robayesed.types import Cache
@@ -66,7 +67,7 @@ def step_mask(time_index: Array, num_time_steps: int) -> Array:
 )
 def collect_rollout(
     rng_key: Array,
-    policy: GaussPoolingPolicy,
+    policy: GaussPoolingPolicy | UniformPoolingPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     *,
@@ -81,8 +82,8 @@ def collect_rollout(
     Args:
         rng_key: Array
             Random key.
-        policy: GaussPoolingPolicy
-            Pooled-history Gaussian policy sampling one design per step.
+        policy: GaussPoolingPolicy | UniformPoolingPolicy
+            Pooled-history policy sampling one design per step.
         dynamics: BeliefDynamics
             Belief-conditioned transition.
         reward_fn: BAMDPReward

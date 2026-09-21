@@ -10,7 +10,10 @@ from typing import NamedTuple
 import distrax
 import jax.numpy as jnp
 from distrax import Block
+from distrax import Categorical
+from distrax import MixtureSameFamily
 from distrax import MultivariateNormalDiag
+from distrax import MultivariateNormalFullCovariance
 from distrax import ScalarAffine
 from jax import Array
 from jax.typing import ArrayLike
@@ -29,8 +32,8 @@ class GaussianPrior(NamedTuple):
     mean: Array
     cov: Array
 
-    def _dist(self) -> distrax.MultivariateNormalFullCovariance:
-        return distrax.MultivariateNormalFullCovariance(
+    def _dist(self) -> MultivariateNormalFullCovariance:
+        return MultivariateNormalFullCovariance(
             loc=self.mean,
             covariance_matrix=self.cov,
         )
@@ -52,10 +55,10 @@ class GaussianMixturePrior(NamedTuple):
     means: Array
     covs: Array
 
-    def _dist(self) -> distrax.MixtureSameFamily:
-        return distrax.MixtureSameFamily(
-            mixture_distribution=distrax.Categorical(logits=self.log_weights),
-            components_distribution=distrax.MultivariateNormalFullCovariance(
+    def _dist(self) -> MixtureSameFamily:
+        return MixtureSameFamily(
+            mixture_distribution=Categorical(logits=self.log_weights),
+            components_distribution=MultivariateNormalFullCovariance(
                 loc=self.means,
                 covariance_matrix=self.covs,
             ),

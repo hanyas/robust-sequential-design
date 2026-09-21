@@ -31,6 +31,7 @@ from robayesed.buffer import ReplayBuffer
 from robayesed.buffer import WindowBatch
 from robayesed.critic import RecurrentCriticEnsemble
 from robayesed.policy import GaussRecurrentPolicy
+from robayesed.policy import UniformRecurrentPolicy
 from robayesed.types import BAMDPReward
 from robayesed.types import BeliefDynamics
 from robayesed.types import Cache
@@ -73,7 +74,7 @@ def masked_mean(x: Array, mask: Array) -> Array:
 )
 def collect_rollout(
     rng_key: Array,
-    policy: GaussRecurrentPolicy,
+    policy: GaussRecurrentPolicy | UniformRecurrentPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     *,
@@ -88,8 +89,8 @@ def collect_rollout(
     Args:
         rng_key: Array
             Random key.
-        policy: GaussRecurrentPolicy
-            Recurrent Gaussian policy sampling one design per step.
+        policy: GaussRecurrentPolicy | UniformRecurrentPolicy
+            Recurrent policy sampling one design per step.
         dynamics: BeliefDynamics
             Belief-conditioned transition.
         reward_fn: BAMDPReward
