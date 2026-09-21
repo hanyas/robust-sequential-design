@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+from collections.abc import Sequence
 from typing import NamedTuple
 
 import jax
@@ -190,6 +192,206 @@ def estimate_pointwise_spce(
         parameters=candidate_parameters,
     )
     return spce_from_log_likelihoods(log_likelihoods)
+
+
+def estimate_pointwise_spce_from_trajectories(
+    likelihood: Likelihood,
+    true_parameters: Array,
+    observations: Array,
+    designs: Array,
+    contrast_parameters: Array,
+    *,
+    trajectory_batch_size: int = 64,
+    parameter_batch_size: int = 256,
+) -> Array:
+    """Estimate pointwise sPCE for fixed paths using shared contrasts.
+
+    This model-independent implementation batches both trajectories and a
+    shared ``(K - 1, P)`` contrast bank. Each trajectory's generating
+    parameter supplies the remaining term in its corrected K-term sPCE
+    denominator.
+    """
+    true_parameters = jnp.asarray(true_parameters)
+    observations = jnp.asarray(observations)
+    designs = jnp.asarray(designs)
+    contrast_parameters = jnp.asarray(contrast_parameters)
+    if true_parameters.ndim != 2:
+        raise ValueError("true_parameters must have shape (N, P)")
+    if observations.ndim != 3 or designs.ndim != 3:
+        raise ValueError("observations and designs must be batched paths")
+    if observations.shape[0] != true_parameters.shape[0] or designs.shape[0] != true_parameters.shape[0]:
+        raise ValueError("parameters, observations, and designs must have the same batch size")
+    if observations.shape[1] != designs.shape[1] + 1:
+        raise ValueError("observations must contain one more step than designs")
+    if true_parameters.shape[0] == 0:
+        raise ValueError("at least one trajectory is required")
+    if true_parameters.shape[1] != likelihood.param_dim:
+        raise ValueError(f"true_parameters must have trailing dimension {likelihood.param_dim}")
+    if observations.shape[2] != likelihood.obs_dim:
+        raise ValueError(f"observations must have trailing dimension {likelihood.obs_dim}")
+    if designs.shape[2] != likelihood.design_dim:
+        raise ValueError(f"designs must have trailing dimension {likelihood.design_dim}")
+    if contrast_parameters.ndim != 2 or contrast_parameters.shape[1] != likelihood.param_dim:
+        raise ValueError(f"contrast_parameters must have shape (K - 1, {likelihood.param_dim})")
+    if contrast_parameters.shape[0] < 1:
+        raise ValueError("at least one contrast parameter is required")
+    if trajectory_batch_size <= 0 or parameter_batch_size <= 0:
+        raise ValueError("batch sizes must be positive")
+
+    num_parameter_samples = contrast_parameters.shape[0] + 1
+    num_parameter_batches = (contrast_parameters.shape[0] + parameter_batch_size - 1) // parameter_batch_size
+    padded_parameter_count = num_parameter_batches * parameter_batch_size
+    parameter_padding = padded_parameter_count - contrast_parameters.shape[0]
+    padded_contrasts = jnp.pad(
+        contrast_parameters,
+        ((0, parameter_padding), (0, 0)),
+    ).reshape(num_parameter_batches, parameter_batch_size, likelihood.param_dim)
+    valid_contrasts = (jnp.arange(padded_parameter_count) < contrast_parameters.shape[0]).reshape(
+        num_parameter_batches,
+        parameter_batch_size,
+    )
+
+    @jax.jit
+    def evaluate_batch(
+        batch_observations: Array,
+        batch_designs: Array,
+        batch_true_parameters: Array,
+    ) -> Array:
+        true_scores = path_log_likelihoods(
+            likelihood,
+            batch_observations,
+            batch_designs,
+            batch_true_parameters[:, None, :],
+        )[:, 0]
+
+        def accumulate_contrasts(
+            running_logsumexp: Array,
+            contrast_batch: tuple[Array, Array],
+        ) -> tuple[Array, None]:
+            parameters, valid = contrast_batch
+            candidates = jnp.broadcast_to(
+                parameters,
+                (batch_true_parameters.shape[0], *parameters.shape),
+            )
+            scores = path_log_likelihoods(
+                likelihood,
+                batch_observations,
+                batch_designs,
+                candidates,
+            )
+            scores = jnp.where(valid[None, :], scores, -jnp.inf)
+            return jnp.logaddexp(running_logsumexp, jax.nn.logsumexp(scores, axis=1)), None
+
+        contrast_logsumexp, _ = jax.lax.scan(
+            accumulate_contrasts,
+            jnp.full_like(true_scores, -jnp.inf),
+            (padded_contrasts, valid_contrasts),
+        )
+        denominator = jnp.logaddexp(true_scores, contrast_logsumexp)
+        return true_scores - denominator + jnp.log(float(num_parameter_samples))
+
+    pointwise_values = []
+    for trajectory_start in range(0, true_parameters.shape[0], trajectory_batch_size):
+        trajectory_stop = min(trajectory_start + trajectory_batch_size, true_parameters.shape[0])
+        batch_observations = observations[trajectory_start:trajectory_stop]
+        batch_designs = designs[trajectory_start:trajectory_stop]
+        batch_true_parameters = true_parameters[trajectory_start:trajectory_stop]
+        pointwise_values.append(
+            evaluate_batch(
+                batch_observations,
+                batch_designs,
+                batch_true_parameters,
+            )
+        )
+    return jnp.concatenate(pointwise_values)
+
+
+def estimate_log_report_gains_from_trajectories(
+    likelihood: Likelihood,
+    true_parameters: Array,
+    observations: Array,
+    designs: Array,
+    prior_samples: Array,
+    *,
+    alphas: Sequence[float],
+    trajectory_batch_size: int = 64,
+    parameter_batch_size: int = 256,
+) -> Array:
+    r"""Estimate log r_alpha(theta*) - log r_1(theta*) on fixed paths.
+
+    Reports use the supplied nominal likelihood and an untempered nominal
+    prior. ``prior_samples`` must be an independent, equally weighted bank
+    sampled from that prior, shared across reporting alphas and trajectories.
+    The prior density at theta* cancels in the difference. The result has
+    shape ``(len(alphas), N)``; alpha one returns exact zeros.
+
+    With L the nominal path log likelihood, the gain is
+    ``(alpha - 1) L(theta*) - log E_prior[exp(alpha L)] + log E_prior[exp(L)]``.
+    Unlike the corrected sPCE denominator, these Monte Carlo normalizers do
+    not insert the generating parameter into the bank. Finite-bank estimates
+    are approximate; trajectory bootstraps conditional on this bank do not
+    account for normalizer Monte Carlo uncertainty.
+    """
+    true_parameters = jnp.asarray(true_parameters)
+    observations = jnp.asarray(observations)
+    designs = jnp.asarray(designs)
+    prior_samples = jnp.asarray(prior_samples)
+    alphas = tuple(map(float, alphas))
+    if not alphas or any(not math.isfinite(alpha) or alpha <= 0.0 for alpha in alphas):
+        raise ValueError("alphas must be nonempty, finite and positive")
+    if true_parameters.ndim != 2 or true_parameters.shape[1] != likelihood.param_dim:
+        raise ValueError("true_parameters must have shape (N, param_dim)")
+    num_trajectories = true_parameters.shape[0]
+    if num_trajectories == 0:
+        raise ValueError("at least one trajectory is required")
+    if observations.ndim != 3 or designs.ndim != 3:
+        raise ValueError("observations and designs must be batched paths")
+    if observations.shape != (num_trajectories, designs.shape[1] + 1, likelihood.obs_dim):
+        raise ValueError("observations must have shape (N, T + 1, obs_dim)")
+    if designs.shape[0] != num_trajectories or designs.shape[2] != likelihood.design_dim:
+        raise ValueError("designs must have shape (N, T, design_dim)")
+    if prior_samples.ndim != 2 or prior_samples.shape[1] != likelihood.param_dim or prior_samples.shape[0] == 0:
+        raise ValueError("prior_samples must have nonempty shape (K, param_dim)")
+    if trajectory_batch_size <= 0 or parameter_batch_size <= 0:
+        raise ValueError("batch sizes must be positive")
+
+    sample_count = prior_samples.shape[0]
+    batch_count = (sample_count + parameter_batch_size - 1) // parameter_batch_size
+    padded_count = batch_count * parameter_batch_size
+    # Repeat a supported parameter for padding; mask its contribution below.
+    samples = jnp.pad(prior_samples, ((0, padded_count - sample_count), (0, 0)), mode="edge")
+    samples = samples.reshape(batch_count, parameter_batch_size, likelihood.param_dim)
+    valid_samples = (jnp.arange(padded_count) < sample_count).reshape(batch_count, parameter_batch_size)
+    exponents = jnp.asarray((1.0, *alphas))
+
+    @jax.jit
+    def evaluate_batch(batch_parameters, batch_observations, batch_designs):
+        true_scores = path_log_likelihoods(likelihood, batch_observations, batch_designs, batch_parameters[:, None, :])[
+            :, 0
+        ]
+
+        def accumulate(running, sample_batch):
+            parameters, valid = sample_batch
+            candidates = jnp.broadcast_to(parameters, (batch_parameters.shape[0], *parameters.shape))
+            scores = path_log_likelihoods(likelihood, batch_observations, batch_designs, candidates)
+            tempered_scores = exponents[:, None, None] * scores[None, :, :]
+            tempered_scores = jnp.where(valid[None, None, :], tempered_scores, -jnp.inf)
+            return jnp.logaddexp(running, jax.nn.logsumexp(tempered_scores, axis=-1)), None
+
+        log_sums, _ = jax.lax.scan(
+            accumulate,
+            jnp.full((len(alphas) + 1, batch_parameters.shape[0]), -jnp.inf, dtype=true_scores.dtype),
+            (samples, valid_samples),
+        )
+        # The shared log(sample_count) term cancels between normalizers.
+        gains = (exponents[1:, None] - 1.0) * true_scores[None, :] - log_sums[1:] + log_sums[:1]
+        return jnp.where(exponents[1:, None] == 1.0, 0.0, gains)
+
+    batches = []
+    for start in range(0, num_trajectories, trajectory_batch_size):
+        stop = min(start + trajectory_batch_size, num_trajectories)
+        batches.append(evaluate_batch(true_parameters[start:stop], observations[start:stop], designs[start:stop]))
+    return jnp.concatenate(batches, axis=1)
 
 
 def estimate_spce(
