@@ -291,7 +291,9 @@ def bellman_targets(
     soft_q = q_min - entropy_value * sampled_next_log_probs
     next_value = soft_value(soft_q, risk_param)
 
-    td_values = batch.reward + discount * batch.continuation * next_value
+    continuation = discount * batch.continuation
+    next_value = jnp.where(continuation != 0.0, next_value, 0.0)
+    td_values = batch.reward + continuation * next_value
     return td_values
 
 

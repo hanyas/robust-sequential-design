@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import jax
 import jax.numpy as jnp
 import pytest
 
 from robayesed.bamdp import _rsac_core as bamdp_core
+from robayesed.bamdp import _rsac_pooling
+from robayesed.bamdp import _rsac_recurrent
 from robayesed.mdp import _rsac_core as mdp_core
 
 CORES = (bamdp_core, mdp_core)
@@ -105,3 +109,46 @@ def test_shifted_objectives_reduce_to_risk_neutral_losses(core) -> None:
     expected_values = jnp.array([1.0, 3.0])
     assert jnp.allclose(mse, jnp.mean(jnp.square(expected_errors)))
     assert jnp.allclose(mean, jnp.mean(expected_values))
+
+
+@pytest.mark.parametrize("backend", [_rsac_pooling, _rsac_recurrent])
+@pytest.mark.parametrize("risk_param", [0.0, -0.25])
+@pytest.mark.parametrize("discount", [0.0, 1.0])
+def test_terminal_targets_ignore_nonfinite_bootstrap_values(backend, risk_param, discount) -> None:
+    shape = (2,) if backend is _rsac_pooling else (2, 2)
+    hidden = jnp.zeros((*shape, 1))
+
+    def sample_and_log_prob(*, seed, sample_shape):
+        return jnp.zeros((*sample_shape, *shape, 2)), jnp.zeros((*sample_shape, *shape))
+
+    head = SimpleNamespace(dist=lambda x: (SimpleNamespace(sample_and_log_prob=sample_and_log_prob), None))
+    policy = SimpleNamespace(
+        encode=lambda **kwargs: hidden,
+        encode_pathwise=lambda *args: jnp.zeros((3, 2, 1)),
+        head=head,
+    )
+    next_values = jnp.broadcast_to(jnp.array([jnp.nan, 2.0]), shape)
+    targets = SimpleNamespace(
+        encode=lambda **kwargs: hidden,
+        encode_pathwise=lambda *args: jnp.zeros((3, 2, 1)),
+        evaluate_batched=lambda *args: jnp.broadcast_to(next_values, (2, 2, *shape)),
+    )
+    batch = SimpleNamespace(
+        observations=jnp.zeros((2, 3, 1)),
+        designs=jnp.zeros((2, 2, 2)),
+        time_index=jnp.zeros(2),
+        reward=jnp.ones(shape),
+        continuation=jnp.broadcast_to(jnp.array([0.0, 1.0]), shape),
+    )
+    result = backend.bellman_targets(
+        jax.random.PRNGKey(0),
+        policy,
+        targets,
+        batch,
+        risk_param=risk_param,
+        discount=discount,
+        entropy_value=jnp.array(0.0),
+        num_design_samples=2,
+    )
+    assert jnp.all(jnp.isfinite(result))
+    assert jnp.allclose(result, 1.0 + discount * batch.continuation * 2.0)
