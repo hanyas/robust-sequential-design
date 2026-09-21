@@ -312,8 +312,6 @@ def create_linear_mixture_bamdp(
     contamination_mean: Array,
 ):
     """Linear BA-MDP using IBIS for a two-component Gaussian-mixture prior."""
-    if not 0.0 < contamination_weight < 1.0:
-        raise ValueError("contamination_weight must lie strictly between zero and one")
 
     from robayesed.envs.dynamics import SMCBeliefDynamics
     from robayesed.envs.rewards import robust_info_gain_reward
