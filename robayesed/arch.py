@@ -12,6 +12,7 @@ circular.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from typing import Callable
 from typing import Sequence
 
 import jax
@@ -24,7 +25,7 @@ if TYPE_CHECKING:
 
 
 class MLP(nnx.Module):
-    """Feed-forward network with ReLU activations."""
+    """Feed-forward network with configurable hidden activations."""
 
     def __init__(
         self,
@@ -32,6 +33,7 @@ class MLP(nnx.Module):
         hidden_dim: Sequence[int],
         output_dim: int,
         *,
+        activation: Callable[[Array], Array] = nnx.relu,
         rngs: nnx.Rngs,
     ):
         """Build the dense stack.
@@ -43,6 +45,8 @@ class MLP(nnx.Module):
                 Widths of the hidden layers.
             output_dim: int
                 Width of the output layer.
+            activation: Callable
+                Hidden-layer activation, defaulting to ReLU.
             rngs: nnx.Rngs
                 Parameter RNG keys.
         """
@@ -54,6 +58,7 @@ class MLP(nnx.Module):
 
         self.hidden = nnx.List(hidden)
         self.head = nnx.Linear(d, output_dim, rngs=rngs)
+        self.activation = activation
 
     def __call__(self, x: Array) -> Array:
         """Forward pass.
@@ -66,8 +71,10 @@ class MLP(nnx.Module):
             Array
                 Output of shape (..., output_dim).
         """
+        # Older serialized networks have no activation attribute.
+        activation = getattr(self, "activation", nnx.relu)
         for layer in self.hidden:
-            x = nnx.relu(layer(x))
+            x = activation(layer(x))
         return self.head(x)
 
 
@@ -204,6 +211,7 @@ class PoolingEncoder(nnx.Module):
         hidden_dim: Sequence[int],
         pooling_dim: int,
         *,
+        activation: Callable[[Array], Array] = nnx.relu,
         rngs: nnx.Rngs,
     ):
         """Build the per-token MLP.
@@ -215,6 +223,8 @@ class PoolingEncoder(nnx.Module):
                 Widths of the per-token MLP's hidden layers.
             pooling_dim: int
                 Width of the per-token output and the pooled vector.
+            activation: Callable
+                Per-token hidden-layer activation, defaulting to ReLU.
             rngs: nnx.Rngs
                 Parameter RNG keys.
         """
@@ -224,6 +234,7 @@ class PoolingEncoder(nnx.Module):
             input_dim=tokenizer.raw_dim,
             hidden_dim=hidden_dim,
             output_dim=pooling_dim,
+            activation=activation,
             rngs=rngs,
         )
 

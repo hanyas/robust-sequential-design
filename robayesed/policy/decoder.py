@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Callable
 from typing import Sequence
 
 import jax.numpy as jnp
@@ -21,6 +22,7 @@ class GaussDecoder(nnx.Module):
         init_log_std: float = 0.0,
         min_log_std: float = -5.0,
         max_log_std: float = 2.0,
+        activation: Callable[[Array], Array] = nnx.relu,
         rngs: nnx.Rngs,
     ):
         """Build the dense trunk, the mean head, and the log-std parameterisation.
@@ -39,6 +41,8 @@ class GaussDecoder(nnx.Module):
                 Lower clamp applied to the log-std.
             max_log_std: float
                 Upper clamp applied to the log-std.
+            activation: Callable[[Array], Array]
+                Hidden-layer activation; defaults to ReLU.
             rngs: nnx.Rngs
                 Parameter RNG keys.
         """
@@ -56,6 +60,7 @@ class GaussDecoder(nnx.Module):
         self.max_log_std = max_log_std
         self.input_dim = input_dim
         self.output_dim = output_dim
+        self.activation = activation
 
     def __call__(self, x: Array) -> tuple[Array, Array]:
         """Forward pass.
@@ -68,8 +73,10 @@ class GaussDecoder(nnx.Module):
             tuple[Array, Array]
                 (mean, log_std), each of shape (..., output_dim).
         """
+        # Saved policies created before configurable activations use ReLU.
+        activation = getattr(self, "activation", nnx.relu)
         for layer in self.hidden:
-            x = nnx.relu(layer(x))
+            x = activation(layer(x))
         mean = self.head_mean(x)
 
         log_std = jnp.clip(self.log_std[...], self.min_log_std, self.max_log_std)
@@ -93,6 +100,7 @@ class MultiHeadGaussDecoder(GaussDecoder):
         init_log_std: float = 0.0,
         min_log_std: float = -5.0,
         max_log_std: float = 2.0,
+        activation: Callable[[Array], Array] = nnx.relu,
         rngs: nnx.Rngs,
     ):
         """Build the dense trunk and the (mean, log-std) heads.
@@ -110,6 +118,8 @@ class MultiHeadGaussDecoder(GaussDecoder):
                 Lower clamp applied to the log-std.
             max_log_std: float
                 Upper clamp applied to the log-std.
+            activation: Callable[[Array], Array]
+                Hidden-layer activation; defaults to ReLU.
             rngs: nnx.Rngs
                 Parameter RNG keys.
         """
@@ -132,6 +142,7 @@ class MultiHeadGaussDecoder(GaussDecoder):
         self.max_log_std = max_log_std
         self.input_dim = input_dim
         self.output_dim = output_dim
+        self.activation = activation
 
     def __call__(self, x: Array) -> tuple[Array, Array]:
         """Forward pass.
@@ -144,8 +155,9 @@ class MultiHeadGaussDecoder(GaussDecoder):
             tuple[Array, Array]
                 (mean, log_std), each of shape (..., output_dim).
         """
+        activation = getattr(self, "activation", nnx.relu)
         for layer in self.hidden:
-            x = nnx.relu(layer(x))
+            x = activation(layer(x))
         mean = self.head_mean(x)
         log_std = jnp.clip(self.head_log_std(x), self.min_log_std, self.max_log_std)
         return mean, log_std
