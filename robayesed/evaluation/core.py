@@ -13,6 +13,7 @@ from jax import random
 
 from robayesed.objectives import Objective
 from robayesed.objectives import validate_objective
+from robayesed.policy.pooling import UniformPoolingPolicy
 from robayesed.policy.types import PoolingPolicy
 from robayesed.types import Likelihood
 from robayesed.types import Prior
@@ -30,7 +31,7 @@ def simulate_trajectories(
     rng_key: Array,
     prior: Prior,
     likelihood: Likelihood,
-    policy: PoolingPolicy,
+    policy: PoolingPolicy | UniformPoolingPolicy,
     *,
     num_trajectories: int,
     num_time_steps: int,
