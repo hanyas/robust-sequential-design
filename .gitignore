@@ -465,3 +465,6 @@ dmypy.json
 # JAX persistent compilation cache
 .jax_cache/
 uv.lock
+
+# Experiment outputs and immutable historical campaigns
+/experiments/artifacts/

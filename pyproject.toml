@@ -50,3 +50,4 @@ max-locals = 16
 
 [tool.pyright]
 stubPath = "typings"
+exclude = ["experiments/artifacts"]
