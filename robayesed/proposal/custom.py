@@ -22,9 +22,9 @@ def make_cov_proposal(scale: float = 1.0) -> Callable:
     """
 
     def proposal(rng_key: Array, particles: Array, weights: Array) -> Array:
-        mu = jnp.einsum("n,nd->d", weights, particles)
-        divisor = jnp.sum(weights) - jnp.sum(weights**2) / jnp.sum(weights)
-        covar = jnp.einsum("n,ni,nj->ij", weights, particles - mu, particles - mu) / divisor
+        from robayesed.inference.statistics import weighted_covariance
+
+        covar = weighted_covariance(particles, weights)
 
         eig_vals, eig_vecs = jnp.linalg.eigh(covar)
         sqrt_eig_vals = jnp.sqrt(jnp.maximum(eig_vals, 1e-8))

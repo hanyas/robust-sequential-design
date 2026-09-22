@@ -10,9 +10,9 @@ from flax import nnx
 from jax import Array
 
 from robayesed.arch import PoolingEncoder
-from robayesed.proposals.head import FlowProposalHead
-from robayesed.proposals.head import GaussProposalHead
-from robayesed.proposals.types import ParameterProposal
+from robayesed.proposal.head import FlowProposalHead
+from robayesed.proposal.head import GaussProposalHead
+from robayesed.proposal.types import ParameterProposal
 
 ProposalHead = GaussProposalHead | FlowProposalHead
 ProposalHeadT = TypeVar("ProposalHeadT", bound=ProposalHead)

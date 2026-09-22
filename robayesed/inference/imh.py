@@ -10,7 +10,7 @@ from robayesed.inference.statistics import full_gaussian_log_prob
 from robayesed.inference.statistics import weighted_moments
 from robayesed.inference.tilting import log_alpha_target
 from robayesed.inference.types import Kernel
-from robayesed.proposals import ParameterProposal
+from robayesed.proposal import ParameterProposal
 from robayesed.types import Likelihood
 from robayesed.types import Prior
 from robayesed.types import SMCBelief

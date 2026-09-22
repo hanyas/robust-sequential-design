@@ -11,7 +11,7 @@ from flax import nnx
 from jax import Array
 from jax import random
 
-from robayesed.proposals.types import ParameterProposal
+from robayesed.proposal.types import ParameterProposal
 from robayesed.types import Likelihood
 from robayesed.types import Prior
 from robayesed.utils import batch_data
