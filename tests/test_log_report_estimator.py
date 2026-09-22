@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from typing import NamedTuple
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -17,8 +18,14 @@ class BernoulliLikelihood(NamedTuple):
     param_dim: int = 1
     design_dim: int = 1
 
-    def log_prob(self, next_obs, theta, obs, design):
-        return jnp.where(next_obs[0] == 1, jnp.log(theta[0]), jnp.log1p(-theta[0]))
+    def init(self, rng_key):
+        return jnp.zeros(self.obs_dim)
+
+    def sample(self, rng_key, theta, observations, design):
+        return jax.random.bernoulli(rng_key, theta[0], shape=(self.obs_dim,)).astype(float)
+
+    def log_prob(self, next_observations, theta, observations, design):
+        return jnp.where(next_observations[0] == 1, jnp.log(theta[0]), jnp.log1p(-theta[0]))
 
 
 @pytest.mark.parametrize("trajectory_batch, parameter_batch", [(1, 1), (2, 3), (8, 16)])

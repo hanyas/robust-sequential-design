@@ -60,6 +60,8 @@ class _RecordingKernel(NamedTuple):
         observations,
         designs,
         time_index,
+        *,
+        objective="sibson",
     ):
         num_particles = belief.particles.shape[0]
         return belief, effective_sample_size(belief.log_weights) / num_particles

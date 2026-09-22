@@ -1,4 +1,4 @@
-"""Focused tests for the two alpha-regret evaluation metrics."""
+"""Evaluation identities checked against direct likelihood calculations."""
 
 from __future__ import annotations
 
@@ -60,7 +60,7 @@ def test_quadratic_statistics_reproduce_path_likelihood_differences() -> None:
     )
 
 
-def test_linear_spce_uses_true_parameter_in_corrected_denominator() -> None:
+def test_gaussian_spce_uses_true_parameter_in_corrected_denominator() -> None:
     model = create_linear_ssm(prior_mean=jnp.asarray([14.7, 0.0, 3.0]), prior_std=0.3)
     observations, designs = _paths()
     true_parameters = jnp.asarray([[14.7, 0.0, 3.0], [14.6, 0.1, 2.8]])

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import jax.numpy as jnp
+import pytest
 from distrax import Block
 from flax import nnx
 from jax import Array
@@ -52,7 +53,8 @@ def _jalpha_from_returns(returns: Array, risk_param: float) -> Array:
     return (logsumexp(risk_param * returns) - jnp.log(num_particles)) / risk_param
 
 
-def test_smc_log_evidence_matches_return_logsumexp() -> None:
+@pytest.mark.parametrize("alpha", [0.5, ALPHA])
+def test_smc_log_evidence_matches_return_logsumexp(alpha) -> None:
     """On its own trajectories, ``log_evidence / risk_param`` equals the old formula."""
     env = create_linear_kalman_bamdp()
     policy = _build_policy(env)
@@ -67,7 +69,7 @@ def test_smc_log_evidence_matches_return_logsumexp() -> None:
             policy=policy,
             dynamics=env.dynamics,
             reward_fn=env.reward_fn,
-            alpha=ALPHA,
+            alpha=alpha,
             slew_rate=0.0,
             entropy_mult=0.0,
             num_time_steps=num_time_steps,
@@ -76,8 +78,9 @@ def test_smc_log_evidence_matches_return_logsumexp() -> None:
             stochastic=stochastic,
         )
         returns = jnp.sum(history.rewards, axis=0)
-        j_returns = _jalpha_from_returns(returns, RISK_PARAM)
-        j_evidence = log_evidence / RISK_PARAM
+        risk_param = (alpha - 1.0) / alpha
+        j_returns = _jalpha_from_returns(returns, risk_param)
+        j_evidence = log_evidence / risk_param
         assert jnp.allclose(j_returns, j_evidence, atol=1e-3, rtol=1e-4), (
             f"stochastic={stochastic}: "
             f"J from returns {float(j_returns):.6f} != "
