@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import jax.numpy as jnp
+import numpy as np
+import pytest
 from jax import random
 
 from robayesed.buffer import ReplayBuffer
@@ -113,3 +115,21 @@ def test_ring_wraparound_overwrites_oldest_episodes() -> None:
     assert int(state.ptr) == 2
     stored = jnp.floor(state.observations[:, 0, 0] / 1000.0)
     assert jnp.allclose(stored, jnp.asarray([4.0, 5.0, 2.0, 3.0]))
+
+
+def test_oversized_insert_keeps_latest_episodes_in_ring_order():
+    buffer = ReplayBuffer(1, 1, capacity=3, num_time_steps=2)
+    state = buffer.insert(buffer.init(), _coded_rollout(2, 2))
+    state = buffer.insert(state, _coded_rollout(8, 2, offset=2))
+    assert int(state.size) == 3
+    assert int(state.ptr) == 1
+    np.testing.assert_allclose(state.observations[:, 0, 0], [9000, 7000, 8000])
+    np.testing.assert_allclose(state.designs[:, 1, 0], [9000.25, 7000.25, 8000.25])
+    np.testing.assert_allclose(state.rewards[:, 0], [9000.5, 7000.5, 8000.5])
+
+
+@pytest.mark.parametrize("min_episodes", [0, 4])
+def test_invalid_warmup_threshold_fails_before_training(min_episodes):
+    buffer = ReplayBuffer(1, 1, capacity=3, num_time_steps=2)
+    with pytest.raises(ValueError, match="min_episodes"):
+        buffer.ready(buffer.init(), min_episodes)

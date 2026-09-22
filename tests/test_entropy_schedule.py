@@ -19,6 +19,7 @@ from robayesed.bamdp import exponential_entropy_schedule
 from robayesed.bamdp.schedules import entropy_schedule_value
 from robayesed.critic import PoolingCriticEnsemble
 from robayesed.critic import RecurrentCriticEnsemble
+from robayesed.envs import create_linear_kalman_bamdp
 from robayesed.policy import GaussPoolingPolicy
 from robayesed.policy import GaussRecurrentPolicy
 
@@ -26,7 +27,7 @@ from robayesed.policy import GaussRecurrentPolicy
 def test_exponential_schedule_decreases_without_holds_or_a_final_floor():
     schedule = exponential_entropy_schedule()
     np.testing.assert_allclose(
-        [schedule(epoch) for epoch in (0, 1250, 2500, 5000, 10000)],
+        np.asarray([schedule(epoch) for epoch in (0, 1250, 2500, 5000, 10000)]),
         [0.1, np.sqrt(0.001), 0.01, 0.001, 0.00001],
         rtol=1e-6,
     )
@@ -63,14 +64,14 @@ def test_exponential_schedule_rejects_nondecaying_or_invalid_parameters(options)
 def test_cosine_schedule_holds_decays_and_finishes():
     schedule = cosine_entropy_schedule()
     np.testing.assert_allclose(
-        [schedule(epoch) for epoch in (0, 249, 250, 750, 1250, 2499)],
+        np.asarray([schedule(epoch) for epoch in (0, 249, 250, 750, 1250, 2499)]),
         [0.1, 0.1, 0.1, 0.055, 0.01, 0.01],
         rtol=1e-6,
     )
-    values = np.asarray(jax.vmap(schedule)(jnp.arange(2500)))
+    values = np.asarray(jax.jit(jax.vmap(schedule))(jnp.arange(2500)))
     assert np.all(np.diff(values) <= 0)
     immediate = cosine_entropy_schedule(init_value=0.2, final_value=0.01, hold_epochs=0, decay_epochs=1)
-    np.testing.assert_allclose([immediate(0), immediate(1), immediate(100)], [0.2, 0.01, 0.01], rtol=1e-6)
+    np.testing.assert_allclose(np.asarray([immediate(0), immediate(1), immediate(100)]), [0.2, 0.01, 0.01], rtol=1e-6)
 
 
 @pytest.mark.parametrize(
@@ -176,13 +177,14 @@ def test_public_dispatch_and_epoch_schedule_reach_compiled_updates(
         "cosine": cosine_entropy_schedule(hold_epochs=1, decay_epochs=2),
         "exponential": exponential_entropy_schedule(decay_epochs=2),
     }[scheduled]
+    env = create_linear_kalman_bamdp()
     returned = actor_critic(
         jax.random.PRNGKey(0),
         policy,
         critics,
         targets,
-        SimpleNamespace(obs_dim=1, design_dim=2),
-        None,
+        env.dynamics,
+        env.reward_fn,
         alpha=0.5,
         entropy_init_mult=0.02,
         entropy_learning_rate=None,
