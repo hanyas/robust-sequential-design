@@ -8,8 +8,8 @@ import jax.numpy as jnp
 from flax import nnx
 from jax import Array
 
-from robayesed.critic import RecurrentCriticEnsemble
-from robayesed.policy import GaussRecurrentPolicy
+from robayesed.critic.recurrent import RecurrentCriticEnsemble
+from robayesed.policy.recurrent import GaussRecurrentPolicy
 
 
 class EntropyMult(nnx.Module):

@@ -9,10 +9,10 @@ import jax.numpy as jnp
 from jax import Array
 from jax import random
 
-from robayesed.inference import effective_sample_size
-from robayesed.inference import normalize_log_weights
-from robayesed.inference import systematic_resampling
-from robayesed.policy import GaussRecurrentPolicy
+from robayesed.inference.weights import effective_sample_size
+from robayesed.inference.weights import normalize_log_weights
+from robayesed.inference.weights import systematic_resampling
+from robayesed.policy.recurrent import GaussRecurrentPolicy
 from robayesed.types import Dynamics
 from robayesed.types import History
 from robayesed.types import MDPReward
@@ -133,7 +133,7 @@ def smc_step(
     next_observations = dynamics.sample(rng_key=dyn_keys, observation=particles.observations, design=designs)
 
     # --- reward and weight update ---
-    rewards = reward_fn(observation=particles.observations, design=designs)
+    rewards = reward_fn(particles.observations, designs)
     next_log_weights, next_weights = normalize_log_weights(
         history.log_weights + temperature * rewards,
     )

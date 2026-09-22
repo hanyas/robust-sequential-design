@@ -9,10 +9,10 @@ from jax import Array
 from robayesed.bamdp import _rsac_pooling
 from robayesed.bamdp import _rsac_recurrent
 from robayesed.bamdp.schedules import EntropySchedule
-from robayesed.critic import PoolingCriticEnsemble
-from robayesed.critic import RecurrentCriticEnsemble
-from robayesed.policy import GaussPoolingPolicy
-from robayesed.policy import GaussRecurrentPolicy
+from robayesed.critic.pooling import PoolingCriticEnsemble
+from robayesed.critic.recurrent import RecurrentCriticEnsemble
+from robayesed.policy.pooling import GaussPoolingPolicy
+from robayesed.policy.recurrent import GaussRecurrentPolicy
 from robayesed.types import BAMDPReward
 from robayesed.types import BeliefDynamics
 
@@ -72,7 +72,7 @@ def actor_critic(
         reward_fn: BAMDPReward
             Per-step reward.
         alpha: float
-            Sibson robustness parameter. Internally converted to
+            Information-objective robustness parameter. Internally converted to
             ``risk_param = (alpha - 1) / alpha``.
         discount: float
             Reward discount factor gamma.
@@ -263,7 +263,7 @@ def execute_policy(
         reward_fn: BAMDPReward
             Per-step reward.
         alpha: float
-            Sibson robustness parameter.
+            Information-objective robustness parameter.
         slew_rate: float
             Penalty on squared changes between consecutive designs. The
             initial previous design is zero.

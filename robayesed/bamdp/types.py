@@ -11,7 +11,7 @@ from flax import nnx
 from jax import Array
 
 from robayesed.critic import Critic
-from robayesed.inference import TrainableKernel
+from robayesed.inference.types import TrainableKernel
 from robayesed.policy import Policy
 
 PolicyT = TypeVar("PolicyT", bound=Policy)

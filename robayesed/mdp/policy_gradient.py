@@ -10,11 +10,11 @@ from flax import nnx
 from jax import Array
 from jax import random
 
-from robayesed.inference import systematic_resampling
+from robayesed.inference.weights import systematic_resampling
 from robayesed.mdp._smc_core import backward_tracing
 from robayesed.mdp._smc_core import smc_for_mdp
-from robayesed.policy import GaussRecurrentPolicy
-from robayesed.policy import train_gauss_recurrent_policy
+from robayesed.policy.recurrent import GaussRecurrentPolicy
+from robayesed.policy.recurrent import train_gauss_recurrent_policy
 from robayesed.types import Dynamics
 from robayesed.types import MDPReward
 from robayesed.utils import batch_data
