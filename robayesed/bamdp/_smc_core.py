@@ -121,8 +121,9 @@ def smc_step(
         slew_rate: float
             Penalty on design changes inside the risk-sensitive utility.
         entropy_mult: float
-            Per-step entropy bonus weight. Adds ``-entropy_mult * log_prob``
-            to the log-weight increment when ``stochastic=True``; ignored
+            Per-step entropy coefficient, in the same utility units as RSAC. Adds
+            ``-risk_param * entropy_mult * log_prob`` to log weights when
+            ``stochastic=True``; ignored
             otherwise.
         ess_threshold: float
             ESS threshold for history resampling. ``0.0`` disables resampling.
@@ -205,9 +206,8 @@ def smc_step(
     )
 
     rewards = reward_fn(alpha, next_observations, belief, particles.observations, designs)
-    log_w_inc = (
-        risk_param * (rewards - slew_rate * jnp.sum(jnp.square(designs - particles.designs), axis=-1))
-        - entropy_mult * log_probs
+    log_w_inc = risk_param * (
+        rewards - slew_rate * jnp.sum(jnp.square(designs - particles.designs), axis=-1) - entropy_mult * log_probs
     )
     log_evidence_inc = jax.nn.logsumexp(history.log_weights + log_w_inc) - jax.nn.logsumexp(history.log_weights)
     next_log_weights, next_weights = normalize_log_weights(history.log_weights + log_w_inc)
@@ -285,8 +285,9 @@ def smc_for_bamdp(
         slew_rate: float
             Penalty on design changes inside the risk-sensitive utility.
         entropy_mult: float
-            Per-step entropy bonus weight. Adds ``-entropy_mult * log_prob``
-            to the log-weight increment when ``stochastic=True``; ignored
+            Per-step entropy coefficient, in the same utility units as RSAC. Adds
+            ``-risk_param * entropy_mult * log_prob`` to log weights when
+            ``stochastic=True``; ignored
             otherwise. Pass ``0.0`` for unbiased evaluation.
         num_time_steps: int
             Number of experimental steps T.

@@ -201,7 +201,9 @@ def policy_gradient(
             Penalty on design changes $\|\xi_t - \xi_{t-1}\|^2$ inside the
             risk-sensitive utility.
         entropy_mult: float
-            Per-step entropy bonus weight passed to the E-step SMC sweep.
+            Utility entropy coefficient, matching RSAC: potentials contain
+            ``risk_param * (reward - entropy_mult * log_prob)``. The M-step
+            includes the associated score factor ``1 - risk_param * entropy_mult``.
         num_time_steps: int
             Number of experimental steps T.
         num_particles: int
@@ -251,7 +253,10 @@ def policy_gradient(
         ),
         wrt=nnx.Param,
     )
-    sign = 1.0 if alpha > 1.0 else -1.0
+    risk_param = (alpha - 1.0) / alpha
+    # The tilted path density contains pi**(1 - eta * beta). Keep the
+    # existing sign convention, including this policy-dependent score factor.
+    sign = (1.0 if alpha > 1.0 else -1.0) * (1.0 - risk_param * entropy_mult)
 
     kernel = getattr(dynamics, "kernel", None)
     trainable_kernel = kernel if isinstance(kernel, TrainableKernel) else None
