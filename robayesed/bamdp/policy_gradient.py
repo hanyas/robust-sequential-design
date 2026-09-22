@@ -332,7 +332,8 @@ def policy_gradient(
             )
             num_triples = flat_designs.shape[0]
             nominal_weights = None
-            if policy.encoder.tokenizer.use_nominal:
+            # Belief tokenizers use a second weight channel for the nominal posterior.
+            if policy.encoder.tokenizer.num_weights > 1:
                 _, nominal_weights = nominal_log_weights_from_alpha(
                     flat_beliefs, alpha, objective=getattr(dynamics, "objective", "sibson")
                 )

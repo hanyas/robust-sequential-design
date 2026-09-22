@@ -201,6 +201,8 @@ class SMCBeliefDynamics(NamedTuple):
                 resample_fn=self.resample_fn,
                 ess_threshold=self.ess_threshold,
             )
+            # Preserve the call contract of existing custom Sibson kernels.
+            objective_kwargs: dict[str, Objective] = {"objective": self.objective} if self.objective != "sibson" else {}
             return self.kernel.apply(
                 rng_key=move_key,
                 alpha=alpha,
@@ -210,8 +212,7 @@ class SMCBeliefDynamics(NamedTuple):
                 observations=observations,
                 designs=designs,
                 time_index=time_index,
-                # Preserve the call contract of existing custom Sibson kernels.
-                **({"objective": self.objective} if self.objective != "sibson" else {}),
+                **objective_kwargs,
             )
 
         def no_move(current: SMCBelief) -> tuple[SMCBelief, Array]:

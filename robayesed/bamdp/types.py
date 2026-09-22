@@ -21,7 +21,7 @@ CriticT = TypeVar("CriticT", bound=Critic)
 class EntropyMult(nnx.Module):
     """Learnable scalar SAC entropy multiplier, log-parameterised."""
 
-    def __init__(self, init_value: float = 1.0):
+    def __init__(self, init_value: float | Array = 1.0):
         self.log_value = nnx.Param(jnp.asarray(jnp.log(init_value), dtype=jnp.float32))
 
     @property

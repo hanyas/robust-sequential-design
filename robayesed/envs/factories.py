@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Callable
+from typing import cast
 
 from jax import Array
 
@@ -12,7 +13,9 @@ from robayesed.envs.rewards import kalman_robust_info_gain_reward
 from robayesed.envs.rewards import robust_info_gain_reward
 from robayesed.envs.types import BAMDP
 from robayesed.envs.types import SSM
+from robayesed.envs.types import LikelihoodT
 from robayesed.envs.types import Normalizer
+from robayesed.envs.types import PriorT
 from robayesed.inference.types import Kernel
 from robayesed.inference.weights import systematic_resampling
 from robayesed.objectives import Objective
@@ -21,7 +24,6 @@ from robayesed.types import BeliefDynamics
 from robayesed.types import BeliefT
 from robayesed.types import GaussianLikelihood
 from robayesed.types import KalmanBelief
-from robayesed.types import Prior
 from robayesed.types import SMCBelief
 
 
@@ -34,16 +36,22 @@ def _assemble_information_bamdp(
     """Bind the same objective and model to inference and information rewards."""
     objective = validate_objective(objective)
     if isinstance(dynamics, SMCBeliefDynamics):
-        reward = robust_info_gain_reward(dynamics.likelihood, objective=objective)
+        bamdp = BAMDP(
+            dynamics=dynamics._replace(objective=objective),
+            reward_fn=robust_info_gain_reward(dynamics.likelihood, objective=objective),
+            normalizer=normalizer,
+        )
     elif isinstance(dynamics, KalmanBeliefDynamics):
-        reward = kalman_robust_info_gain_reward(dynamics.likelihood, dynamics.prior, objective=objective)
+        bamdp = BAMDP(
+            dynamics=dynamics._replace(objective=objective),
+            reward_fn=kalman_robust_info_gain_reward(dynamics.likelihood, dynamics.prior, objective=objective),
+            normalizer=normalizer,
+        )
     else:
         raise TypeError("objective selection requires SMCBeliefDynamics or KalmanBeliefDynamics")
-    return BAMDP(
-        dynamics=dynamics._replace(objective=objective),
-        reward_fn=reward,
-        normalizer=normalizer,
-    )
+    # Each branch preserves the input dynamics' belief type; isinstance cannot
+    # express that relationship to the generic BeliefT for the type checker.
+    return cast(BAMDP[BeliefT], bamdp)
 
 
 def create_smc_bamdp(
@@ -73,7 +81,7 @@ def create_smc_bamdp(
 
 
 def create_kalman_bamdp(
-    ssm: SSM[GaussianLikelihood, Prior],
+    ssm: SSM[LikelihoodT, PriorT],
     *,
     objective: Objective = "sibson",
 ) -> BAMDP[KalmanBelief]:

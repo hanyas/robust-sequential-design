@@ -340,8 +340,11 @@ def estimate_log_report_gains_from_trajectories(
     account for normalizer Monte Carlo uncertainty.
     """
     validate_objective(objective)
-    if objective == "arimoto" and prior is None:
-        raise ValueError("Arimoto report evaluation requires the prior density")
+    prior_log_prob = None
+    if objective == "arimoto":
+        if prior is None:
+            raise ValueError("Arimoto report evaluation requires the prior density")
+        prior_log_prob = prior.log_prob
     true_parameters = jnp.asarray(true_parameters)
     observations = jnp.asarray(observations)
     designs = jnp.asarray(designs)
@@ -385,8 +388,8 @@ def estimate_log_report_gains_from_trajectories(
             candidates = jnp.broadcast_to(parameters, (batch_parameters.shape[0], *parameters.shape))
             scores = path_log_likelihoods(likelihood, batch_observations, batch_designs, candidates)
             tempered_scores = exponents[:, None, None] * scores[None, :, :]
-            if objective == "arimoto":
-                tempered_scores += (exponents[:, None, None] - 1.0) * jax.vmap(prior.log_prob)(parameters)[
+            if prior_log_prob is not None:
+                tempered_scores += (exponents[:, None, None] - 1.0) * jax.vmap(prior_log_prob)(parameters)[
                     None, None, :
                 ]
             tempered_scores = jnp.where(valid[None, None, :], tempered_scores, -jnp.inf)
@@ -399,7 +402,7 @@ def estimate_log_report_gains_from_trajectories(
         )
         # The shared log(sample_count) term cancels between normalizers.
         report_scores = (
-            true_scores + jax.vmap(prior.log_prob)(batch_parameters) if objective == "arimoto" else true_scores
+            true_scores + jax.vmap(prior_log_prob)(batch_parameters) if prior_log_prob is not None else true_scores
         )
         gains = (exponents[1:, None] - 1.0) * report_scores[None, :] - log_sums[1:] + log_sums[:1]
         return jnp.where(exponents[1:, None] == 1.0, 0.0, gains)

@@ -11,6 +11,7 @@ from typing import TypeAlias
 
 from chex import Array as ArrayLike
 from jax import Array
+from jax.numpy import dtype
 
 SampleShape: TypeAlias = int | Sequence[int]
 
@@ -127,8 +128,21 @@ class Beta(Distribution):
     def __init__(self, alpha: ArrayLike | float, beta: ArrayLike | float) -> None: ...
 
 
+class Categorical(Distribution):
+    def __init__(
+        self,
+        logits: ArrayLike | None = None,
+        probs: ArrayLike | None = None,
+        dtype: dtype | type = int,
+    ) -> None: ...
+
+
 class Dirichlet(Distribution):
     def __init__(self, concentration: ArrayLike) -> None: ...
+
+
+class MixtureSameFamily(Distribution):
+    def __init__(self, mixture_distribution: Categorical, components_distribution: DistributionLike) -> None: ...
 
 
 class MultivariateNormalDiag(Distribution):

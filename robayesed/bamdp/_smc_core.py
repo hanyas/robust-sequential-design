@@ -165,7 +165,8 @@ def smc_step(
         if not isinstance(belief, SMCBelief):
             raise TypeError("GaussSetPolicy requires particle-based beliefs")
         nominal_weights = None
-        if policy.encoder.tokenizer.use_nominal:
+        # Belief tokenizers use a second weight channel for the nominal posterior.
+        if policy.encoder.tokenizer.num_weights > 1:
             _, nominal_weights = nominal_log_weights_from_alpha(
                 belief, alpha, objective=getattr(dynamics, "objective", "sibson")
             )

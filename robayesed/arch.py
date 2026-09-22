@@ -238,13 +238,14 @@ class PoolingEncoder(nnx.Module):
             rngs=rngs,
         )
 
-    def __call__(self, *raw: Array) -> Array:
+    def __call__(self, *raw: Array | None) -> Array:
         """Encode and weight-pool a batch of token sets.
 
         Args:
-            *raw: Array
+            *raw: Array | None
                 The tokenizer's raw inputs (``observations, designs, mask``
-                for history; ``particles, weights`` for belief).
+                for history; ``particles, weights, nominal_weights`` for belief).
+                Optional inputs follow the tokenizer's call contract.
 
         Returns:
             Array
@@ -482,13 +483,14 @@ class SetEncoder(nnx.Module):
             jnp.zeros_like(log_weights),
         )
 
-    def __call__(self, *raw: Array) -> Array:
+    def __call__(self, *raw: Array | None) -> Array:
         """Encode and attention-pool a batch of token sets.
 
         Args:
-            *raw: Array
+            *raw: Array | None
                 The tokenizer's raw inputs (``observations, designs, mask``
-                for history; ``particles, weights`` for belief).
+                for history; ``particles, weights, nominal_weights`` for belief).
+                Optional inputs follow the tokenizer's call contract.
 
         Returns:
             Array
@@ -593,12 +595,13 @@ class MomentsEncoder(nnx.Module):
         quants_flat = quants.reshape(quants.shape[:-2] + (-1,))
         return jnp.concatenate([mu, sd, quants_flat], axis=-1)
 
-    def __call__(self, *raw: Array) -> Array:
+    def __call__(self, *raw: Array | None) -> Array:
         """Encode a batch of token sets via weighted summary statistics.
 
         Args:
-            *raw: Array
-                The tokenizer's raw inputs (``particles, weights`` for belief).
+            *raw: Array | None
+                The tokenizer's raw inputs (``particles, weights, nominal_weights``
+                for belief). Optional inputs follow the tokenizer's call contract.
 
         Returns:
             Array

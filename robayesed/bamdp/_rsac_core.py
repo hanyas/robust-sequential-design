@@ -191,8 +191,8 @@ def init_entropy_state(
             raise TypeError("entropy_schedule must be callable")
         if learning_rate is not None or entropy_decay_rate != 0.0:
             raise ValueError("entropy_schedule requires entropy_learning_rate=None and entropy_decay_rate=0")
-        init_value = entropy_schedule_value(entropy_schedule, 0)
-    module = EntropyMult(init_value=init_value)
+    initial_value = entropy_schedule_value(entropy_schedule, 0) if entropy_schedule is not None else init_value
+    module = EntropyMult(init_value=initial_value)
     return EntropyState(
         module=module,
         optimizer=make_optimizer(module, learning_rate, max_gradient_norm) if learning_rate is not None else None,
