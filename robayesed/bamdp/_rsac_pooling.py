@@ -17,9 +17,6 @@ from robayesed.bamdp._rsac_core import init_entropy_state
 from robayesed.bamdp._rsac_core import init_policy_state
 from robayesed.bamdp._rsac_core import init_proposal_state
 from robayesed.bamdp._rsac_core import make_warmup_policy
-from robayesed.bamdp._rsac_core import shifted_exponential_mean
-from robayesed.bamdp._rsac_core import shifted_exponential_mse
-from robayesed.bamdp._rsac_core import soft_value
 from robayesed.bamdp._rsac_core import update_proposal
 from robayesed.bamdp._rsac_core import update_target
 from robayesed.bamdp.schedules import EntropySchedule
@@ -29,9 +26,12 @@ from robayesed.bamdp.types import EntropyState
 from robayesed.bamdp.types import PolicyState
 from robayesed.buffer import ReplayBuffer
 from robayesed.buffer import TransitionBatch
-from robayesed.critic import PoolingCriticEnsemble
-from robayesed.policy import GaussPoolingPolicy
-from robayesed.policy import UniformPoolingPolicy
+from robayesed.critic.pooling import PoolingCriticEnsemble
+from robayesed.numerics import exponential_mean
+from robayesed.numerics import exponential_mse
+from robayesed.numerics import soft_value
+from robayesed.policy.pooling import GaussPoolingPolicy
+from robayesed.policy.pooling import UniformPoolingPolicy
 from robayesed.types import BAMDPReward
 from robayesed.types import BeliefDynamics
 from robayesed.types import Cache
@@ -89,7 +89,7 @@ def collect_rollout(
         reward_fn: BAMDPReward
             Per-step reward.
         alpha: float
-            Sibson robustness parameter threaded into ``dynamics`` and
+            Information-objective robustness parameter threaded into ``dynamics`` and
             ``reward_fn``.
         slew_rate: float
             Penalty on squared changes between consecutive designs. The
@@ -203,7 +203,7 @@ def execute_policy(
         reward_fn: BAMDPReward
             Per-step reward.
         alpha: float
-            Sibson robustness parameter.
+            Information-objective robustness parameter.
         slew_rate: float
             Penalty on squared changes between consecutive designs. The
             initial previous design is zero.
@@ -307,7 +307,7 @@ def critic_loss(
     *,
     risk_param: float,
 ) -> tuple[Array, Array]:
-    """Shifted MSE in ``T_eta``-space between per-head Q and raw TD values.
+    """MSE in ``T_eta``-space between per-head Q and raw TD values.
 
     Args:
         critics: PoolingCriticEnsemble
@@ -322,14 +322,14 @@ def critic_loss(
 
     Returns:
         tuple[Array, Array]
-            ``(loss, stop_gradient(hidden))``. The hidden states are
-            reused by the policy update to skip a second critic encode.
+            ``(loss, stop_gradient(hidden))``. These features describe the critic
+            before its optimizer update; re-encode after changing its parameters.
     """
     designs = batch.designs
     mask = step_mask(batch.time_index, designs.shape[-2])
     hidden = critics.encode(observations=batch.observations, designs=designs, mask=mask)
     q_values = critics.evaluate(hidden, batch.design)
-    loss = shifted_exponential_mse(q_values, values[None], risk_param)
+    loss = exponential_mse(q_values, values[None], risk_param)
     return loss, jax.lax.stop_gradient(hidden)
 
 
@@ -355,8 +355,7 @@ def policy_loss(
             Online critic ensemble (post-update; held constant via
             ``argnums=0`` in the calling ``value_and_grad``).
         critic_hidden: Array
-            Stop-gradient'd critic hidden states from the preceding
-            ``critic_loss`` forward.
+            Stop-gradient critic features recomputed after the critic update.
         batch: TransitionBatch
             Sampled flat transitions supplying the observation / design
             caches and decision times.
@@ -386,7 +385,7 @@ def policy_loss(
     q_min = jnp.min(q_values, axis=0)
 
     soft_q = q_min - entropy_value * sampled_log_probs
-    loss = -shifted_exponential_mean(soft_q, risk_param)
+    loss = -exponential_mean(soft_q, risk_param)
     log_prob_mean = jnp.mean(sampled_log_probs)
     return loss, log_prob_mean
 
@@ -452,8 +451,18 @@ def training_step(
     def _critic_loss(critics):
         return critic_loss(critics, values, batch, risk_param=risk_param)
 
-    (critic_loss_value, critic_hidden), grads = nnx.value_and_grad(_critic_loss, has_aux=True)(critic_state.module)
+    (critic_loss_value, _), grads = nnx.value_and_grad(_critic_loss, has_aux=True)(critic_state.module)
     critic_state.optimizer.update(critic_state.module, grads)
+
+    # The encoder was updated with the critic heads; use the same parameter
+    # version for both parts of the critic during policy improvement.
+    critic_hidden = jax.lax.stop_gradient(
+        critic_state.module.encode(
+            observations=batch.observations,
+            designs=batch.designs,
+            mask=step_mask(batch.time_index, batch.designs.shape[-2]),
+        )
+    )
 
     def _policy_loss(policy, critics):
         return policy_loss(

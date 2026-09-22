@@ -7,14 +7,20 @@ import jax.numpy as jnp
 import optax
 from flax import nnx
 from jax import Array
-from jax.scipy.special import logsumexp
 
-from robayesed.critic import RecurrentCriticEnsemble
+from robayesed.critic.recurrent import RecurrentCriticEnsemble
 from robayesed.mdp.types import CriticState
 from robayesed.mdp.types import EntropyMult
 from robayesed.mdp.types import EntropyState
 from robayesed.mdp.types import PolicyState
-from robayesed.policy import GaussRecurrentPolicy
+from robayesed.numerics import broadcast_mask as broadcast_mask
+from robayesed.numerics import exp_transform as exp_transform
+from robayesed.numerics import exponential_mean as exponential_mean
+from robayesed.numerics import exponential_mse as exponential_mse
+from robayesed.numerics import masked_max as masked_max
+from robayesed.numerics import masked_mean as masked_mean
+from robayesed.numerics import soft_value as soft_value
+from robayesed.policy.recurrent import GaussRecurrentPolicy
 
 
 def make_optimizer(
@@ -135,152 +141,6 @@ def init_entropy_state(
         optimizer=make_optimizer(module, learning_rate, max_gradient_norm) if learning_rate is not None else None,
         target=jnp.asarray(-design_dim, jnp.float32),
     )
-
-
-def exp_transform(v: Array, risk_param: float) -> Array:
-    """Apply the exponential utility transform ``T_eta``.
-
-    Args:
-        v: Array
-            Input values.
-        risk_param: float
-            Risk parameter ``eta``. ``0`` returns ``v`` unchanged.
-
-    Returns:
-        Array
-            Transformed values, same shape as ``v``.
-    """
-    if risk_param == 0.0:
-        return v
-    return jnp.expm1(risk_param * v) / risk_param
-
-
-def _broadcast_mask(mask: Array | None, shape: tuple[int, ...]) -> Array | None:
-    """Broadcast a trailing-dimension loss mask to ``shape``."""
-    if mask is None:
-        return None
-    leading_dims = len(shape) - mask.ndim
-    return jnp.broadcast_to(mask.reshape((1,) * leading_dims + mask.shape), shape)
-
-
-def _masked_mean(values: Array, mask: Array | None) -> Array:
-    """Mean over every entry, optionally restricted by a broadcast mask."""
-    mask_b = _broadcast_mask(mask, values.shape)
-    if mask_b is None:
-        return jnp.mean(values)
-    denom = jnp.maximum(jnp.sum(mask_b), 1.0)
-    return jnp.sum(jnp.where(mask_b.astype(bool), values, 0.0)) / denom
-
-
-def _masked_max(values: Array, mask: Array | None) -> Array:
-    """Maximum over valid entries of ``values``."""
-    mask_b = _broadcast_mask(mask, values.shape)
-    if mask_b is None:
-        return jnp.max(values)
-    valid = mask_b.astype(bool)
-    masked_max = jnp.max(jnp.where(valid, values, -jnp.inf))
-    return jnp.where(jnp.any(valid), masked_max, 0.0)
-
-
-def shifted_exponential_mse(
-    predictions: Array,
-    targets: Array,
-    risk_param: float,
-    mask: Array | None = None,
-) -> Array:
-    """Numerically stable MSE between exponential-utility transforms.
-
-    A single stop-gradient maximum is subtracted from both exponent fields.
-    The result is the ordinary transformed-space MSE multiplied by one
-    positive scalar for the whole batch, so it has the same minimiser and
-    gradient direction without materialising potentially overflowing values.
-
-    Args:
-        predictions: Array
-            Raw critic predictions.
-        targets: Array
-            Raw TD targets, broadcastable to ``predictions``.
-        risk_param: float
-            Exponential-utility parameter eta.
-        mask: Array | None
-            Optional trailing-dimension mask (for recurrent burn-in).
-
-    Returns:
-        Array
-            Scalar shifted transformed-space MSE.
-    """
-    predictions, targets = jnp.broadcast_arrays(predictions, targets)
-    if risk_param == 0.0:
-        return _masked_mean(jnp.square(predictions - targets), mask)
-
-    pred_exponent = risk_param * predictions
-    target_exponent = risk_param * targets
-    shift = jax.lax.stop_gradient(
-        jnp.maximum(
-            _masked_max(pred_exponent, mask),
-            _masked_max(target_exponent, mask),
-        )
-    )
-    mask_b = _broadcast_mask(mask, pred_exponent.shape)
-    if mask_b is not None:
-        valid = mask_b.astype(bool)
-        pred_exponent = jnp.where(valid, pred_exponent, shift)
-        target_exponent = jnp.where(valid, target_exponent, shift)
-    residual = (jnp.exp(pred_exponent - shift) - jnp.exp(target_exponent - shift)) / risk_param
-    return _masked_mean(jnp.square(residual), mask)
-
-
-def shifted_exponential_mean(
-    values: Array,
-    risk_param: float,
-    mask: Array | None = None,
-) -> Array:
-    """Stable, gradient-equivalent mean exponential-utility objective.
-
-    The additive ``-1 / eta`` term in ``T_eta`` is parameter-independent and
-    omitted. Subtracting one stop-gradient maximum scales the full objective's
-    gradient by a positive batch-wide constant while preserving its direction.
-
-    Args:
-        values: Array
-            Raw values entering the utility transform.
-        risk_param: float
-            Exponential-utility parameter eta.
-        mask: Array | None
-            Optional trailing-dimension mask (for recurrent burn-in).
-
-    Returns:
-        Array
-            Scalar shifted objective.
-    """
-    if risk_param == 0.0:
-        return _masked_mean(values, mask)
-
-    exponent = risk_param * values
-    shift = jax.lax.stop_gradient(_masked_max(exponent, mask))
-    mask_b = _broadcast_mask(mask, exponent.shape)
-    if mask_b is not None:
-        exponent = jnp.where(mask_b.astype(bool), exponent, shift)
-    return _masked_mean(jnp.exp(exponent - shift), mask) / risk_param
-
-
-def soft_value(Y: Array, risk_param: float) -> Array:
-    """Sample estimate of the soft value ``V`` from per-sample surrogates.
-
-    Args:
-        Y: Array
-            Per-sample surrogate values, shape ``(M, ...)``.
-        risk_param: float
-            Risk parameter.
-
-    Returns:
-        Array
-            Soft value estimate, shape ``(...)``.
-    """
-    M = Y.shape[0]
-    if risk_param == 0.0:
-        return jnp.mean(Y, axis=0)
-    return (logsumexp(risk_param * Y, axis=0) - jnp.log(M)) / risk_param
 
 
 def entropy_loss(

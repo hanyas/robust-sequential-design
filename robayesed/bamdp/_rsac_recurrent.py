@@ -17,9 +17,6 @@ from robayesed.bamdp._rsac_core import init_entropy_state
 from robayesed.bamdp._rsac_core import init_policy_state
 from robayesed.bamdp._rsac_core import init_proposal_state
 from robayesed.bamdp._rsac_core import make_warmup_policy
-from robayesed.bamdp._rsac_core import shifted_exponential_mean
-from robayesed.bamdp._rsac_core import shifted_exponential_mse
-from robayesed.bamdp._rsac_core import soft_value
 from robayesed.bamdp._rsac_core import update_proposal
 from robayesed.bamdp._rsac_core import update_target
 from robayesed.bamdp.schedules import EntropySchedule
@@ -29,38 +26,19 @@ from robayesed.bamdp.types import EntropyState
 from robayesed.bamdp.types import PolicyState
 from robayesed.buffer import ReplayBuffer
 from robayesed.buffer import WindowBatch
-from robayesed.critic import RecurrentCriticEnsemble
-from robayesed.policy import GaussRecurrentPolicy
-from robayesed.policy import UniformRecurrentPolicy
+from robayesed.critic.recurrent import RecurrentCriticEnsemble
+from robayesed.numerics import exponential_mean
+from robayesed.numerics import exponential_mse
+from robayesed.numerics import masked_mean
+from robayesed.numerics import soft_value
+from robayesed.policy.recurrent import GaussRecurrentPolicy
+from robayesed.policy.recurrent import UniformRecurrentPolicy
 from robayesed.types import BAMDPReward
 from robayesed.types import BeliefDynamics
 from robayesed.types import Cache
 from robayesed.types import Rollout
 from robayesed.utils import prepend_tree
 from robayesed.utils import tree_buffer
-
-
-def masked_mean(x: Array, mask: Array) -> Array:
-    """Masked mean with broadcasting over leading axes.
-
-    Args:
-        x: Array
-            Values to average. May carry additional leading axes beyond
-            ``mask``.
-        mask: Array
-            Binary mask of shape ``(T, N)``. ``1.0`` on training positions,
-            ``0.0`` on burn-in.
-
-    Returns:
-        Array
-            Scalar masked mean.
-    """
-    mask_b = jnp.broadcast_to(
-        array=mask.reshape((1,) * (x.ndim - mask.ndim) + mask.shape),
-        shape=x.shape,
-    )
-    denom = jnp.maximum(jnp.sum(mask_b), 1.0)
-    return jnp.sum(x * mask_b) / denom
 
 
 @partial(
@@ -96,7 +74,7 @@ def collect_rollout(
         reward_fn: BAMDPReward
             Per-step reward.
         alpha: float
-            Sibson robustness parameter threaded into ``dynamics`` and
+            Information-objective robustness parameter threaded into ``dynamics`` and
             ``reward_fn``.
         slew_rate: float
             Penalty on squared changes between consecutive designs. The
@@ -207,7 +185,7 @@ def execute_policy(
         reward_fn: BAMDPReward
             Per-step reward.
         alpha: float
-            Sibson robustness parameter.
+            Information-objective robustness parameter.
         slew_rate: float
             Penalty on squared changes between consecutive designs. The
             initial previous design is zero.
@@ -310,7 +288,7 @@ def critic_loss(
     *,
     risk_param: float,
 ) -> tuple[Array, Array]:
-    """Shifted MSE in ``T_eta``-space between per-head Q and raw TD values.
+    """MSE in ``T_eta``-space between per-head Q and raw TD values.
 
     Args:
         critics: RecurrentCriticEnsemble
@@ -326,13 +304,13 @@ def critic_loss(
 
     Returns:
         tuple[Array, Array]
-            ``(loss, stop_gradient(hidden))``. The hidden states are
-            reused by the policy update to skip a second critic GRU scan.
+            ``(loss, stop_gradient(hidden))``. These features describe the critic
+            before its optimizer update; re-encode after changing its parameters.
     """
     designs = batch.designs
     hidden = critics.encode_pathwise(batch.observations, designs)[:-1]
     q_values = critics.evaluate(hidden, designs[1:])
-    loss = shifted_exponential_mse(q_values, values[None], risk_param, mask=batch.loss_mask)
+    loss = exponential_mse(q_values, values[None], risk_param, mask=batch.loss_mask)
     return loss, jax.lax.stop_gradient(hidden)
 
 
@@ -358,8 +336,7 @@ def policy_loss(
             Online critic ensemble (post-update; held constant via
             ``argnums=0`` in the calling ``value_and_grad``).
         critic_hidden: Array
-            Stop-gradient'd critic hidden states from the preceding
-            ``critic_loss`` forward.
+            Stop-gradient critic features recomputed after the critic update.
         batch: WindowBatch
             Sampled episode windows supplying the time-major observation /
             design windows and the burn-in loss mask.
@@ -387,7 +364,7 @@ def policy_loss(
     q_min = jnp.min(q_values, axis=0)
 
     soft_q = q_min - entropy_value * sampled_log_probs
-    loss = -shifted_exponential_mean(soft_q, risk_param, mask=batch.loss_mask)
+    loss = -exponential_mean(soft_q, risk_param, mask=batch.loss_mask)
     log_prob_mean = masked_mean(sampled_log_probs, batch.loss_mask)
     return loss, log_prob_mean
 
@@ -453,8 +430,12 @@ def training_step(
     def _critic_loss(critics):
         return critic_loss(critics, values, batch, risk_param=risk_param)
 
-    (critic_loss_value, critic_hidden), grads = nnx.value_and_grad(_critic_loss, has_aux=True)(critic_state.module)
+    (critic_loss_value, _), grads = nnx.value_and_grad(_critic_loss, has_aux=True)(critic_state.module)
     critic_state.optimizer.update(critic_state.module, grads)
+
+    # The encoder was updated with the critic heads; use the same parameter
+    # version for both parts of the critic during policy improvement.
+    critic_hidden = jax.lax.stop_gradient(critic_state.module.encode_pathwise(batch.observations, batch.designs)[:-1])
 
     def _policy_loss(policy, critics):
         return policy_loss(
