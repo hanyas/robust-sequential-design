@@ -252,6 +252,7 @@ class PoolingEncoder(nnx.Module):
                 (one weight channel for history; possibly more for belief).
         """
         tokens, log_weights = self.tokenizer(*raw)
+        tokens = jnp.where(jnp.isfinite(log_weights).any(axis=-1, keepdims=True), tokens, 0.0)
         weights = jnp.exp(log_weights)  # (..., M, K)
         pooled = jnp.einsum("...mp,...mk->...kp", self.encoder(tokens), weights)
         return pooled.reshape(pooled.shape[:-2] + (-1,))
@@ -494,6 +495,9 @@ class SetEncoder(nnx.Module):
                 Pooled encoding, shape ``(..., output_dim)``.
         """
         tokens, log_weights = self.tokenizer(*raw)  # log_weights (..., M, K)
+        # Empty histories use the attention fallback below. Their representation
+        # must not depend on future entries already present in a replay cache.
+        tokens = jnp.where(jnp.isfinite(log_weights).any(axis=-1, keepdims=True), tokens, 0.0)
         x = self.input_proj(tokens)
 
         attn_mask = self._attention_mask_from_log_weights(log_weights)
@@ -506,7 +510,13 @@ class SetEncoder(nnx.Module):
 
         # One WeightedPMA head per weight channel
         pooled = jnp.concatenate(
-            tuple(pma(x, safe_log_weights[..., k]) for k, pma in enumerate(self.pmas)),
+            tuple(
+                pma(
+                    jnp.where(jnp.isfinite(log_weights[..., k]).any(axis=-1)[..., None, None], x, 0.0),
+                    safe_log_weights[..., k],
+                )
+                for k, pma in enumerate(self.pmas)
+            ),
             axis=-1,
         )
         return self.output_proj(pooled)
@@ -570,9 +580,14 @@ class MomentsEncoder(nnx.Module):
         """
         from robayesed.inference.statistics import weighted_quantiles
 
+        total = jnp.sum(weights, axis=-1, keepdims=True)
+        weights = weights / jnp.where(total > 0.0, total, 1.0)
+        tokens = jnp.where(weights[..., None] > 0.0, tokens, 0.0)
         mu = jnp.einsum("...m,...md->...d", weights, tokens)
         var = jnp.einsum("...m,...md->...d", weights, (tokens - mu[..., None, :]) ** 2)
-        sd = jnp.sqrt(var)
+        # A point mass has zero spread and zero spread gradient. Avoid the
+        # undefined sqrt derivative at zero, including for empty histories.
+        sd = jnp.where(var > 0.0, jnp.sqrt(jnp.where(var > 0.0, var, 1.0)), 0.0)
 
         quants = weighted_quantiles(tokens, weights, self.quantiles)
         quants_flat = quants.reshape(quants.shape[:-2] + (-1,))

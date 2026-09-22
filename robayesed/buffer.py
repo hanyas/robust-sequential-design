@@ -134,6 +134,11 @@ class ReplayBuffer:
         self.obs_dim = int(obs_dim)
         self.design_dim = int(design_dim)
 
+        if min(self.capacity, self.num_time_steps, self.obs_dim, self.design_dim) <= 0:
+            raise ValueError("capacity, num_time_steps, obs_dim and design_dim must be positive")
+        if window_length < 0 or burn_in_length < 0:
+            raise ValueError("window_length and burn_in_length must be nonnegative")
+
         L = int(window_length) if window_length > 0 else int(num_time_steps)
         W = int(burn_in_length)
         if W + L > self.num_time_steps:
@@ -175,6 +180,8 @@ class ReplayBuffer:
             Array
                 Boolean scalar.
         """
+        if not 1 <= min_episodes <= self.capacity:
+            raise ValueError("min_episodes must be between one and the replay capacity")
         return state.size >= min_episodes
 
     def insert(self, state: ReplayBufferState, rollout: Rollout) -> ReplayBufferState:
@@ -195,11 +202,14 @@ class ReplayBuffer:
         des = rollout.designs
         n = obs.shape[0]
         des_padded = jnp.concatenate([jnp.zeros((n, 1, self.design_dim), des.dtype), des], axis=1)
-        idx = (state.ptr + jnp.arange(n)) % self.capacity
+        # Keep the newest episodes without repeated scatter indices when a
+        # collector batch is larger than the ring. Advance by the original n.
+        start = max(n - self.capacity, 0)
+        idx = (state.ptr + jnp.arange(start, n)) % self.capacity
         return state._replace(
-            observations=state.observations.at[idx].set(obs),
-            designs=state.designs.at[idx].set(des_padded),
-            rewards=state.rewards.at[idx].set(rollout.rewards),
+            observations=state.observations.at[idx].set(obs[start:]),
+            designs=state.designs.at[idx].set(des_padded[start:]),
+            rewards=state.rewards.at[idx].set(rollout.rewards[start:]),
             ptr=(state.ptr + n) % self.capacity,
             size=jnp.minimum(state.size + n, self.capacity),
         )

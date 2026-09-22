@@ -182,10 +182,14 @@ class BeliefTokenizer(nnx.Module):
                 two (alpha, nominal) when ``use_nominal`` is set.
         """
         tokens = (particles - self.prior_mean) / self.prior_std
-        log_alpha = jnp.log(weights + 1e-12)
+        log_alpha = jnp.where(weights > 0.0, jnp.log(jnp.where(weights > 0.0, weights, 1.0)), -jnp.inf)
         if not self.use_nominal:
             return tokens, log_alpha[..., None]
         if nominal_weights is None:
             raise ValueError("nominal_weights is required when use_nominal=True")
-        log_nominal = jnp.log(nominal_weights + 1e-12)
+        log_nominal = jnp.where(
+            nominal_weights > 0.0,
+            jnp.log(jnp.where(nominal_weights > 0.0, nominal_weights, 1.0)),
+            -jnp.inf,
+        )
         return tokens, jnp.stack([log_alpha, log_nominal], axis=-1)

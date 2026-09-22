@@ -59,7 +59,41 @@ class ElasticityPrior(NamedTuple):
         rho = theta[..., 0]
         alpha = theta[..., 1:4]
         u = theta[..., 4]
-        return self._rho_dist().log_prob(rho) + self._alpha_dist().log_prob(alpha) + self._u_dist().log_prob(u)
+        # Distrax's Dirichlet density formula assumes simplex-valued inputs;
+        # it does not check the sum constraint for arbitrary MH proposals.
+        on_support = (
+            jnp.all(jnp.isfinite(theta), axis=-1)
+            & (rho > 0.01)
+            & (rho < 1.0)
+            & jnp.all(alpha > 0.0, axis=-1)
+            & jnp.isclose(jnp.sum(alpha, axis=-1), 1.0, rtol=0.0, atol=5e-7)
+            & (u > 0.0)
+        )
+        rho = jnp.where(on_support, rho, 0.5)
+        alpha = jnp.where(on_support[..., None], alpha, 1.0 / 3.0)
+        u = jnp.where(on_support, u, 1.0)
+        log_prob = self._rho_dist().log_prob(rho) + self._alpha_dist().log_prob(alpha) + self._u_dist().log_prob(u)
+        return jnp.where(on_support, log_prob, -jnp.inf)
+
+
+def make_elasticity_proposal(scale: float = 1.0) -> Callable:
+    """Use the existing Gaussian random walk in the four independent coordinates.
+
+    The third utility weight is determined by the other two. Reconstructing it
+    preserves the simplex plane; the prior rejects negative weights and values
+    outside rho/u support. This is an affine coordinate map, so the proposal is
+    symmetric and needs no extra Hastings correction.
+    """
+    from robayesed.proposal.custom import make_cov_proposal
+
+    propose = make_cov_proposal(scale)
+
+    def proposal(rng_key: Array, particles: Array, weights: Array) -> Array:
+        free = propose(rng_key, particles[:, jnp.array([0, 1, 2, 4])], weights)
+        third_weight = 1.0 - free[:, 1:3].sum(axis=-1, keepdims=True)
+        return jnp.concatenate([free[:, :3], third_weight, free[:, 3:]], axis=-1)
+
+    return proposal
 
 
 class ElasticityLikelihood(NamedTuple):

@@ -43,11 +43,16 @@ def weighted_variance(values: Array, weights: Array) -> Array:
 
 
 def _weighted_quantiles_1d(values: Array, weights: Array, probs: Array) -> Array:
-    order = jnp.argsort(values)
+    # Zero-weight entries must not become interpolation endpoints. Move them to
+    # the end, then repeat the last supported value across that CDF plateau.
+    order = jnp.argsort(jnp.where(weights > 0.0, values, jnp.inf))
     sorted_values = values[order]
     sorted_weights = weights[order]
+    last_valid = jnp.maximum(jnp.sum(sorted_weights > 0.0) - 1, 0)
+    endpoint = jnp.where(jnp.any(weights > 0.0), sorted_values[last_valid], 0.0)
+    sorted_values = jnp.where(sorted_weights > 0.0, sorted_values, endpoint)
     cdf = jnp.cumsum(sorted_weights)
-    cdf = cdf / jnp.maximum(cdf[-1], 1e-12)
+    cdf = cdf / jnp.where(cdf[-1] > 0.0, cdf[-1], 1.0)
     return jnp.interp(probs, cdf, sorted_values)
 
 
@@ -98,7 +103,9 @@ def weighted_covariance(values: Array, weights: Array) -> Array:
     total = jnp.sum(weights, axis=-1)
     divisor = total - jnp.sum(weights**2, axis=-1) / total
     cov = jnp.einsum("...m,...mi,...mj->...ij", weights, centered, centered)
-    return cov / divisor[..., None, None]
+    # With one effective particle there is no estimable spread. A zero
+    # covariance lets proposal callers apply their explicit jitter floor.
+    return cov / jnp.where(divisor > 0.0, divisor, 1.0)[..., None, None]
 
 
 def weighted_moments(

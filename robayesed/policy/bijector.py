@@ -19,7 +19,10 @@ class Tanh(Bijector):
         return jnp.tanh(x), self.forward_log_det_jacobian(x)
 
     def inverse(self, y: Array) -> Array:
-        x = jnp.clip(y, -0.99995, 0.99995)
+        # Preserve every representable interior action.
+        one = jnp.ones_like(y)
+        bound = jnp.nextafter(one, jnp.zeros_like(y))
+        x = jnp.clip(y, -bound, bound)
         return jnp.arctanh(x)
 
     def inverse_and_log_det(self, y: Array) -> tuple[Array, Array]:
