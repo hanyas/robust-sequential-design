@@ -8,6 +8,7 @@ from typing import runtime_checkable
 
 from jax import Array
 
+from robayesed.objectives import Objective
 from robayesed.types import Likelihood
 from robayesed.types import Prior
 from robayesed.types import SMCBelief
@@ -29,6 +30,8 @@ class Kernel(Protocol):
         observations: Array,
         designs: Array,
         time_index: int,
+        *,
+        objective: Objective = "sibson",
     ) -> tuple[SMCBelief, Array]: ...
 
 

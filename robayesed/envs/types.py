@@ -11,6 +11,7 @@ from flax import nnx
 from jax import Array
 from jax.typing import ArrayLike
 
+from robayesed.objectives import Objective
 from robayesed.types import BAMDPReward
 from robayesed.types import BeliefDynamics
 from robayesed.types import BeliefT
@@ -80,6 +81,16 @@ class BAMDP(NamedTuple, Generic[BeliefT]):
     dynamics: BeliefDynamics[BeliefT]
     reward_fn: BAMDPReward[BeliefT]
     normalizer: Normalizer | None = None
+
+    def with_objective(self, objective: Objective) -> BAMDP[BeliefT]:
+        """Select Sibson or Arimoto jointly for inference and information rewards.
+
+        Works with any built-in model factory. Alpha remains a rollout/training
+        argument; it also sets the initial tilted belief for Arimoto.
+        """
+        from robayesed.envs.factories import _assemble_information_bamdp
+
+        return _assemble_information_bamdp(self.dynamics, self.normalizer, objective=objective)
 
     @property
     def obs_dim(self) -> int:

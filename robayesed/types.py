@@ -17,13 +17,7 @@ from jax import Array
 Parameters = dict[str, Any] | FrozenDict[str, Any]
 BeliefT = TypeVar("BeliefT")
 
-
-class MDPReward(Protocol):
-    """Reward callable used by an MDP."""
-
-    def __call__(self, observation: Array, design: Array) -> Array: ...
-
-
+MDPReward: TypeAlias = Callable[[Array, Array], Array]
 BAMDPReward: TypeAlias = Callable[[float, Array, BeliefT, Array, Array], Array]
 
 
@@ -147,6 +141,7 @@ class BeliefDynamics(Protocol[BeliefT]):
     def init_belief(
         self,
         rng_key: Array,
+        alpha: float = 1.0,
     ) -> BeliefT: ...
 
     def update_belief(

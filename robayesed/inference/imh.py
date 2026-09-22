@@ -10,7 +10,9 @@ from robayesed.inference.statistics import full_gaussian_log_prob
 from robayesed.inference.statistics import weighted_moments
 from robayesed.inference.tilting import log_alpha_target
 from robayesed.inference.types import Kernel
-from robayesed.proposal import ParameterProposal
+from robayesed.objectives import Objective
+from robayesed.objectives import tilted_log_density
+from robayesed.proposal.types import ParameterProposal
 from robayesed.types import Likelihood
 from robayesed.types import Prior
 from robayesed.types import SMCBelief
@@ -36,6 +38,8 @@ class IndependentKernel:
         observations: Array,
         designs: Array,
         time_index: int,
+        *,
+        objective: Objective = "sibson",
     ) -> tuple[SMCBelief, Array]:
         num_moves = self.num_moves
         num_particles = belief.particles.shape[0]
@@ -56,7 +60,7 @@ class IndependentKernel:
             proposals = mu + eps @ chol.T
             log_r_proposal = full_gaussian_log_prob(proposals, mu, chol)
 
-            current_log_target = log_prior + alpha * cumulative_loglik
+            current_log_target = tilted_log_density(log_prior, cumulative_loglik, alpha, objective)
             proposal_log_target, proposal_ll, proposal_lp = jax.vmap(
                 lambda theta: log_alpha_target(
                     alpha=alpha,
@@ -66,6 +70,7 @@ class IndependentKernel:
                     observations=observations,
                     designs=designs,
                     time_index=time_index,
+                    objective=objective,
                 )
             )(proposals)
 
@@ -122,6 +127,8 @@ class LogIndependentKernel:
         observations: Array,
         designs: Array,
         time_index: int,
+        *,
+        objective: Objective = "sibson",
     ) -> tuple[SMCBelief, Array]:
         num_moves = self.num_moves
         num_particles = belief.particles.shape[0]
@@ -143,7 +150,9 @@ class LogIndependentKernel:
             log_proposals = mu + eps @ chol.T
             log_r_proposal = full_gaussian_log_prob(log_proposals, mu, chol)
 
-            current_log_target = log_prior + alpha * cumulative_loglik + jnp.sum(log_particles, axis=-1)
+            current_log_target = tilted_log_density(log_prior, cumulative_loglik, alpha, objective) + jnp.sum(
+                log_particles, axis=-1
+            )
             proposal_log_target, proposal_ll, proposal_lp = jax.vmap(
                 lambda theta: log_alpha_target(
                     alpha=alpha,
@@ -153,6 +162,7 @@ class LogIndependentKernel:
                     observations=observations,
                     designs=designs,
                     time_index=time_index,
+                    objective=objective,
                 )
             )(jnp.exp(log_proposals))
             proposal_log_target = proposal_log_target + jnp.sum(log_proposals, axis=-1)
@@ -298,6 +308,8 @@ class LearnedIndependentKernel:
         observations: Array,
         designs: Array,
         time_index: int,
+        *,
+        objective: Objective = "sibson",
     ) -> tuple[SMCBelief, Array]:
         num_moves = self.num_moves
         num_particles = belief.particles.shape[0]
@@ -321,7 +333,7 @@ class LearnedIndependentKernel:
                 mask,
             )
 
-            current_log_target = log_prior + alpha * cumulative_loglik
+            current_log_target = tilted_log_density(log_prior, cumulative_loglik, alpha, objective)
             proposal_log_target, proposal_ll, proposal_lp = jax.vmap(
                 lambda theta: log_alpha_target(
                     alpha=alpha,
@@ -331,6 +343,7 @@ class LearnedIndependentKernel:
                     observations=observations,
                     designs=designs,
                     time_index=time_index,
+                    objective=objective,
                 )
             )(proposals)
 

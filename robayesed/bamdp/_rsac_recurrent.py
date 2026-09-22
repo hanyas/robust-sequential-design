@@ -156,7 +156,7 @@ def collect_rollout(
 
     rng_key, belief_key, obs_key, scan_key = random.split(rng_key, 4)
 
-    init_belief = jax.vmap(dynamics.init_belief)(random.split(belief_key, num_sim_envs))
+    init_belief = jax.vmap(lambda key: dynamics.init_belief(key, alpha=alpha))(random.split(belief_key, num_sim_envs))
     init_obs = jax.vmap(dynamics.likelihood.init)(random.split(obs_key, num_sim_envs))
     init_carry = policy.reset(num_sim_envs)
 

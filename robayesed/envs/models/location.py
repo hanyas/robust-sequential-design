@@ -13,7 +13,7 @@ from distrax import Block
 from distrax import ScalarAffine
 from jax import Array
 
-from robayesed.envs.models.linear import GaussianPrior
+from robayesed.envs.priors import GaussianPrior
 from robayesed.inference.types import Kernel
 from robayesed.inference.weights import systematic_resampling
 
@@ -132,28 +132,12 @@ def create_location_bamdp(
             Belief dynamics and robust info-gain reward bundled
             for training.
     """
-    from robayesed.envs.dynamics import SMCBeliefDynamics
-    from robayesed.envs.rewards import robust_info_gain_reward
-    from robayesed.envs.types import BAMDP
-    from robayesed.envs.types import Normalizer
+    from robayesed.envs.factories import create_smc_bamdp
 
-    if not math.isfinite(smoothing) or smoothing <= 0:
-        raise ValueError("smoothing must be finite and positive")
-    likelihood = LocationLikelihood(exponent=exponent, noise_scale=noise_scale, smoothing=smoothing)
-    prior = GaussianPrior(mean=_DEFAULT_PRIOR_MEAN, cov=_DEFAULT_PRIOR_COV) if prior is None else prior
-    dynamics = SMCBeliefDynamics(
-        prior=prior,
-        likelihood=likelihood,
+    return create_smc_bamdp(
+        create_location_ssm(exponent=exponent, noise_scale=noise_scale, smoothing=smoothing, prior=prior),
         kernel=kernel,
         ess_threshold=ess_threshold,
         resample_fn=resample_fn,
         num_particles=num_particles,
-    )
-    reward_fn = robust_info_gain_reward(likelihood=likelihood)
-    normalizer = Normalizer(low=_OBSERVATION_LOW, high=_OBSERVATION_HIGH)
-
-    return BAMDP(
-        dynamics=dynamics,
-        reward_fn=reward_fn,
-        normalizer=normalizer,
     )

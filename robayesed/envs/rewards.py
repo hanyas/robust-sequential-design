@@ -11,6 +11,8 @@ from jax import Array
 
 from robayesed.inference.kalman import nominal_kalman_belief
 from robayesed.inference.tilting import nominal_log_weights_from_alpha
+from robayesed.objectives import Objective
+from robayesed.objectives import validate_objective
 from robayesed.types import BAMDPReward
 from robayesed.types import GaussianLikelihood
 from robayesed.types import KalmanBelief
@@ -90,19 +92,25 @@ def robust_info_gain_increment(
     alpha: float,
     belief: SMCBelief,
     log_likelihoods: Array,
+    *,
+    objective: Objective = "sibson",
 ) -> tuple[Array, Array]:
     r"""Compute the one-step robust information increment and log-potential.
 
     Args:
         alpha: float
-            Robustness parameter in (0, 1]. At one, returns the exact
-            risk-neutral Bayesian information gain.
+            Robustness parameter in (0, 1]. At one, uses the conditional KL
+            gain, whose expected sum is Shannon information gain. After a
+            nonempty history this is not the pathwise limit of the Renyi gain.
         belief: SMCBelief
             Current alpha-tilted SMC belief, before incorporating
             the new log-likelihoods.
         log_likelihoods: Array
             Per-particle log-likelihoods
             $\log f(x_{t+1} \mid x_t, \xi_t, \theta^{(i)})$.
+
+        objective: Objective
+            Must match the tilted belief initialization and dynamics.
 
     Returns:
         tuple[Array, Array]
@@ -117,7 +125,7 @@ def robust_info_gain_increment(
         return log_increment, jnp.zeros_like(log_increment)
 
     def risk_sensitive(_):
-        log_nom_weights, _ = nominal_log_weights_from_alpha(belief, alpha)
+        log_nom_weights, _ = nominal_log_weights_from_alpha(belief, alpha, objective)
         log_E_alpha_f_alpha = jax.nn.logsumexp(belief.log_weights + alpha * log_likelihoods)
         log_E_nom_f = jax.nn.logsumexp(log_nom_weights + log_likelihoods)
 
@@ -128,18 +136,23 @@ def robust_info_gain_increment(
     return jax.lax.cond(alpha == 1.0, risk_neutral, risk_sensitive, operand=None)
 
 
-def robust_info_gain_reward(likelihood: Likelihood) -> BAMDPReward[SMCBelief]:
+def robust_info_gain_reward(likelihood: Likelihood, *, objective: Objective = "sibson") -> BAMDPReward[SMCBelief]:
     r"""Robust one-step information-gain increment $g_t^\alpha$.
 
     Args:
         likelihood: Likelihood
             Observation likelihood evaluated per belief particle.
 
+        objective: Objective
+            Must match the tilted belief initialization and dynamics.
+
     Returns:
         BAMDPReward
             ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t^alpha``
             batched over the leading axis.
     """
+
+    validate_objective(objective)
 
     @partial(jax.vmap, in_axes=(None, 0, 0, 0, 0))
     def _vmapped_fn(
@@ -152,7 +165,7 @@ def robust_info_gain_reward(likelihood: Likelihood) -> BAMDPReward[SMCBelief]:
         log_liks = jax.vmap(likelihood.log_prob, in_axes=(None, 0, None, None))(
             next_observation, belief.particles, observation, design
         )
-        log_increment, _ = robust_info_gain_increment(alpha, belief, log_liks)
+        log_increment, _ = robust_info_gain_increment(alpha, belief, log_liks, objective=objective)
         return log_increment
 
     def reward_fn(
@@ -175,6 +188,8 @@ def kalman_robust_info_gain_increment(
     next_observation: Array,
     observation: Array,
     design: Array,
+    *,
+    objective: Objective = "sibson",
 ) -> Array:
     r"""Closed-form robust one-step info-gain increment $g_t^\alpha$ for the linear-Gaussian case.
 
@@ -195,6 +210,9 @@ def kalman_robust_info_gain_increment(
         design: Array
             Design $\xi_t$ applied at the current step.
 
+        objective: Objective
+            Must match the tilted belief initialization and dynamics.
+
     Returns:
         Array
             Scalar robust info-gain increment $g_t^\alpha$.
@@ -212,7 +230,7 @@ def kalman_robust_info_gain_increment(
         H, h, R = likelihood.statistics(observation, design)
         d = next_observation.shape[-1]
 
-        nominal = nominal_kalman_belief(belief, prior, alpha)
+        nominal = nominal_kalman_belief(belief, prior, alpha, objective)
 
         # fmt: off
         pred_mean_nom = H @ nominal.mean + h
@@ -243,6 +261,8 @@ def kalman_robust_info_gain_increment(
 def kalman_robust_info_gain_reward(
     likelihood: GaussianLikelihood,
     prior: Prior,
+    *,
+    objective: Objective = "sibson",
 ) -> BAMDPReward[KalmanBelief]:
     r"""Robust closed-form one-step info-gain increment $g_t^\alpha$ for the linear-Gaussian case.
 
@@ -253,11 +273,16 @@ def kalman_robust_info_gain_reward(
         prior: Prior
             Gaussian prior with ``mean`` and ``cov`` attributes.
 
+        objective: Objective
+            Must match the tilted belief initialization and dynamics.
+
     Returns:
         BAMDPReward
             ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t^alpha``
             batched over the leading axis.
     """
+
+    validate_objective(objective)
 
     @partial(jax.vmap, in_axes=(None, 0, 0, 0, 0))
     def _vmapped_fn(
@@ -275,6 +300,7 @@ def kalman_robust_info_gain_reward(
             next_observation=next_observation,
             observation=observation,
             design=design,
+            objective=objective,
         )
 
     def reward_fn(
@@ -314,11 +340,8 @@ def kalman_expected_info_gain_increment(
             Gaussian log-determinant uncertainty after the next observation.
     """
     H, _, R = likelihood.statistics(observation, design)
-    prior_precision = jnp.linalg.inv(belief.cov)
-    observation_precision = jnp.linalg.inv(R)
-    posterior_precision = prior_precision + H.T @ observation_precision @ H
-    posterior_covariance = jnp.linalg.inv(posterior_precision)
-    return 0.5 * (jnp.linalg.slogdet(belief.cov)[1] - jnp.linalg.slogdet(posterior_covariance)[1])
+    predictive_covariance = R + H @ belief.cov @ H.T
+    return 0.5 * (jnp.linalg.slogdet(predictive_covariance)[1] - jnp.linalg.slogdet(R)[1])
 
 
 def kalman_expected_info_gain_reward(likelihood: GaussianLikelihood) -> BAMDPReward[KalmanBelief]:

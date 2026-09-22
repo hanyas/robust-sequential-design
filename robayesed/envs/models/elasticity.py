@@ -181,26 +181,12 @@ def create_elasticity_bamdp(
             Belief dynamics, robust info-gain reward, and observation
             normalizer bundled for training.
     """
-    from robayesed.envs.dynamics import SMCBeliefDynamics
-    from robayesed.envs.rewards import robust_info_gain_reward
-    from robayesed.envs.types import BAMDP
-    from robayesed.envs.types import Normalizer
+    from robayesed.envs.factories import create_smc_bamdp
 
-    likelihood = ElasticityLikelihood()
-    prior = ElasticityPrior()
-    dynamics = SMCBeliefDynamics(
-        prior=prior,
-        likelihood=likelihood,
+    return create_smc_bamdp(
+        create_elasticity_ssm(),
         kernel=kernel,
         ess_threshold=ess_threshold,
         resample_fn=resample_fn,
         num_particles=num_particles,
-    )
-    reward_fn = robust_info_gain_reward(likelihood=likelihood)
-    normalizer = Normalizer(low=_OBSERVATION_LOW, high=_OBSERVATION_HIGH)
-
-    return BAMDP(
-        dynamics=dynamics,
-        reward_fn=reward_fn,
-        normalizer=normalizer,
     )

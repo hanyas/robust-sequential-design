@@ -305,7 +305,7 @@ def smc_for_bamdp(
 
     rng_key, belief_subkey, init_subkey = random.split(rng_key, 3)
     belief_keys = random.split(belief_subkey, num_particles)
-    init_belief = jax.vmap(dynamics.init_belief)(belief_keys)
+    init_belief = jax.vmap(lambda key: dynamics.init_belief(key, alpha=alpha))(belief_keys)
 
     init_carry = policy.reset(num_particles)
     init_keys = random.split(init_subkey, num_particles)

@@ -7,68 +7,20 @@ from functools import partial
 from typing import Callable
 from typing import NamedTuple
 
-import distrax
 import jax.numpy as jnp
 from distrax import Block
-from distrax import Categorical
-from distrax import MixtureSameFamily
 from distrax import MultivariateNormalDiag
-from distrax import MultivariateNormalFullCovariance
 from distrax import ScalarAffine
 from jax import Array
 from jax.typing import ArrayLike
 
+from robayesed.envs.priors import GaussianMixturePrior as GaussianMixturePrior
+from robayesed.envs.priors import GaussianPrior as GaussianPrior
 from robayesed.inference.types import Kernel
 from robayesed.inference.weights import systematic_resampling
-from robayesed.types import KalmanBelief
 
 _DESIGN_SHIFT = 0.0
 _DESIGN_SCALE = 1.0
-
-
-class GaussianPrior(NamedTuple):
-    r"""Gaussian prior $p(\theta) = \mathcal{N}(\mu, \Sigma)$."""
-
-    mean: Array
-    cov: Array
-
-    def _dist(self) -> MultivariateNormalFullCovariance:
-        return MultivariateNormalFullCovariance(
-            loc=self.mean,
-            covariance_matrix=self.cov,
-        )
-
-    def log_prob(self, theta: Array) -> Array:
-        return self._dist().log_prob(theta)
-
-    def sample(self, rng_key: Array, sample_shape: tuple[int, ...]) -> Array:
-        return self._dist().sample(seed=rng_key, sample_shape=sample_shape)
-
-    def to_belief(self) -> KalmanBelief:
-        return KalmanBelief(mean=self.mean, cov=self.cov)
-
-
-class GaussianMixturePrior(NamedTuple):
-    r"""Finite Gaussian-mixture prior with full component covariances."""
-
-    log_weights: Array
-    means: Array
-    covs: Array
-
-    def _dist(self) -> MixtureSameFamily:
-        return MixtureSameFamily(
-            mixture_distribution=Categorical(logits=self.log_weights),
-            components_distribution=MultivariateNormalFullCovariance(
-                loc=self.means,
-                covariance_matrix=self.covs,
-            ),
-        )
-
-    def log_prob(self, theta: Array) -> Array:
-        return self._dist().log_prob(theta)
-
-    def sample(self, rng_key: Array, sample_shape: tuple[int, ...]) -> Array:
-        return self._dist().sample(seed=rng_key, sample_shape=sample_shape)
 
 
 class LinearLikelihood(NamedTuple):
@@ -246,25 +198,14 @@ def create_linear_bamdp(
             Belief dynamics and robust info-gain reward bundled
             for training.
     """
-    from robayesed.envs.dynamics import SMCBeliefDynamics
-    from robayesed.envs.rewards import robust_info_gain_reward
-    from robayesed.envs.types import BAMDP
+    from robayesed.envs.factories import create_smc_bamdp
 
-    likelihood = LinearLikelihood()
-    prior = _create_prior(prior_std, prior_mean)
-    dynamics = SMCBeliefDynamics(
-        prior=prior,
-        likelihood=likelihood,
+    return create_smc_bamdp(
+        create_linear_ssm(prior_std=prior_std, prior_mean=prior_mean),
         kernel=kernel,
         ess_threshold=ess_threshold,
         resample_fn=resample_fn,
         num_particles=num_particles,
-    )
-    reward_fn = robust_info_gain_reward(likelihood=likelihood)
-
-    return BAMDP(
-        dynamics=dynamics,
-        reward_fn=reward_fn,
     )
 
 
@@ -287,18 +228,10 @@ def create_linear_kalman_bamdp(
             Kalman belief dynamics and closed-form robust info-gain reward
             bundled for training.
     """
-    from robayesed.envs.dynamics import KalmanBeliefDynamics
-    from robayesed.envs.rewards import kalman_robust_info_gain_reward
-    from robayesed.envs.types import BAMDP
+    from robayesed.envs.factories import create_kalman_bamdp
 
-    likelihood = LinearLikelihood()
-    prior = _create_prior(prior_std, prior_mean)
-    dynamics = KalmanBeliefDynamics(prior=prior, likelihood=likelihood)
-    reward_fn = kalman_robust_info_gain_reward(likelihood=likelihood, prior=prior)
-
-    return BAMDP(
-        dynamics=dynamics,
-        reward_fn=reward_fn,
+    return create_kalman_bamdp(
+        create_linear_ssm(prior_std=prior_std, prior_mean=prior_mean),
     )
 
 
@@ -316,12 +249,10 @@ def create_linear_mixture_bamdp(
 ):
     """Linear BA-MDP using IBIS for a two-component Gaussian-mixture prior."""
 
-    from robayesed.envs.dynamics import SMCBeliefDynamics
-    from robayesed.envs.rewards import robust_info_gain_reward
-    from robayesed.envs.types import BAMDP
+    from robayesed.envs.factories import create_smc_bamdp
 
-    likelihood = LinearLikelihood()
-    nominal = _create_prior(prior_std, prior_mean)
+    ssm = create_linear_ssm(prior_std=prior_std, prior_mean=prior_mean)
+    nominal = ssm.prior
     contaminant = _create_prior(contamination_std, contamination_mean)
     weights = jnp.asarray([1.0 - contamination_weight, contamination_weight])
     prior = GaussianMixturePrior(
@@ -329,13 +260,10 @@ def create_linear_mixture_bamdp(
         means=jnp.stack([nominal.mean, contaminant.mean]),
         covs=jnp.stack([nominal.cov, contaminant.cov]),
     )
-    dynamics = SMCBeliefDynamics(
-        prior=prior,
-        likelihood=likelihood,
+    return create_smc_bamdp(
+        ssm._replace(prior=prior),
         kernel=kernel,
         ess_threshold=ess_threshold,
         resample_fn=resample_fn,
         num_particles=num_particles,
     )
-    reward_fn = robust_info_gain_reward(likelihood=likelihood)
-    return BAMDP(dynamics=dynamics, reward_fn=reward_fn)

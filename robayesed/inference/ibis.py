@@ -10,6 +10,8 @@ from jax import Array
 
 from robayesed.inference.weights import effective_sample_size
 from robayesed.inference.weights import normalize_log_weights
+from robayesed.objectives import Objective
+from robayesed.objectives import prior_power
 from robayesed.types import Likelihood
 from robayesed.types import Prior
 from robayesed.types import SMCBelief
@@ -20,6 +22,9 @@ def initialize_smc_belief(
     rng_key: Array,
     prior: Prior,
     num_particles: int,
+    *,
+    alpha: float = 1.0,
+    objective: Objective = "sibson",
 ) -> SMCBelief:
     """Initialize an SMC belief by sampling particles from the prior.
 
@@ -30,17 +35,24 @@ def initialize_smc_belief(
             Prior distribution over theta.
         num_particles: int
             Number of particles M.
+        alpha: float
+            Positive robustness parameter for the initial tilted prior.
+        objective: Objective
+            Sibson leaves the prior unchanged; Arimoto tempers it by alpha.
 
     Returns:
         SMCBelief
-            Initial belief with uniform weights.
+            Particles sampled from the ordinary prior, with uniform weights
+            for Sibson or prior**(alpha - 1) importance weights for Arimoto.
     """
     particles = prior.sample(rng_key, sample_shape=(num_particles,))
     log_prior = jax.vmap(prior.log_prob)(particles)
 
     ancestors = jnp.arange(num_particles, dtype=jnp.int32)
-    weights = jnp.ones(num_particles) / num_particles
-    log_weights = jnp.log(weights)
+    # The proposal is always the ordinary prior. Arimoto targets p(theta)^alpha
+    # already at time zero, so account for the proposal density here.
+    power = prior_power(alpha, objective)
+    log_weights, weights = normalize_log_weights((power - 1.0) * log_prior)
     cumulative_loglik = jnp.zeros(num_particles)
     return SMCBelief(
         particles=particles,

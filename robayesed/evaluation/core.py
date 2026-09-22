@@ -11,6 +11,8 @@ import jax.numpy as jnp
 from jax import Array
 from jax import random
 
+from robayesed.objectives import Objective
+from robayesed.objectives import validate_objective
 from robayesed.policy.types import PoolingPolicy
 from robayesed.types import Likelihood
 from robayesed.types import Prior
@@ -314,24 +316,32 @@ def estimate_log_report_gains_from_trajectories(
     prior_samples: Array,
     *,
     alphas: Sequence[float],
+    objective: Objective = "sibson",
+    prior: Prior | None = None,
     trajectory_batch_size: int = 64,
     parameter_batch_size: int = 256,
 ) -> Array:
     r"""Estimate log r_alpha(theta*) - log r_1(theta*) on fixed paths.
 
-    Reports use the supplied nominal likelihood and an untempered nominal
-    prior. ``prior_samples`` must be an independent, equally weighted bank
+    Sibson tempers the likelihood; Arimoto tempers both prior and likelihood.
+    Arimoto also requires ``prior`` to evaluate its density. ``prior_samples``
+    must be an independent, equally weighted bank
     sampled from that prior, shared across reporting alphas and trajectories.
-    The prior density at theta* cancels in the difference. The result has
+    The prior density cancels only for Sibson. The result has
     shape ``(len(alphas), N)``; alpha one returns exact zeros.
 
     With L the nominal path log likelihood, the gain is
     ``(alpha - 1) L(theta*) - log E_prior[exp(alpha L)] + log E_prior[exp(L)]``.
+    For Arimoto, add log prior density to L inside the alpha correction,
+    and weight each tempered normalizer sample by prior_density**(alpha - 1).
     Unlike the corrected sPCE denominator, these Monte Carlo normalizers do
     not insert the generating parameter into the bank. Finite-bank estimates
     are approximate; trajectory bootstraps conditional on this bank do not
     account for normalizer Monte Carlo uncertainty.
     """
+    validate_objective(objective)
+    if objective == "arimoto" and prior is None:
+        raise ValueError("Arimoto report evaluation requires the prior density")
     true_parameters = jnp.asarray(true_parameters)
     observations = jnp.asarray(observations)
     designs = jnp.asarray(designs)
@@ -375,6 +385,10 @@ def estimate_log_report_gains_from_trajectories(
             candidates = jnp.broadcast_to(parameters, (batch_parameters.shape[0], *parameters.shape))
             scores = path_log_likelihoods(likelihood, batch_observations, batch_designs, candidates)
             tempered_scores = exponents[:, None, None] * scores[None, :, :]
+            if objective == "arimoto":
+                tempered_scores += (exponents[:, None, None] - 1.0) * jax.vmap(prior.log_prob)(parameters)[
+                    None, None, :
+                ]
             tempered_scores = jnp.where(valid[None, None, :], tempered_scores, -jnp.inf)
             return jnp.logaddexp(running, jax.nn.logsumexp(tempered_scores, axis=-1)), None
 
@@ -384,7 +398,10 @@ def estimate_log_report_gains_from_trajectories(
             (samples, valid_samples),
         )
         # The shared log(sample_count) term cancels between normalizers.
-        gains = (exponents[1:, None] - 1.0) * true_scores[None, :] - log_sums[1:] + log_sums[:1]
+        report_scores = (
+            true_scores + jax.vmap(prior.log_prob)(batch_parameters) if objective == "arimoto" else true_scores
+        )
+        gains = (exponents[1:, None] - 1.0) * report_scores[None, :] - log_sums[1:] + log_sums[:1]
         return jnp.where(exponents[1:, None] == 1.0, 0.0, gains)
 
     batches = []

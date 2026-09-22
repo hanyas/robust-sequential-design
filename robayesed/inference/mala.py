@@ -8,6 +8,8 @@ from jax import random
 from robayesed.inference.statistics import gaussian_log_prob
 from robayesed.inference.tilting import log_alpha_target
 from robayesed.inference.types import Kernel
+from robayesed.objectives import Objective
+from robayesed.objectives import tilted_log_density
 from robayesed.types import Likelihood
 from robayesed.types import Prior
 from robayesed.types import SMCBelief
@@ -32,6 +34,8 @@ class MALAKernel:
         observations: Array,
         designs: Array,
         time_index: int,
+        *,
+        objective: Objective = "sibson",
     ) -> tuple[SMCBelief, Array]:
         step_size = self.step_size
         num_moves = self.num_moves
@@ -46,6 +50,7 @@ class MALAKernel:
                 observations=observations,
                 designs=designs,
                 time_index=time_index,
+                objective=objective,
             )
             return log_target
 
@@ -68,10 +73,11 @@ class MALAKernel:
                     observations=observations,
                     designs=designs,
                     time_index=time_index,
+                    objective=objective,
                 )
             )(proposals)
 
-            current_log_target = log_prior + alpha * cumulative_loglik
+            current_log_target = tilted_log_density(log_prior, cumulative_loglik, alpha, objective)
             grad_proposal = jax.vmap(grad_target)(proposals)
             reverse_drift = proposals + 0.5 * (step_size**2) * grad_proposal
 

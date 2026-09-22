@@ -10,7 +10,9 @@ from jax import random
 
 from robayesed.inference.tilting import log_alpha_target
 from robayesed.inference.types import Kernel
-from robayesed.proposal import ParameterProposal
+from robayesed.objectives import Objective
+from robayesed.objectives import tilted_log_density
+from robayesed.proposal.types import ParameterProposal
 from robayesed.types import Likelihood
 from robayesed.types import Prior
 from robayesed.types import SMCBelief
@@ -35,6 +37,8 @@ class RandomWalkKernel:
         observations: Array,
         designs: Array,
         time_index: int,
+        *,
+        objective: Objective = "sibson",
     ) -> tuple[SMCBelief, Array]:
         proposal_fn = self.proposal_fn
         num_moves = self.num_moves
@@ -47,7 +51,7 @@ class RandomWalkKernel:
             prop_key, unif_key = random.split(key)
             proposals = proposal_fn(prop_key, particles, belief.weights)
 
-            current_log_target = log_prior + alpha * cumulative_loglik
+            current_log_target = tilted_log_density(log_prior, cumulative_loglik, alpha, objective)
             proposal_log_target, proposal_ll, proposal_lp = jax.vmap(
                 lambda theta: log_alpha_target(
                     alpha=alpha,
@@ -57,6 +61,7 @@ class RandomWalkKernel:
                     observations=observations,
                     designs=designs,
                     time_index=time_index,
+                    objective=objective,
                 )
             )(proposals)
 
@@ -110,6 +115,8 @@ class LogRandomWalkKernel:
         observations: Array,
         designs: Array,
         time_index: int,
+        *,
+        objective: Objective = "sibson",
     ) -> tuple[SMCBelief, Array]:
         proposal_fn = self.proposal_fn
         num_moves = self.num_moves
@@ -122,7 +129,9 @@ class LogRandomWalkKernel:
             prop_key, unif_key = random.split(key)
             log_proposals = proposal_fn(prop_key, log_particles, belief.weights)
 
-            current_log_target = log_prior + alpha * cumulative_loglik + jnp.sum(log_particles, axis=-1)
+            current_log_target = tilted_log_density(log_prior, cumulative_loglik, alpha, objective) + jnp.sum(
+                log_particles, axis=-1
+            )
             proposal_log_target, proposal_ll, proposal_lp = jax.vmap(
                 lambda theta: log_alpha_target(
                     alpha=alpha,
@@ -132,6 +141,7 @@ class LogRandomWalkKernel:
                     observations=observations,
                     designs=designs,
                     time_index=time_index,
+                    objective=objective,
                 )
             )(jnp.exp(log_proposals))
             proposal_log_target = proposal_log_target + jnp.sum(log_proposals, axis=-1)
@@ -269,6 +279,8 @@ class LearnedRandomWalkKernel:
         observations: Array,
         designs: Array,
         time_index: int,
+        *,
+        objective: Objective = "sibson",
     ) -> tuple[SMCBelief, Array]:
         num_moves = self.num_moves
         num_particles = belief.particles.shape[0]
@@ -293,7 +305,7 @@ class LearnedRandomWalkKernel:
             proposals = particles + steps
             log_r_reverse = proposal.log_prob(-steps, observations, designs, mask)
 
-            current_log_target = log_prior + alpha * cumulative_loglik
+            current_log_target = tilted_log_density(log_prior, cumulative_loglik, alpha, objective)
             proposal_log_target, proposal_ll, proposal_lp = jax.vmap(
                 lambda theta: log_alpha_target(
                     alpha=alpha,
@@ -303,6 +315,7 @@ class LearnedRandomWalkKernel:
                     observations=observations,
                     designs=designs,
                     time_index=time_index,
+                    objective=objective,
                 )
             )(proposals)
 

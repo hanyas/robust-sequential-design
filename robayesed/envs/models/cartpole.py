@@ -6,41 +6,18 @@ from functools import partial
 from typing import Callable
 from typing import NamedTuple
 
-import distrax
 import jax.numpy as jnp
 from distrax import Block
-from distrax import Lambda
 from distrax import MultivariateNormalDiag
 from distrax import ScalarAffine
-from distrax import Transformed
 from jax import Array
 
+from robayesed.envs.priors import LogNormalPrior as LogNormalPrior
 from robayesed.inference.types import Kernel
 from robayesed.inference.weights import systematic_resampling
 
 _DESIGN_SHIFT = 0.0
 _DESIGN_SCALE = 5.0
-
-
-class LogNormalPrior(NamedTuple):
-    r"""Log-normal prior $\theta = \exp(z)$ with $z \sim \mathcal{N}(\mu, \Sigma)$."""
-
-    log_mean: Array
-    log_cov: Array
-
-    def _dist(self) -> Transformed:
-        base = distrax.MultivariateNormalFullCovariance(
-            loc=self.log_mean,
-            covariance_matrix=self.log_cov,
-        )
-        bijector = Block(Lambda(jnp.exp), ndims=1)
-        return Transformed(distribution=base, bijector=bijector)
-
-    def log_prob(self, theta: Array) -> Array:
-        return self._dist().log_prob(theta)
-
-    def sample(self, rng_key: Array, sample_shape: tuple[int, ...]) -> Array:
-        return self._dist().sample(seed=rng_key, sample_shape=sample_shape)
 
 
 class CartpoleLikelihood(NamedTuple):
@@ -239,26 +216,12 @@ def create_cartpole_bamdp(
             Belief dynamics and robust info-gain reward bundled
             for training.
     """
-    from robayesed.envs.dynamics import SMCBeliefDynamics
-    from robayesed.envs.rewards import robust_info_gain_reward
-    from robayesed.envs.types import BAMDP
+    from robayesed.envs.factories import create_smc_bamdp
 
-    likelihood = CartpoleLikelihood()
-    prior = LogNormalPrior(
-        log_mean=_DEFAULT_LOG_PRIOR_MEAN,
-        log_cov=_DEFAULT_LOG_PRIOR_COV,
-    )
-    dynamics = SMCBeliefDynamics(
-        prior=prior,
-        likelihood=likelihood,
+    return create_smc_bamdp(
+        create_cartpole_ssm(),
         kernel=kernel,
         ess_threshold=ess_threshold,
         resample_fn=resample_fn,
         num_particles=num_particles,
-    )
-    reward_fn = robust_info_gain_reward(likelihood=likelihood)
-
-    return BAMDP(
-        dynamics=dynamics,
-        reward_fn=reward_fn,
     )
