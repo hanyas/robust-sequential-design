@@ -9,7 +9,6 @@ from flax import nnx
 from jax import Array
 
 from robayesed.arch import SetEncoder
-from robayesed.inference import nominal_log_weights_from_alpha
 from robayesed.policy.decoder import GaussDecoder
 from robayesed.policy.head import GaussPolicyHead
 from robayesed.policy.head import UniformPolicyHead
@@ -24,9 +23,8 @@ class GaussSetPolicy(nnx.Module):
         encoder: SetEncoder,
         decoder: GaussDecoder,
         bijector: Bijector,
-        alpha: float,
     ):
-        """Store the encoder, assemble the Gaussian head, and keep alpha.
+        """Store the encoder and assemble the Gaussian head.
 
         Args:
             encoder: SetEncoder
@@ -38,13 +36,9 @@ class GaussSetPolicy(nnx.Module):
             bijector: Bijector
                 Invertible map applied to the base Gaussian (e.g. Tanh
                 squash) to produce the sampling distribution.
-            alpha: float
-                Robustness parameter in (0, 1]. Used to recover nominal
-                weights from the alpha-tilted log weights.
         """
         self.encoder = encoder
         self.head = GaussPolicyHead(decoder, bijector)
-        self.alpha = float(alpha)
 
     @property
     def dim(self) -> int:
@@ -63,7 +57,13 @@ class GaussSetPolicy(nnx.Module):
         """
         return None
 
-    def encode(self, belief: SMCBelief, observation: Array) -> Array:
+    def encode(
+        self,
+        belief: SMCBelief,
+        observation: Array,
+        *,
+        nominal_weights: Array | None = None,
+    ) -> Array:
         """Encode the belief and current observation into a decoder input.
 
         Args:
@@ -71,13 +71,16 @@ class GaussSetPolicy(nnx.Module):
                 Current particle approximation of the posterior.
             observation: Array
                 Current observation $x_t$, shape (..., obs_dim).
+            nominal_weights: Array | None
+                Normalised nominal posterior weights, shape (..., M).
+                Required when the tokenizer uses the nominal weight channel;
+                otherwise ignored.
 
         Returns:
             Array
                 Belief encoding concatenated with the observation, shape
                 (..., encoder.out_dim + obs_dim).
         """
-        _, nominal_weights = nominal_log_weights_from_alpha(belief, self.alpha)
         belief_hidden = self.encoder(belief.particles, belief.weights, nominal_weights)
         return jnp.concatenate([belief_hidden, observation], axis=-1)
 
@@ -86,6 +89,8 @@ class GaussSetPolicy(nnx.Module):
         rng_key: Array,
         belief: SMCBelief,
         observation: Array,
+        *,
+        nominal_weights: Array | None = None,
     ) -> tuple[None, Array, Array]:
         """Sample a design from the belief- and observation-conditioned policy.
 
@@ -96,6 +101,10 @@ class GaussSetPolicy(nnx.Module):
                 Current particle approximation of the posterior.
             observation: Array
                 Current observation $x_t$, shape (..., obs_dim).
+            nominal_weights: Array | None
+                Normalised nominal posterior weights, shape (..., M).
+                Required when the tokenizer uses the nominal weight channel;
+                otherwise ignored.
 
         Returns:
             tuple[None, Array, Array]
@@ -103,7 +112,7 @@ class GaussSetPolicy(nnx.Module):
                 deterministic mean is the bijector applied to the Gaussian
                 mean.
         """
-        hidden = self.encode(belief, observation)
+        hidden = self.encode(belief, observation, nominal_weights=nominal_weights)
         design, mean = self.head.sample(rng_key, hidden)
         return None, design, mean
 
@@ -112,6 +121,8 @@ class GaussSetPolicy(nnx.Module):
         design: Array,
         belief: SMCBelief,
         observation: Array,
+        *,
+        nominal_weights: Array | None = None,
     ) -> Array:
         """Score a design under the policy at a given belief and observation.
 
@@ -122,12 +133,16 @@ class GaussSetPolicy(nnx.Module):
                 Current particle approximation of the posterior.
             observation: Array
                 Current observation $x_t$, shape (..., obs_dim).
+            nominal_weights: Array | None
+                Normalised nominal posterior weights, shape (..., M).
+                Required when the tokenizer uses the nominal weight channel;
+                otherwise ignored.
 
         Returns:
             Array
                 Log-probability of ``design``, shape (...,).
         """
-        hidden = self.encode(belief, observation)
+        hidden = self.encode(belief, observation, nominal_weights=nominal_weights)
         return self.head.log_prob(design, hidden)
 
     def sample_and_log_prob(
@@ -135,6 +150,8 @@ class GaussSetPolicy(nnx.Module):
         rng_key: Array,
         belief: SMCBelief,
         observation: Array,
+        *,
+        nominal_weights: Array | None = None,
     ) -> tuple[None, Array, Array, Array]:
         """Sample a design and return its log-prob.
 
@@ -145,12 +162,16 @@ class GaussSetPolicy(nnx.Module):
                 Current particle approximation of the posterior.
             observation: Array
                 Current observation $x_t$, shape (..., obs_dim).
+            nominal_weights: Array | None
+                Normalised nominal posterior weights, shape (..., M).
+                Required when the tokenizer uses the nominal weight channel;
+                otherwise ignored.
 
         Returns:
             tuple[None, Array, Array, Array]
                 (None, sampled_design, log_prob, deterministic_mean_design).
         """
-        hidden = self.encode(belief, observation)
+        hidden = self.encode(belief, observation, nominal_weights=nominal_weights)
         design, log_prob, mean = self.head.sample_and_log_prob(rng_key, hidden)
         return None, design, log_prob, mean
 
@@ -158,6 +179,8 @@ class GaussSetPolicy(nnx.Module):
         self,
         belief: SMCBelief,
         observation: Array,
+        *,
+        nominal_weights: Array | None = None,
     ) -> Array:
         """Return the deterministic mean design for a given belief and observation.
 
@@ -166,12 +189,16 @@ class GaussSetPolicy(nnx.Module):
                 Current particle approximation of the posterior.
             observation: Array
                 Current observation $x_t$, shape (..., obs_dim).
+            nominal_weights: Array | None
+                Normalised nominal posterior weights, shape (..., M).
+                Required when the tokenizer uses the nominal weight channel;
+                otherwise ignored.
 
         Returns:
             Array
                 ``bijector(mean)``, shape (..., design_dim).
         """
-        hidden = self.encode(belief, observation)
+        hidden = self.encode(belief, observation, nominal_weights=nominal_weights)
         return self.head.mean(hidden)
 
     def entropy(self) -> Array:
@@ -250,6 +277,8 @@ def train_gauss_set_policy(
     beliefs: SMCBelief,
     observations: Array,
     sign: float = 1.0,
+    *,
+    nominal_weights: Array | None = None,
 ) -> tuple[Array, Array]:
     """Maximise the log-probability of sampled designs via a single Adam step.
 
@@ -267,6 +296,10 @@ def train_gauss_set_policy(
         sign: float
             Sign multiplier on the loss: ``1.0`` maximises the mean design
             log-probability, ``-1.0`` minimises it.
+        nominal_weights: Array | None
+            Normalised nominal posterior weights, shape (B, M). Required
+            when the tokenizer uses the nominal weight channel; otherwise
+            ignored.
 
     Returns:
         tuple[Array, Array]
@@ -275,7 +308,7 @@ def train_gauss_set_policy(
     """
 
     def loss_fn(p: GaussSetPolicy) -> Array:
-        log_probs = p.log_prob(designs, beliefs, observations)
+        log_probs = p.log_prob(designs, beliefs, observations, nominal_weights=nominal_weights)
         return -1.0 * sign * jnp.mean(log_probs)
 
     loss, grads = nnx.value_and_grad(loss_fn)(policy)

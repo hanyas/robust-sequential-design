@@ -14,18 +14,19 @@ from jax import random
 
 from robayesed.bamdp._smc_core import backward_tracing
 from robayesed.bamdp._smc_core import smc_for_bamdp
-from robayesed.inference import LearnedIndependentKernel
-from robayesed.inference import LearnedRandomWalkKernel
-from robayesed.inference import TrainableKernel
-from robayesed.inference import systematic_resampling
-from robayesed.inference import train_independent_parameter_proposal
-from robayesed.inference import train_random_walk_parameter_proposal
-from robayesed.policy import GaussPoolingPolicy
-from robayesed.policy import GaussRecurrentPolicy
-from robayesed.policy import GaussSetPolicy
-from robayesed.policy import train_gauss_pooling_policy
-from robayesed.policy import train_gauss_recurrent_policy
-from robayesed.policy import train_gauss_set_policy
+from robayesed.inference.imh import LearnedIndependentKernel
+from robayesed.inference.rwmh import LearnedRandomWalkKernel
+from robayesed.inference.tilting import nominal_log_weights_from_alpha
+from robayesed.inference.types import TrainableKernel
+from robayesed.inference.weights import systematic_resampling
+from robayesed.policy.belief import GaussSetPolicy
+from robayesed.policy.belief import train_gauss_set_policy
+from robayesed.policy.pooling import GaussPoolingPolicy
+from robayesed.policy.pooling import train_gauss_pooling_policy
+from robayesed.policy.recurrent import GaussRecurrentPolicy
+from robayesed.policy.recurrent import train_gauss_recurrent_policy
+from robayesed.proposal.training import train_independent_parameter_proposal
+from robayesed.proposal.training import train_random_walk_parameter_proposal
 from robayesed.types import BAMDPReward
 from robayesed.types import BeliefDynamics
 from robayesed.types import History
@@ -193,7 +194,7 @@ def policy_gradient(
         reward_fn: BAMDPReward
             ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t^alpha``.
         alpha: float
-            Sibson robustness parameter. Exactly ``1`` is approximated by
+            Information-objective robustness parameter. Exactly ``1`` is approximated by
             ``0.9995`` because the Feynman-Kac potentials degenerate to
             uniform at one.
         slew_rate: float
@@ -325,6 +326,11 @@ def policy_gradient(
                 traced_beliefs=traced_beliefs,
             )
             num_triples = flat_designs.shape[0]
+            nominal_weights = None
+            if policy.encoder.tokenizer.use_nominal:
+                _, nominal_weights = nominal_log_weights_from_alpha(
+                    flat_beliefs, alpha, objective=getattr(dynamics, "objective", "sibson")
+                )
 
             rng_key, sub_key = random.split(rng_key)
             batch_indices = batch_data(sub_key, num_triples, policy_batch_size)
@@ -339,6 +345,7 @@ def policy_gradient(
                     beliefs=batch_beliefs,
                     observations=batch_observations,
                     sign=sign,
+                    nominal_weights=None if nominal_weights is None else nominal_weights[batch_idx],
                 )
                 losses.append(loss)
                 grad_norms.append(grad_norm)

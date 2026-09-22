@@ -10,7 +10,6 @@ from jax import Array
 
 from robayesed.arch import SetEncoder
 from robayesed.critic.head import CriticHead
-from robayesed.inference import nominal_log_weights_from_alpha
 from robayesed.types import SMCBelief
 
 
@@ -22,9 +21,8 @@ class SetCriticEnsemble(nnx.Module):
         encoder: SetEncoder,
         heads: CriticHead,
         num_heads: int,
-        alpha: float,
     ):
-        """Store the shared encoder, the ensemble-axis head, and the risk parameter.
+        """Store the shared encoder and the ensemble-axis head.
 
         Args:
             encoder: SetEncoder
@@ -35,16 +33,18 @@ class SetCriticEnsemble(nnx.Module):
                 size ``num_heads``.
             num_heads: int
                 Number of critics in the ensemble.
-            alpha: float
-                Robustness parameter in (0, 1]. Used to recover nominal
-                weights from the alpha-tilted log weights.
         """
         self.encoder = encoder
         self.heads = heads
         self.num_heads = num_heads
-        self.alpha = float(alpha)
 
-    def encode(self, belief: SMCBelief, observation: Array) -> Array:
+    def encode(
+        self,
+        belief: SMCBelief,
+        observation: Array,
+        *,
+        nominal_weights: Array | None = None,
+    ) -> Array:
         """Encode the belief and current observation into a decoder input.
 
         Args:
@@ -52,13 +52,16 @@ class SetCriticEnsemble(nnx.Module):
                 Current particle approximation of the posterior.
             observation: Array
                 Current observation, shape (..., obs_dim).
+            nominal_weights: Array | None
+                Normalised nominal posterior weights, shape (..., M).
+                Required when the tokenizer uses the nominal weight channel;
+                otherwise ignored.
 
         Returns:
             Array
                 Belief encoding concatenated with the observation, shape
                 (..., encoder.out_dim + obs_dim).
         """
-        _, nominal_weights = nominal_log_weights_from_alpha(belief, self.alpha)
         belief_hidden = self.encoder(belief.particles, belief.weights, nominal_weights)
         return jnp.concatenate([belief_hidden, observation], axis=-1)
 
@@ -114,7 +117,6 @@ def create_set_critic_ensemble(
     encoder_factory: Callable[[nnx.Rngs], SetEncoder],
     head_factory: Callable[[nnx.Rngs], CriticHead],
     num_heads: int,
-    alpha: float,
     *,
     rngs: nnx.Rngs,
 ) -> SetCriticEnsemble:
@@ -128,8 +130,6 @@ def create_set_critic_ensemble(
             Params gain a leading ensemble axis.
         num_heads: int
             Number of critics in the ensemble.
-        alpha: float
-            Robustness parameter in (0, 1].
         rngs: nnx.Rngs
             Parameter RNG keys.
 
@@ -149,5 +149,4 @@ def create_set_critic_ensemble(
         encoder=encoder,
         heads=heads,
         num_heads=num_heads,
-        alpha=alpha,
     )

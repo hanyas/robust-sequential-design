@@ -11,11 +11,12 @@ from flax import nnx
 from jax import Array
 from jax import random
 
-from robayesed.inference import effective_sample_size
-from robayesed.inference import normalize_log_weights
-from robayesed.inference import systematic_resampling
-from robayesed.policy import GaussPoolingPolicy
-from robayesed.policy import GaussSetPolicy
+from robayesed.inference.tilting import nominal_log_weights_from_alpha
+from robayesed.inference.weights import effective_sample_size
+from robayesed.inference.weights import normalize_log_weights
+from robayesed.inference.weights import systematic_resampling
+from robayesed.policy.belief import GaussSetPolicy
+from robayesed.policy.pooling import GaussPoolingPolicy
 from robayesed.policy.types import RecurrentPolicy
 from robayesed.types import BAMDPReward
 from robayesed.types import BeliefDynamics
@@ -162,10 +163,16 @@ def smc_step(
     if isinstance(policy, GaussSetPolicy):
         if not isinstance(belief, SMCBelief):
             raise TypeError("GaussSetPolicy requires particle-based beliefs")
+        nominal_weights = None
+        if policy.encoder.tokenizer.use_nominal:
+            _, nominal_weights = nominal_log_weights_from_alpha(
+                belief, alpha, objective=getattr(dynamics, "objective", "sibson")
+            )
         next_carry, design_sample, log_probs, design_mean = policy.sample_and_log_prob(
             rng_key=sub_key,
             belief=belief,
             observation=particles.observations,
+            nominal_weights=nominal_weights,
         )
     elif isinstance(policy, GaussPoolingPolicy):
         mask = (jnp.arange(cache.designs.shape[-2]) < (time_index - 1)).astype(cache.designs.dtype)
