@@ -7,9 +7,6 @@ import numpy as np
 import pytest
 from jax import random
 
-from experiments.run import load_plan
-from experiments.shared.artifacts import file_hash
-from experiments.shared.artifacts import fingerprint
 from experiments.shared.artifacts import mark_complete
 from experiments.shared.artifacts import verify_checksums
 from experiments.shared.artifacts import write_json
@@ -37,32 +34,6 @@ def test_invalid_json_cannot_replace_a_valid_artifact(tmp_path: Path):
         write_json(path, {"seed": float("nan")})
     assert json.loads(path.read_text()) == {"seed": 37}
     assert list(tmp_path.iterdir()) == [path]
-
-
-def test_manifest_rejects_changed_config_and_edited_tasks(tmp_path: Path):
-    config = tmp_path / "config.toml"
-    config.write_text("seed = 37\n")
-    task = {
-        "config_path": str(config),
-        "config_sha256": file_hash(config),
-        "module": "experiments.studies.ces_contamination.train",
-    }
-    plan = {
-        "schema_version": 1,
-        "study": "ces_contamination",
-        "tasks": [task],
-        "tasks_sha256": fingerprint([task]),
-    }
-    path = tmp_path / "manifest.json"
-    write_json(path, plan)
-    assert load_plan(path)["tasks"] == [task]
-    config.write_text("seed = 38\n")
-    with pytest.raises(ValueError, match="configuration changed"):
-        load_plan(path)
-    task["module"] = "unexpected.module"
-    write_json(path, plan)
-    with pytest.raises(ValueError, match="fingerprint mismatch"):
-        load_plan(path)
 
 
 def test_paired_resampling_preserves_constant_policy_differences():

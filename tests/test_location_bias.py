@@ -11,7 +11,6 @@ import pytest
 from experiments.shared.artifacts import mark_complete
 from experiments.shared.artifacts import verify_checksums
 from experiments.shared.artifacts import write_json
-from experiments.plan import main as plan
 from experiments.studies.location_bias import evaluate
 from experiments.studies.location_bias import report
 from experiments.studies.location_bias.study import DEFAULT_CONFIG
@@ -43,13 +42,6 @@ def test_training_uses_the_learned_entropy_recipe():
     assert kwargs["entropy_decay_rate"] == 0.0007
     assert "entropy_schedule" not in kwargs
     assert -2 - 5000 * kwargs["entropy_decay_rate"] == pytest.approx(-5.5)
-
-
-def test_planner_uses_new_campaign_directory(capsys):
-    result = plan(["--study", "location_bias", "--campaign", "test_plan_only"])
-    # Ten training seeds, each with the nominal, four robust and the oracle policy.
-    assert len(result["tasks"]) == 10 * 6
-    assert all("/location_bias/campaigns/test_plan_only/" in task["output_dir"] for task in result["tasks"])
 
 
 @pytest.mark.parametrize(

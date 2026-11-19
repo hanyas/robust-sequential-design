@@ -15,7 +15,6 @@ import jax.numpy as jnp
 import numpy as np
 from flax import nnx
 
-from experiments.shared.artifacts import ARTIFACT_ROOT
 from experiments.shared.artifacts import verify_checksums
 from experiments.shared.networks import build_policy as pooling_policy
 from experiments.shared.networks import policy_settings
@@ -30,7 +29,6 @@ from robayesed.objectives import validate_objective
 from robayesed.utils import load_module_state
 
 DEFAULT_CONFIG = Path(__file__).with_name("config.toml")
-CAMPAIGN_ROOT = ARTIFACT_ROOT / "ces_contamination" / "campaigns"
 
 
 def entropy_settings(config: dict) -> dict:
@@ -420,41 +418,3 @@ def load_policy(config: dict, spec: PolicySpec, run_dir: Path | str):
     policy = build_policy(config, create_model(spec.train_model))
     load_module_state(run_dir / "policy.pkl", policy)
     return policy
-
-
-def planned_tasks(*, config_path: Path | None, campaign: Path, kind: str):
-    """Enumerate the configured alpha policies and CES oracle.
-
-    Args:
-        config_path: Path | None
-            Configuration file, defaulting to the study's ``config.toml``.
-        campaign: Path
-            Campaign root.
-        kind: str
-            ``all``, ``policies`` (all but the oracle) or ``oracles``.
-
-    Returns:
-        tuple[Task, ...]
-            One training task per seed and selected policy.
-    """
-    from experiments.shared.tasks import training_task
-
-    path = config_path or DEFAULT_CONFIG
-    config = read_config(path)
-    seeds = config["experiment"].get("seeds", [config["experiment"]["seed"]])
-    return tuple(
-        training_task(
-            study="ces_contamination",
-            config=path,
-            campaign=campaign,
-            seed=seed,
-            role=spec.role,
-            alpha=spec.alpha,
-            policy_id=spec.policy_id,
-            scenario="CES contaminated truth" if spec.role == "oracle" else "nominal likelihood",
-            arguments=["--seed", str(seed), "--policy-id", spec.policy_id],
-        )
-        for seed in seeds
-        for spec in configured_policy_specs(config)
-        if kind == "all" or (kind == "oracles") == (spec.role == "oracle")
-    )
