@@ -59,7 +59,7 @@ python -m experiments.studies.mechanisms.contamination_sensitivity.plot --recomp
 python -m experiments.studies.mechanisms.pointwise_gain.plot --recompute
 python -m experiments.studies.mechanisms.design_selection.plot --recompute
 python -m experiments.paper.reports
-python -m experiments.paper.regret_tables
+python -m experiments.paper.tables
 ```
 
 ## Citation

@@ -21,7 +21,7 @@ Run commands from the repository root in the project's Python environment
 | `slurm.toml` | Cluster settings of campaigns |
 | `shared/` | Study hooks and configuration, networks, provenance, artifact handling and statistics |
 | `studies/<study>/` | `config.toml`, likelihoods and the study hooks in `study.py` |
-| `paper/` | The paper's reports (`reports.py`) and regret tables (`regret_tables.py`) |
+| `paper/` | The paper's reports (`reports.py`) and oracle-regret tables (`tables.py`) |
 
 Every stage takes `--study location_bias` or `--study ces_contamination` and reads
 the study's `config.toml` unless `--config` is given.
@@ -77,7 +77,7 @@ mismatched recipes or banks.
 
 ```bash
 python -m experiments.paper.reports
-python -m experiments.paper.regret_tables --paper-tables PATH_TO_PAPER/tables
+python -m experiments.paper.tables --paper-tables PATH_TO_PAPER/tables
 ```
 
 The first writes the mean and lower-tail reports of every policy (nominal, alpha 0.9
