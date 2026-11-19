@@ -10,7 +10,7 @@ from flax import nnx
 
 from robayesed.arch import PoolingEncoder
 from robayesed.bamdp import _rsac
-from robayesed.bamdp._smc_core import smc_for_bamdp
+from robayesed.bamdp._smc import smc_for_bamdp
 from robayesed.envs import create_linear_bamdp
 from robayesed.envs import create_linear_kalman_bamdp
 from robayesed.envs.priors import GaussianPrior
