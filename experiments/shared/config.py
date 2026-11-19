@@ -129,7 +129,7 @@ RunSettings = dict[str, Any]
 
 @dataclass
 class RSACConfig:
-    """Named settings for RSAC studies."""
+    """Named settings shared by the linear and HTD RSAC studies."""
 
     sweep: SweepSettings = field(default_factory=lambda: cast(SweepSettings, {}))
     prior: PriorSettings = field(default_factory=lambda: cast(PriorSettings, {}))
@@ -149,8 +149,17 @@ class RSACConfig:
 
 FIELD_SECTIONS = {
     "alphas": "sweep",
+    "k_loc": "prior",
+    "k_scale": "prior",
+    "choice_noise_scale": "prior",
     "mean": "prior",
     "std": "prior",
+    "lapse_prob": "model",
+    "inner_exponent": "model",
+    "outer_exponent": "model",
+    "epsilon": "model",
+    "training_lapse_prob": "model",
+    "evaluation_lapse_prob": "model",
     "use_wandb": "logging",
     "wandb_entity": "logging",
     "wandb_project": "logging",
@@ -211,7 +220,7 @@ def rsac_config(source: dict[str, Any]) -> RSACConfig:
 
 
 def checkpoint_config(values: dict[str, Any]) -> RSACConfig:
-    """Adapt the flat metadata in historical checkpoints."""
+    """Adapt the flat metadata in historical linear and HTD checkpoints."""
     config = RSACConfig()
     for name, value in copy.deepcopy(values).items():
         section = FIELD_SECTIONS.get(name, "run")

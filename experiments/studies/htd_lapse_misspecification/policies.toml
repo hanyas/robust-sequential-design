@@ -1,0 +1,78 @@
+# Train nominal-model alpha policies at T=30 with a fixed entropy multiplier of 0.02.
+# Both discount exponents are one and lapse_prob is 0.01.
+[experiment]
+objective = "sibson"
+seeds = [37]
+output_root = "experiments/artifacts/htd_lapse_misspecification/manual/checkpoints"
+
+[training.sweep]
+alphas = [1.0, 0.9, 0.8, 0.75, 0.5]
+
+[training.prior]
+k_loc = -4.25
+k_scale = 1.5
+choice_noise_scale = 2.0
+
+[training.model]
+lapse_prob = 0.01
+inner_exponent = 1.0
+outer_exponent = 1.0
+# Delay centering is computed from this same prior for every DGP.
+
+[training.logging]
+use_wandb = true
+wandb_entity = "robust-sequential-design"
+wandb_project = "design-bamdp"
+wandb_group = "htd-nominal-alpha-policies"
+wandb_mode = "online"
+
+[training.simulation]
+num_time_steps = 30
+num_sim_envs = 64
+
+[training.ibis]
+num_belief_particles = 256
+belief_ess_threshold = 0.75
+num_kernel_moves = 3
+rwmh_scale = 0.9
+
+[training.callback]
+eval_every = 100
+num_eval_history_particles = 1024
+num_eval_belief_particles = 1024
+
+[training.replay]
+max_buffer_size = 20_000
+min_buffer_size = 4096
+num_design_samples = 16
+
+[training.optimization]
+slew_rate = 0.0
+discount = 0.99
+num_learning_epochs = 2500
+num_shared_updates = 64
+shared_batch_size = 512
+policy_learning_rate = 1e-4
+critic_learning_rate = 3e-4
+polyak_learning_rate = 0.005
+max_gradient_norm = 10.0
+
+[training.entropy]
+entropy_schedule = "constant"
+entropy_init_mult = 0.02
+entropy_learning_rate = 0.0
+entropy_decay_rate = 0.0
+
+[training.policy]
+policy_encoder_hidden = [128, 128]
+policy_encoder_pooling = 64
+policy_head_hidden = [128, 128]
+policy_init_log_std = 0.0
+policy_min_log_std = -7.0
+policy_max_log_std = 2.0
+
+[training.critic]
+critic_encoder_hidden = [128, 128]
+critic_encoder_pooling = 64
+critic_head_hidden = [128, 128]
+critic_ensemble_size = 2

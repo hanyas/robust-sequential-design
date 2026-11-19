@@ -1,0 +1,46 @@
+# Fine-tune every branch from the SAME completed nominal alpha-1 checkpoint.
+# Use htd_finetune.py, passing the exact source directory via --checkpoint-dir.
+# Architecture, prior, optimizer rates, belief particles, replay, and callbacks
+# are inherited from that checkpoint. This file does not launch any training.
+
+[experiment]
+objective = "sibson"
+seeds = [37]
+# Relative to this TOML; outputs must be separate from the base checkpoint.
+output_root = "experiments/artifacts/htd_lapse_misspecification/manual/checkpoints"
+
+[training.sweep]
+# Task 0 is the alpha-1 control; tasks 1-4 are robust policies at nominal lapse.
+alphas = [1.0, 0.9, 0.8, 0.75, 0.5]
+
+[evaluation]
+# The nominal value is reused; tasks 5-7 are alpha-1 oracles at these true lapses.
+lapse_probs = [0.01, 0.03, 0.05, 0.10]
+
+[finetuning]
+source_completed_epochs = 2500
+additional_epochs = 2500
+num_time_steps = 30
+# Once at branch initialization: zero std-head weights and set bias = log(0.2).
+# Preserve encoder, shared layers, and mean head; all policy weights remain trainable.
+# This is the Gaussian std BEFORE tanh, not an entropy multiplier or action-space std.
+reset_policy_std = 0.2
+
+[finetuning.entropy]
+# Epochs here are LOCAL to fine-tuning: global epochs 2500 -> 5000.
+# The starting multiplier must match the source's ending multiplier.
+entropy_schedule = "exponential"
+entropy_init_mult = 0.01
+# Reference value after decay_epochs, not a floor. No holds or plateaus.
+entropy_final_mult = 0.001
+entropy_hold_epochs = 0
+entropy_decay_epochs = 2500
+entropy_learning_rate = 0.0
+entropy_decay_rate = 0.0
+
+[finetuning.logging]
+wandb_group = "htd-shared-nominal-finetuning"
+
+# Each branch uses alpha and lapse from its task; both exponents remain one.
+# Only policy weights are available in the base checkpoint: critics, target
+# critics, optimizers, and replay start afresh for EVERY branch, including control.
