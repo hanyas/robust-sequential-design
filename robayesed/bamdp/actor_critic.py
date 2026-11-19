@@ -7,21 +7,18 @@ from typing import Callable
 from jax import Array
 
 from robayesed.bamdp import _rsac_pooling
-from robayesed.bamdp import _rsac_recurrent
 from robayesed.bamdp.schedules import EntropySchedule
 from robayesed.critic.pooling import PoolingCriticEnsemble
-from robayesed.critic.recurrent import RecurrentCriticEnsemble
 from robayesed.policy.pooling import GaussPoolingPolicy
-from robayesed.policy.recurrent import GaussRecurrentPolicy
 from robayesed.types import BAMDPReward
 from robayesed.types import BeliefDynamics
 
 
 def actor_critic(
     rng_key: Array,
-    policy: GaussPoolingPolicy | GaussRecurrentPolicy,
-    critics: PoolingCriticEnsemble | RecurrentCriticEnsemble,
-    targets: PoolingCriticEnsemble | RecurrentCriticEnsemble,
+    policy: GaussPoolingPolicy,
+    critics: PoolingCriticEnsemble,
+    targets: PoolingCriticEnsemble,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     *,
@@ -33,8 +30,6 @@ def actor_critic(
     num_sim_envs: int,
     max_buffer_size: int,
     min_buffer_size: int,
-    window_length: int = 0,
-    burn_in_length: int = 0,
     num_learning_epochs: int,
     num_shared_updates: int,
     shared_batch_size: int,
@@ -52,22 +47,18 @@ def actor_critic(
     proposal_batch_size: int | None = None,
     evaluation_callback: Callable | None = None,
     metrics_callback: Callable[[int, dict[str, Array]], None] | None = None,
-) -> GaussPoolingPolicy | GaussRecurrentPolicy:
-    """Train a BA-MDP risk-sensitive SAC policy.
+) -> GaussPoolingPolicy:
+    """Train a BA-MDP risk-sensitive SAC policy with pooled-history networks.
 
     Args:
         rng_key: Array
             Random key.
-        policy: Policy
-            Online policy, mutated in place. Its concrete type
-            (``GaussPoolingPolicy`` / ``GaussRecurrentPolicy``) selects
-            the variant.
-        critics: Critic
-            Online critic ensemble, mutated in place. Must be the
-            ensemble matching the policy's variant.
-        targets: Critic
-            Target critic ensemble of the same concrete type as
-            ``critics``, Polyak-averaged from it (e.g.
+        policy: GaussPoolingPolicy
+            Online policy, mutated in place.
+        critics: PoolingCriticEnsemble
+            Online critic ensemble, mutated in place.
+        targets: PoolingCriticEnsemble
+            Target critic ensemble, Polyak-averaged from ``critics`` (e.g.
             ``nnx.clone(critics)``).
         dynamics: BeliefDynamics
             Belief-conditioned transition.
@@ -95,21 +86,13 @@ def actor_critic(
             Buffer fill in episodes at which the warm-up phase ends and
             gradient updates begin. Warm-up always uses a uniform policy on
             ``[-1, 1]^design_dim``, constructed by ``make_warmup_policy``.
-        window_length: int
-            ``L``, size of the loss-contributing tail of each sampled
-            window. Recurrent variant only; pass ``0`` (or ``T``) for
-            full-episode training.
-        burn_in_length: int
-            ``W``, size of the encoder warm-up prefix (R2D2-style).
-            Recurrent variant only.
         num_learning_epochs: int
             Number of training epochs.
         num_shared_updates: int
             Gradient updates per epoch; each update draws one shared
             batch for the critic, policy, and entropy steps.
         shared_batch_size: int
-            Samples per shared gradient step: episode windows for the
-            recurrent variant, flat transitions for the pooled variant.
+            Flat transitions per shared gradient step.
         num_design_samples: int
             Designs drawn per state in the V-estimate and policy loss
             (M).
@@ -166,56 +149,16 @@ def actor_critic(
             ``evaluation_callback(epoch)`` interface and timing are unchanged.
 
     Returns:
-        Policy
-            The trained online policy (same concrete type as the input
-            ``policy``).
+        GaussPoolingPolicy
+            The trained online policy.
     """
-    if isinstance(policy, GaussPoolingPolicy):
-        if not isinstance(critics, PoolingCriticEnsemble):
-            raise TypeError(f"GaussPoolingPolicy requires a PoolingCriticEnsemble; got {type(critics).__name__}.")
-        if not isinstance(targets, PoolingCriticEnsemble):
-            raise TypeError(f"GaussPoolingPolicy requires pooling target critics; got {type(targets).__name__}.")
-        return _rsac_pooling.train_actor_critic(
-            rng_key=rng_key,
-            policy=policy,
-            critics=critics,
-            targets=targets,
-            dynamics=dynamics,
-            reward_fn=reward_fn,
-            alpha=alpha,
-            discount=discount,
-            slew_rate=slew_rate,
-            entropy_init_mult=entropy_init_mult,
-            num_time_steps=num_time_steps,
-            num_sim_envs=num_sim_envs,
-            max_buffer_size=max_buffer_size,
-            min_buffer_size=min_buffer_size,
-            window_length=window_length,
-            burn_in_length=burn_in_length,
-            num_learning_epochs=num_learning_epochs,
-            num_shared_updates=num_shared_updates,
-            shared_batch_size=shared_batch_size,
-            num_design_samples=num_design_samples,
-            policy_learning_rate=policy_learning_rate,
-            num_critic_warmup_epochs=num_critic_warmup_epochs,
-            policy_update_interval=policy_update_interval,
-            critic_learning_rate=critic_learning_rate,
-            polyak_learning_rate=polyak_learning_rate,
-            entropy_learning_rate=entropy_learning_rate,
-            entropy_decay_rate=entropy_decay_rate,
-            entropy_schedule=entropy_schedule,
-            max_gradient_norm=max_gradient_norm,
-            proposal_learning_rate=proposal_learning_rate,
-            proposal_batch_size=proposal_batch_size,
-            evaluation_callback=evaluation_callback,
-            metrics_callback=metrics_callback,
-        )
-
-    if not isinstance(critics, RecurrentCriticEnsemble):
-        raise TypeError(f"GaussRecurrentPolicy requires a RecurrentCriticEnsemble; got {type(critics).__name__}.")
-    if not isinstance(targets, RecurrentCriticEnsemble):
-        raise TypeError(f"GaussRecurrentPolicy requires recurrent target critics; got {type(targets).__name__}.")
-    return _rsac_recurrent.train_actor_critic(
+    if not isinstance(policy, GaussPoolingPolicy):
+        raise TypeError(f"actor_critic requires a GaussPoolingPolicy; got {type(policy).__name__}.")
+    if not isinstance(critics, PoolingCriticEnsemble):
+        raise TypeError(f"GaussPoolingPolicy requires a PoolingCriticEnsemble; got {type(critics).__name__}.")
+    if not isinstance(targets, PoolingCriticEnsemble):
+        raise TypeError(f"GaussPoolingPolicy requires pooling target critics; got {type(targets).__name__}.")
+    return _rsac_pooling.train_actor_critic(
         rng_key=rng_key,
         policy=policy,
         critics=critics,
@@ -230,8 +173,6 @@ def actor_critic(
         num_sim_envs=num_sim_envs,
         max_buffer_size=max_buffer_size,
         min_buffer_size=min_buffer_size,
-        window_length=window_length,
-        burn_in_length=burn_in_length,
         num_learning_epochs=num_learning_epochs,
         num_shared_updates=num_shared_updates,
         shared_batch_size=shared_batch_size,
@@ -254,7 +195,7 @@ def actor_critic(
 
 def execute_policy(
     rng_key: Array,
-    policy: GaussPoolingPolicy | GaussRecurrentPolicy,
+    policy: GaussPoolingPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     *,
@@ -264,14 +205,13 @@ def execute_policy(
     num_sim_envs: int,
     stochastic: bool = True,
 ) -> dict:
-    """Eval-only rollout, dispatched on the policy type.
+    """Eval-only rollout of a pooled-history policy.
 
     Args:
         rng_key: Array
             Random key.
-        policy: Policy
-            Policy used to sample designs; its concrete type selects the
-            variant.
+        policy: GaussPoolingPolicy
+            Policy used to sample designs.
         dynamics: BeliefDynamics
             Belief-conditioned transition.
         reward_fn: BAMDPReward
@@ -295,19 +235,7 @@ def execute_policy(
             ``designs[:, t]`` is the design chosen at decision time
             ``t``, and ``rewards`` of shape ``(N, T)``.
     """
-    if isinstance(policy, GaussPoolingPolicy):
-        return _rsac_pooling.execute_policy(
-            rng_key=rng_key,
-            policy=policy,
-            dynamics=dynamics,
-            reward_fn=reward_fn,
-            alpha=alpha,
-            slew_rate=slew_rate,
-            num_time_steps=num_time_steps,
-            num_sim_envs=num_sim_envs,
-            stochastic=stochastic,
-        )
-    return _rsac_recurrent.execute_policy(
+    return _rsac_pooling.execute_policy(
         rng_key=rng_key,
         policy=policy,
         dynamics=dynamics,

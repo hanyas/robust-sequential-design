@@ -537,8 +537,6 @@ def train_actor_critic(
     num_sim_envs: int,
     max_buffer_size: int,
     min_buffer_size: int,
-    window_length: int = 0,
-    burn_in_length: int = 0,
     num_learning_epochs: int,
     num_shared_updates: int,
     shared_batch_size: int,
@@ -565,9 +563,6 @@ def train_actor_critic(
         GaussPoolingPolicy
             The trained online policy.
     """
-    if window_length != 0 or burn_in_length != 0:
-        raise ValueError("window_length / burn_in_length are only supported by the recurrent-history variant.")
-
     validate_update_schedule(num_learning_epochs, num_critic_warmup_epochs, policy_update_interval)
     risk_param = (alpha - 1.0) / alpha
 

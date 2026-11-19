@@ -1,4 +1,4 @@
-"""Episode-major replay buffer with windowed and per-step views."""
+"""Episode-major replay buffer with a per-step transition view."""
 
 from __future__ import annotations
 
@@ -9,37 +9,6 @@ from jax import Array
 from jax import random
 
 from robayesed.types import Rollout
-
-
-class WindowBatch(NamedTuple):
-    """A sampled batch of episode windows in time-major layout.
-
-    Fields:
-        observations: Array
-            Shape (W + L + 1, N, obs_dim).
-        designs: Array
-            Shape (W + L + 1, N, design_dim). ``designs[t]`` is the
-            design preceding ``observations[t]``; index 0 carries the
-            zero design prepended at insert.
-        reward: Array
-            Per-step reward, shape (W + L, N).
-        continuation: Array
-            Shape (W + L, N). 1.0 if the episode continues after transition t,
-            0.0 at the episode's terminal transition.
-        loss_mask: Array
-            Shape (W + L, N). 1.0 on training positions, 0.0 on burn-in.
-    """
-
-    observations: Array
-    designs: Array
-    reward: Array
-    continuation: Array
-    loss_mask: Array
-
-    @property
-    def design(self) -> Array:
-        """Designs taken at each window step, shape (W + L, N, design_dim)."""
-        return self.designs[1:]
 
 
 class TransitionBatch(NamedTuple):
@@ -98,8 +67,7 @@ class ReplayBuffer:
     """Device-resident ring buffer over fixed-length episodes.
 
     Stores whole episodes exactly as ``Rollout`` lays them out and serves
-    them through two views: time-major windows (``sample_windows``) and
-    flat per-step transitions (``sample_transitions``).
+    them as flat per-step transitions (``sample_transitions``).
     """
 
     def __init__(
@@ -108,10 +76,8 @@ class ReplayBuffer:
         design_dim: int,
         capacity: int,
         num_time_steps: int,
-        window_length: int = 0,
-        burn_in_length: int = 0,
     ):
-        """Store the ring geometry and the loss mask.
+        """Store the ring geometry.
 
         Args:
             obs_dim: int
@@ -122,12 +88,6 @@ class ReplayBuffer:
                 Maximum number of episodes stored.
             num_time_steps: int
                 Number of transitions per episode (T).
-            window_length: int
-                L, size of the loss-contributing tail of each windowed
-                sample. Pass 0 or ``num_time_steps`` for full-episode mode.
-            burn_in_length: int
-                W, size of the encoder-warmup prefix. Only valid when
-                ``window_length > 0`` and ``W + L <= num_time_steps``.
         """
         self.capacity = int(capacity)
         self.num_time_steps = int(num_time_steps)
@@ -136,19 +96,6 @@ class ReplayBuffer:
 
         if min(self.capacity, self.num_time_steps, self.obs_dim, self.design_dim) <= 0:
             raise ValueError("capacity, num_time_steps, obs_dim and design_dim must be positive")
-        if window_length < 0 or burn_in_length < 0:
-            raise ValueError("window_length and burn_in_length must be nonnegative")
-
-        L = int(window_length) if window_length > 0 else int(num_time_steps)
-        W = int(burn_in_length)
-        if W + L > self.num_time_steps:
-            raise ValueError(f"burn_in_length + window_length = {W + L} exceeds num_time_steps {self.num_time_steps}")
-
-        self.window_length = L
-        self.burn_in_length = W
-        self.total_window = W + L
-        self.max_start = self.num_time_steps - self.total_window  # inclusive
-        self._loss_mask = jnp.concatenate([jnp.zeros((W,)), jnp.ones((L,))])
 
     def init(self) -> ReplayBufferState:
         """Allocate an empty device-resident ring state.
@@ -212,49 +159,6 @@ class ReplayBuffer:
             rewards=state.rewards.at[idx].set(rollout.rewards[start:]),
             ptr=(state.ptr + n) % self.capacity,
             size=jnp.minimum(state.size + n, self.capacity),
-        )
-
-    def sample_windows(self, state: ReplayBufferState, key: Array, batch_size: int) -> WindowBatch:
-        """Draw ``batch_size`` windows in time-major layout (device-resident gather).
-
-        Args:
-            state: ReplayBufferState
-                Current ring state.
-            key: Array
-                Sampling key for episode and start indices.
-            batch_size: int
-                Number of windows to draw (N).
-
-        Returns:
-            WindowBatch
-                Time-major windows with observations, designs, rewards, the
-                continuation indicator, and the loss mask attached.
-        """
-        ep_key, start_key = random.split(key)
-        ep_idx = random.randint(ep_key, (batch_size,), 0, state.size)
-        starts = random.randint(start_key, (batch_size,), 0, self.max_start + 1)
-
-        total = self.total_window
-        obs_time = starts[:, None] + jnp.arange(total + 1)[None, :]  # (N, total+1)
-        rew_time = starts[:, None] + jnp.arange(total)[None, :]  # (N, total)
-        ep_col = ep_idx[:, None]
-
-        obs = state.observations[ep_col, obs_time]  # (N, total+1, obs_dim)
-        des = state.designs[ep_col, obs_time]  # (N, total+1, design_dim)
-        rew = state.rewards[ep_col, rew_time]  # (N, total)
-
-        # continuation[t, n] = 0 at the episode's terminal transition
-        # (starts[n] + t + 1 == num_time_steps), else 1.
-        t_col = jnp.arange(total)[:, None]
-        s_row = starts[None, :]
-        continuation = (s_row + t_col + 1 < self.num_time_steps).astype(jnp.float32)
-
-        return WindowBatch(
-            observations=jnp.swapaxes(obs, 0, 1),
-            designs=jnp.swapaxes(des, 0, 1),
-            reward=jnp.swapaxes(rew, 0, 1),
-            continuation=continuation,
-            loss_mask=jnp.broadcast_to(self._loss_mask[:, None], (total, batch_size)),
         )
 
     def sample_transitions(self, state: ReplayBufferState, key: Array, batch_size: int) -> TransitionBatch:

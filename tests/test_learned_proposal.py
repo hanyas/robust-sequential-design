@@ -31,7 +31,7 @@ from robayesed.inference import train_independent_parameter_proposal
 from robayesed.inference import train_random_walk_parameter_proposal
 from robayesed.inference.imh import LearnedIndependentKernel
 from robayesed.inference.types import TrainableKernel
-from robayesed.policy import UniformRecurrentPolicy
+from robayesed.policy import UniformPolicyHead
 from robayesed.types import Likelihood
 from robayesed.utils import load_module_state
 from robayesed.utils import save_module_state
@@ -102,7 +102,7 @@ def test_learned_kernel_preserves_tilted_target(full_covariance: bool) -> None:
     num_time_steps = 10
 
     ssm = create_linear_ssm()
-    policy = UniformRecurrentPolicy(
+    policy = UniformPolicyHead(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )
@@ -155,7 +155,7 @@ def test_flow_learned_kernel_preserves_tilted_target() -> None:
     num_time_steps = 10
 
     ssm = create_linear_ssm()
-    policy = UniformRecurrentPolicy(
+    policy = UniformPolicyHead(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )
@@ -195,7 +195,7 @@ def test_learned_kernel_maintains_detilting_bookkeeping() -> None:
     num_particles = 256
 
     ssm = create_linear_ssm()
-    policy = UniformRecurrentPolicy(
+    policy = UniformPolicyHead(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )
@@ -283,7 +283,7 @@ def test_learned_random_walk_kernel_preserves_tilted_target() -> None:
     num_time_steps = 10
 
     ssm = create_linear_ssm()
-    policy = UniformRecurrentPolicy(
+    policy = UniformPolicyHead(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )
@@ -536,7 +536,7 @@ def test_pretraining_amortizes_the_posterior() -> None:
     )
     assert losses[-1] < losses[0]
 
-    policy = UniformRecurrentPolicy(
+    policy = UniformPolicyHead(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )

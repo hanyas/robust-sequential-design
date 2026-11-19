@@ -31,8 +31,6 @@ from robayesed.numerics import soft_value as soft_value
 from robayesed.policy import Policy
 from robayesed.policy.pooling import GaussPoolingPolicy
 from robayesed.policy.pooling import UniformPoolingPolicy
-from robayesed.policy.recurrent import GaussRecurrentPolicy
-from robayesed.policy.recurrent import UniformRecurrentPolicy
 from robayesed.proposal.training import train_independent_parameter_proposal
 from robayesed.proposal.training import train_random_walk_parameter_proposal
 from robayesed.types import BeliefDynamics
@@ -69,27 +67,24 @@ def make_optimizer(
     return nnx.Optimizer(model, tx, wrt=nnx.Param)
 
 
-def make_warmup_policy(policy: Policy, design_dim: int) -> UniformPoolingPolicy | UniformRecurrentPolicy:
-    """Uniform warm-start policy matched to the learnable policy's type.
+def make_warmup_policy(policy: Policy, design_dim: int) -> UniformPoolingPolicy:
+    """Uniform warm-start policy matched to the learnable pooled policy.
 
     Args:
         policy: Policy
-            The learnable online policy; its concrete type selects the
-            matching paramless uniform sampler.
+            The learnable online policy; must be a ``GaussPoolingPolicy``.
         design_dim: int
             Design dimensionality; samples are uniform on
             ``[-1, 1]^design_dim`` in normalized action coordinates.
 
     Returns:
-        UniformPoolingPolicy | UniformRecurrentPolicy
+        UniformPoolingPolicy
             A paramless uniform policy usable by ``collect_rollout``.
     """
     low = -jnp.ones(design_dim)
     high = jnp.ones(design_dim)
     if isinstance(policy, GaussPoolingPolicy):
         return UniformPoolingPolicy(low=low, high=high)
-    if isinstance(policy, GaussRecurrentPolicy):
-        return UniformRecurrentPolicy(low=low, high=high)
     raise TypeError(f"no uniform warm-up policy for {type(policy).__name__}.")
 
 

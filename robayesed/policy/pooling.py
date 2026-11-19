@@ -42,7 +42,7 @@ class GaussPoolingPolicy(nnx.Module):
         return self.head.dim
 
     def reset(self, batch_size: int) -> None:
-        """Return ``None`` to match the recurrent-policy carry interface.
+        """Return ``None``; the pooled policy keeps no per-sequence state.
 
         Args:
             batch_size: int
@@ -109,7 +109,7 @@ class GaussPoolingPolicy(nnx.Module):
         Returns:
             tuple[None, Array, Array]
                 ``(None, sampled_design, deterministic_mean_design)``. The
-                first slot mirrors the recurrent-policy carry interface.
+                first slot is the (absent) policy state.
         """
         hidden = self.encode(observations, designs, mask)
         design, mean = self.head.sample(rng_key, hidden)

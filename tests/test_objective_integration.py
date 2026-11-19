@@ -8,9 +8,8 @@ import pytest
 from distrax import Block
 from flax import nnx
 
-from robayesed.arch import RecurrentEncoder
+from robayesed.arch import PoolingEncoder
 from robayesed.bamdp import _rsac_pooling
-from robayesed.bamdp import _rsac_recurrent
 from robayesed.bamdp._smc_core import smc_for_bamdp
 from robayesed.envs import create_linear_bamdp
 from robayesed.envs import create_linear_kalman_bamdp
@@ -18,19 +17,19 @@ from robayesed.envs.priors import GaussianPrior
 from robayesed.inference import create_random_walk_kernel
 from robayesed.inference import make_iso_proposal
 from robayesed.policy import GaussDecoder
-from robayesed.policy import GaussRecurrentPolicy
+from robayesed.policy import GaussPoolingPolicy
 from robayesed.policy import Tanh
 from robayesed.policy import UniformPoolingPolicy
-from robayesed.policy import UniformRecurrentPolicy
+from robayesed.tokenizer import PairTokenizer
 
 
 @pytest.mark.parametrize("objective", ["sibson", "arimoto"])
 @pytest.mark.parametrize("alpha", [0.5, 1.0, 1.65])
 def test_outer_smc_uses_rsac_entropy_inside_utility(alpha, objective):
     env = create_linear_kalman_bamdp().with_objective(objective)
-    policy = GaussRecurrentPolicy(
-        RecurrentEncoder(2, 1, (4,), (4,), rngs=nnx.Rngs(1)),
-        GaussDecoder(4, (4,), 1, rngs=nnx.Rngs(2)),
+    policy = GaussPoolingPolicy(
+        PoolingEncoder(PairTokenizer(2, 1), (4,), 4, rngs=nnx.Rngs(1)),
+        GaussDecoder(7, (4,), 1, rngs=nnx.Rngs(2)),
         Block(Tanh(), ndims=1),
     )
     beta, slew = 0.3, 0.1
@@ -46,7 +45,14 @@ def test_outer_smc_uses_rsac_entropy_inside_utility(alpha, objective):
         num_particles=8,
         ess_threshold=0.0,
     )
-    path_log_probs = policy.pathwise_log_prob(history.particles.observations, history.particles.designs)
+    # No outer resampling (ess_threshold=0), so particle paths keep their indices.
+    observations = history.particles.observations.swapaxes(0, 1)
+    designs = history.particles.designs[1:].swapaxes(0, 1)
+    num_time_steps = designs.shape[1]
+    path_log_probs = sum(
+        policy.log_prob(designs[:, t], observations, designs, jnp.arange(num_time_steps) < t)
+        for t in range(num_time_steps)
+    )
     changes = np.diff(np.asarray(history.particles.designs), axis=0)
     path_utilities = (np.asarray(history.rewards[1:]) - slew * (changes**2).sum(-1)).sum(0) - beta * path_log_probs
     eta = (alpha - 1) / alpha
@@ -60,9 +66,8 @@ def test_outer_smc_uses_rsac_entropy_inside_utility(alpha, objective):
     np.testing.assert_allclose(beliefs.cov[0, 0], prior.cov / power, atol=2e-6)
 
 
-@pytest.mark.parametrize("backend", [_rsac_pooling, _rsac_recurrent])
 @pytest.mark.parametrize("inference", ["kalman", "smc"])
-def test_arimoto_rollout_initialization_and_updates_reach_rsac(backend, inference):
+def test_arimoto_rollout_initialization_and_updates_reach_rsac(inference):
     if inference == "kalman":
         env = create_linear_kalman_bamdp()
     else:
@@ -70,10 +75,9 @@ def test_arimoto_rollout_initialization_and_updates_reach_rsac(backend, inferenc
             create_random_walk_kernel(make_iso_proposal(0.1), num_moves=1), num_particles=32, ess_threshold=1.1
         )
     env = env.with_objective("arimoto")
-    policy_type = UniformPoolingPolicy if backend is _rsac_pooling else UniformRecurrentPolicy
-    policy = policy_type(jnp.array([-1.0]), jnp.array([1.0]))
+    policy = UniformPoolingPolicy(jnp.array([-1.0]), jnp.array([1.0]))
     alpha = 0.6
-    rollout = backend.collect_rollout(
+    rollout = _rsac_pooling.collect_rollout(
         jax.random.PRNGKey(6), policy, env.dynamics, env.reward_fn, alpha=alpha, num_time_steps=2, num_sim_envs=3
     )
     assert jnp.all(jnp.isfinite(rollout.rewards))

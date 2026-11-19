@@ -16,7 +16,7 @@ from robayesed.inference import systematic_resampling
 from robayesed.inference import update_smc_belief
 from robayesed.inference.mala import create_mala_kernel
 from robayesed.inference.types import Kernel
-from robayesed.policy import UniformRecurrentPolicy
+from robayesed.policy import UniformPolicyHead
 from robayesed.types import BeliefInfo
 from robayesed.types import Likelihood
 from robayesed.types import Prior
@@ -27,7 +27,7 @@ def generate_trajectory(
     rng_key: Array,
     prior: Prior,
     likelihood: Likelihood,
-    policy: UniformRecurrentPolicy,
+    policy: UniformPolicyHead,
     init_obs: Array,
     num_time_steps: int,
 ) -> tuple[Array, Array, Array]:
@@ -37,7 +37,7 @@ def generate_trajectory(
     def step(carry, step_key):
         prev_obs, prev_design = carry
         policy_key, obs_key = random.split(step_key)
-        _, design, _ = policy.sample(policy_key, None, prev_obs, prev_design)
+        design = policy.sample(policy_key, prev_obs.shape[:-1])
         next_obs = likelihood.sample(obs_key, theta_true, prev_obs, design)
         return (next_obs, design), (design, next_obs)
 
@@ -150,7 +150,7 @@ if __name__ == "__main__":
     init_obs = likelihood.init(random.PRNGKey(0))
     num_time_steps = 50
 
-    policy = UniformRecurrentPolicy(
+    policy = UniformPolicyHead(
         low=jnp.array([-1.0]),
         high=jnp.array([1.0]),
     )

@@ -13,29 +13,29 @@ from jax.scipy.special import logsumexp
 from robayesed.bamdp import execute_policy
 from robayesed.bamdp import smc_for_bamdp
 from robayesed.envs import create_linear_kalman_bamdp
-from robayesed.policy import GaussRecurrentPolicy
+from robayesed.policy import GaussPoolingPolicy
 from robayesed.policy import MultiHeadGaussDecoder
-from robayesed.policy import RecurrentEncoder
+from robayesed.policy import PairTokenizer
+from robayesed.policy import PoolingEncoder
 from robayesed.policy import Tanh
 
 ALPHA = 1.65
 RISK_PARAM = (ALPHA - 1.0) / ALPHA
 
 
-def _build_policy(env, seed: int = 0) -> GaussRecurrentPolicy:
-    """A small fixed recurrent policy usable by both rollout paths."""
+def _build_policy(env, seed: int = 0) -> GaussPoolingPolicy:
+    """A small fixed pooled-history policy usable by both rollout paths."""
     rngs = nnx.Rngs(seed)
-    cell_dim = (16,)
-    return GaussRecurrentPolicy(
-        encoder=RecurrentEncoder(
-            obs_dim=env.obs_dim,
-            design_dim=env.design_dim,
+    pooling_dim = 16
+    return GaussPoolingPolicy(
+        encoder=PoolingEncoder(
+            PairTokenizer(env.obs_dim, env.design_dim),
             hidden_dim=(32,),
-            cell_dim=cell_dim,
+            pooling_dim=pooling_dim,
             rngs=rngs,
         ),
         decoder=MultiHeadGaussDecoder(
-            input_dim=cell_dim[-1],
+            input_dim=pooling_dim + env.obs_dim + env.design_dim,
             hidden_dim=(32,),
             output_dim=env.design_dim,
             init_log_std=0.0,

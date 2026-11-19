@@ -12,16 +12,13 @@ from flax import nnx
 
 from robayesed.bamdp import _rsac_core
 from robayesed.bamdp import _rsac_pooling
-from robayesed.bamdp import _rsac_recurrent
 from robayesed.bamdp import actor_critic
 from robayesed.bamdp import cosine_entropy_schedule
 from robayesed.bamdp import exponential_entropy_schedule
 from robayesed.bamdp.schedules import entropy_schedule_value
 from robayesed.critic import PoolingCriticEnsemble
-from robayesed.critic import RecurrentCriticEnsemble
 from robayesed.envs import create_linear_kalman_bamdp
 from robayesed.policy import GaussPoolingPolicy
-from robayesed.policy import GaussRecurrentPolicy
 
 
 def test_exponential_schedule_decreases_without_holds_or_a_final_floor():
@@ -122,26 +119,14 @@ def test_legacy_fixed_and_automatic_entropy_initialization():
     assert float(automatic.target) == -2
 
 
-@pytest.mark.parametrize(
-    "backend, policy_type, critic_type",
-    [
-        (_rsac_pooling, GaussPoolingPolicy, PoolingCriticEnsemble),
-        (_rsac_recurrent, GaussRecurrentPolicy, RecurrentCriticEnsemble),
-    ],
-)
 @pytest.mark.parametrize("scheduled", ["constant", "cosine", "exponential"])
-def test_public_dispatch_and_epoch_schedule_reach_compiled_updates(
-    monkeypatch,
-    backend,
-    policy_type,
-    critic_type,
-    scheduled,
-):
+def test_public_dispatch_and_epoch_schedule_reach_compiled_updates(monkeypatch, scheduled):
     # Exercise the actual public dispatch and epoch loops; stub expensive SMC
     # and learning, retaining the real entropy state and a compiled reader.
-    policy = policy_type(encoder=None, decoder=None, bijector=None)
-    critics = critic_type(encoder=None, heads=None, num_heads=2)
-    targets = critic_type(encoder=None, heads=None, num_heads=2)
+    backend = _rsac_pooling
+    policy = GaussPoolingPolicy(encoder=None, decoder=None, bijector=None)
+    critics = PoolingCriticEnsemble(encoder=None, heads=None, num_heads=2)
+    targets = PoolingCriticEnsemble(encoder=None, heads=None, num_heads=2)
     monkeypatch.setattr(backend, "init_policy_state", lambda **kw: SimpleNamespace(module=kw["policy"]))
     monkeypatch.setattr(backend, "init_critic_state", lambda **kw: SimpleNamespace(module=kw["critics"]))
     monkeypatch.setattr(backend, "init_proposal_state", lambda **kw: None)
@@ -152,7 +137,6 @@ def test_public_dispatch_and_epoch_schedule_reach_compiled_updates(
         ready=lambda *a: True,
         insert=lambda *a: None,
         sample_transitions=lambda *a: None,
-        sample_windows=lambda *a: None,
     )
     monkeypatch.setattr(backend, "ReplayBuffer", lambda **kw: buffer)
 

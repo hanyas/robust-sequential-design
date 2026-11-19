@@ -224,13 +224,12 @@ class Rollout(NamedTuple):
 
 
 class Particles(NamedTuple):
-    """Collection of trajectory particles for SMC-based MDP control.
+    """Collection of trajectory particles for SMC-based BA-MDP control.
 
     Attributes:
         carry: list[Array] | None
-            Recurrent policy carry state for each particle (one entry per
-            GRU cell, leading particle axis), or ``None`` for stateless
-            pooling and belief-set policies.
+            Per-particle policy state; always ``None`` for the stateless
+            pooled-history policies.
         observations: Array
             Current observations.
         designs: Array

@@ -186,54 +186,12 @@ def test_log_space_kernels_temper_the_prior_but_not_the_coordinate_jacobian(kind
 
 
 @pytest.mark.parametrize("objective", ["sibson", "arimoto"])
-@pytest.mark.parametrize("use_nominal", [False, True])
-def test_belief_networks_consume_prepared_weights(objective, use_nominal):
-    from distrax import Block
-    from flax import nnx
-
-    from robayesed.arch import MLP
-    from robayesed.arch import SetEncoder
-    from robayesed.critic.belief import create_set_critic_ensemble
-    from robayesed.critic.head import CriticHead
-    from robayesed.policy import GaussDecoder
-    from robayesed.policy import GaussSetPolicy
-    from robayesed.policy import Tanh
-    from robayesed.tokenizer import BeliefTokenizer
-
+def test_nominal_weights_recover_ordinary_likelihood_weights(objective):
     alpha = 0.5
     belief = initialize_smc_belief(jax.random.PRNGKey(0), FinitePrior(), 10, alpha=alpha, objective=objective)
     belief = update_smc_belief(alpha, ScalarGaussianLikelihood(), jnp.array([1.5]), belief, jnp.zeros(1), jnp.ones(1))
-    encoder = SetEncoder(
-        BeliefTokenizer(1, jnp.zeros(1), jnp.ones(1), use_nominal=use_nominal), 4, 1, 1, 3, rngs=nnx.Rngs(1)
-    )
-    policy = GaussSetPolicy(encoder, GaussDecoder(4, (4,), 1, rngs=nnx.Rngs(2)), Block(Tanh(), ndims=1))
-    critic = create_set_critic_ensemble(
-        lambda rngs: nnx.clone(encoder),
-        lambda rngs: CriticHead(MLP(5, (4,), 1, rngs=rngs)),
-        num_heads=2,
-        rngs=nnx.Rngs(3),
-    )
-    kwargs = {}
-    nominal = None
-    if use_nominal:
-        _, nominal = nominal_log_weights_from_alpha(belief, alpha, objective)
-        # The particles were sampled from the ordinary prior, so their nominal
-        # importance weights are proportional to the ordinary likelihood.
-        expected_nominal = jax.nn.softmax(-0.5 * (1.5 - belief.particles[:, 0]) ** 2)
-        np.testing.assert_allclose(nominal, expected_nominal, atol=1e-7)
-        kwargs["nominal_weights"] = nominal
-        for network in (policy, critic):
-            with pytest.raises(ValueError, match="nominal_weights is required"):
-                network.encode(belief, jnp.zeros(1))
-    expected = jnp.concatenate([encoder(belief.particles, belief.weights, nominal), jnp.zeros(1)])
-    for network in (policy, critic):
-        np.testing.assert_allclose(network.encode(belief, jnp.zeros(1), **kwargs), expected, atol=1e-6)
-    assert critic.evaluate(expected, jnp.zeros(1)).shape == (2,)
-
-    key = jax.random.PRNGKey(4)
-    _, design, log_prob, mean = policy.sample_and_log_prob(key, belief, jnp.zeros(1), **kwargs)
-    np.testing.assert_allclose(policy.log_prob(design, belief, jnp.zeros(1), **kwargs), log_prob, atol=2e-6)
-    np.testing.assert_allclose(policy.mean(belief, jnp.zeros(1), **kwargs), mean, atol=1e-6)
-    _, sampled, sampled_mean = policy.sample(key, belief, jnp.zeros(1), **kwargs)
-    np.testing.assert_allclose(sampled, design, atol=1e-6)
-    np.testing.assert_allclose(sampled_mean, mean, atol=1e-6)
+    _, nominal = nominal_log_weights_from_alpha(belief, alpha, objective)
+    # The particles were sampled from the ordinary prior, so their nominal
+    # importance weights are proportional to the ordinary likelihood.
+    expected_nominal = jax.nn.softmax(-0.5 * (1.5 - belief.particles[:, 0]) ** 2)
+    np.testing.assert_allclose(nominal, expected_nominal, atol=1e-7)

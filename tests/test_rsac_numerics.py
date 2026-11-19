@@ -11,7 +11,6 @@ import pytest
 
 from robayesed.bamdp import _rsac_core as bamdp_core
 from robayesed.bamdp import _rsac_pooling
-from robayesed.bamdp import _rsac_recurrent
 
 CORES = (bamdp_core,)
 ETA = -2.03
@@ -91,26 +90,20 @@ def test_exponential_objectives_reduce_to_risk_neutral_losses(core) -> None:
     assert jnp.allclose(mean, jnp.mean(expected_values))
 
 
-@pytest.mark.parametrize("backend", [_rsac_pooling, _rsac_recurrent])
 @pytest.mark.parametrize("risk_param", [0.0, -0.25])
 @pytest.mark.parametrize("discount", [0.0, 1.0])
-def test_terminal_targets_ignore_nonfinite_bootstrap_values(backend, risk_param, discount) -> None:
-    shape = (2,) if backend is _rsac_pooling else (2, 2)
+def test_terminal_targets_ignore_nonfinite_bootstrap_values(risk_param, discount) -> None:
+    shape = (2,)
     hidden = jnp.zeros((*shape, 1))
 
     def sample_and_log_prob(*, seed, sample_shape):
         return jnp.zeros((*sample_shape, *shape, 2)), jnp.zeros((*sample_shape, *shape))
 
     head = SimpleNamespace(dist=lambda x: (SimpleNamespace(sample_and_log_prob=sample_and_log_prob), None))
-    policy = SimpleNamespace(
-        encode=lambda **kwargs: hidden,
-        encode_pathwise=lambda *args: jnp.zeros((3, 2, 1)),
-        head=head,
-    )
+    policy = SimpleNamespace(encode=lambda **kwargs: hidden, head=head)
     next_values = jnp.broadcast_to(jnp.array([jnp.nan, 2.0]), shape)
     targets = SimpleNamespace(
         encode=lambda **kwargs: hidden,
-        encode_pathwise=lambda *args: jnp.zeros((3, 2, 1)),
         evaluate_batched=lambda *args: jnp.broadcast_to(next_values, (2, 2, *shape)),
     )
     batch = SimpleNamespace(
@@ -120,7 +113,7 @@ def test_terminal_targets_ignore_nonfinite_bootstrap_values(backend, risk_param,
         reward=jnp.ones(shape),
         continuation=jnp.broadcast_to(jnp.array([0.0, 1.0]), shape),
     )
-    result = backend.bellman_targets(
+    result = _rsac_pooling.bellman_targets(
         jax.random.PRNGKey(0),
         policy,
         targets,
@@ -163,7 +156,7 @@ def test_near_zero_transformed_mse_matches_double_precision(core, eta):
 
 @pytest.mark.parametrize("core", CORES)
 @pytest.mark.parametrize("eta", [0.0, -0.25])
-def test_nonfinite_burn_in_values_have_zero_loss_gradient(core, eta):
+def test_nonfinite_masked_values_have_zero_loss_gradient(core, eta):
     predictions = jnp.array([1.0, jnp.nan, jnp.inf])
     targets = jnp.array([0.0, jnp.nan, -jnp.inf])
     mask = jnp.array([1.0, 0.0, 0.0])

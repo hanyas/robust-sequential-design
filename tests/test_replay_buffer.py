@@ -28,58 +28,6 @@ def _coded_rollout(num_episodes: int, num_time_steps: int, offset: int = 0) -> R
     )
 
 
-def test_window_sampling_matches_episode_semantics() -> None:
-    """Full-episode windows carry zero-prepended designs, terminal continuation, all-ones loss mask."""
-    num_episodes, num_time_steps, batch_size = 5, 6, 64
-    buffer = ReplayBuffer(obs_dim=1, design_dim=1, capacity=8, num_time_steps=num_time_steps)
-    state = buffer.insert(buffer.init(), _coded_rollout(num_episodes, num_time_steps))
-    assert bool(buffer.ready(state, num_episodes))
-
-    batch = buffer.sample_windows(state, random.PRNGKey(0), batch_size)
-    assert batch.observations.shape == (num_time_steps + 1, batch_size, 1)
-    assert batch.designs.shape == (num_time_steps + 1, batch_size, 1)
-    assert batch.reward.shape == (num_time_steps, batch_size)
-
-    episode = jnp.floor(batch.observations[0, :, 0] / 1000.0)
-    assert jnp.all(batch.designs[0] == 0.0)
-    assert jnp.all(batch.design == batch.designs[1:])
-    for t in range(num_time_steps):
-        assert jnp.allclose(batch.observations[t + 1, :, 0], 1000.0 * episode + t + 1)
-        assert jnp.allclose(batch.design[t, :, 0], 1000.0 * episode + t + 0.25)
-        assert jnp.allclose(batch.reward[t], 1000.0 * episode + t + 0.5)
-    assert jnp.all(batch.continuation[:-1] == 1.0)
-    assert jnp.all(batch.continuation[-1] == 0.0)
-    assert jnp.all(batch.loss_mask == 1.0)
-
-
-def test_window_sampling_burn_in_geometry() -> None:
-    """Windowed sampling masks the burn-in prefix and stays inside the episode."""
-    num_episodes, num_time_steps, batch_size = 4, 8, 128
-    window_length, burn_in_length = 3, 2
-    buffer = ReplayBuffer(
-        obs_dim=1,
-        design_dim=1,
-        capacity=8,
-        num_time_steps=num_time_steps,
-        window_length=window_length,
-        burn_in_length=burn_in_length,
-    )
-    state = buffer.insert(buffer.init(), _coded_rollout(num_episodes, num_time_steps))
-
-    batch = buffer.sample_windows(state, random.PRNGKey(1), batch_size)
-    total = window_length + burn_in_length
-    assert batch.observations.shape == (total + 1, batch_size, 1)
-    assert jnp.all(batch.loss_mask[:burn_in_length] == 0.0)
-    assert jnp.all(batch.loss_mask[burn_in_length:] == 1.0)
-
-    episode = jnp.floor(batch.reward[0] / 1000.0)
-    start = batch.reward[0] - 1000.0 * episode - 0.5
-    assert jnp.all(start >= 0) and jnp.all(start + total <= num_time_steps)
-    # continuation flags exactly the windows whose last transition is terminal.
-    assert jnp.all(batch.continuation[:-1] == 1.0)
-    assert jnp.allclose(batch.continuation[-1], (start + total < num_time_steps).astype(jnp.float32))
-
-
 def test_step_sampling_matches_hand_indexed_values() -> None:
     """Step rows gather the design/reward/continuation the stored-mask path recovered."""
     num_episodes, num_time_steps, batch_size = 5, 6, 256

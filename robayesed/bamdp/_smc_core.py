@@ -11,13 +11,10 @@ from flax import nnx
 from jax import Array
 from jax import random
 
-from robayesed.inference.tilting import nominal_log_weights_from_alpha
 from robayesed.inference.weights import effective_sample_size
 from robayesed.inference.weights import normalize_log_weights
 from robayesed.inference.weights import systematic_resampling
-from robayesed.policy.belief import GaussSetPolicy
 from robayesed.policy.pooling import GaussPoolingPolicy
-from robayesed.policy.types import RecurrentPolicy
 from robayesed.types import BAMDPReward
 from robayesed.types import BeliefDynamics
 from robayesed.types import BeliefInfo
@@ -86,7 +83,7 @@ def smc_step(
     belief: BeliefT,
     cache: Cache,
     alpha: float,
-    policy: RecurrentPolicy | GaussPoolingPolicy | GaussSetPolicy,
+    policy: GaussPoolingPolicy,
     dynamics: BeliefDynamics[BeliefT],
     reward_fn: BAMDPReward[BeliefT],
     slew_rate: float,
@@ -111,8 +108,8 @@ def smc_step(
             Robustness parameter in (0, 1). The per-step log-potential is
             ``risk_param * (g_t^alpha - slew_rate * slew)`` with
             ``risk_param = (alpha - 1) / alpha``.
-        policy: GaussRecurrentPolicy | GaussPoolingPolicy | GaussSetPolicy
-            Recurrent design policy.
+        policy: GaussPoolingPolicy
+            Pooled-history design policy.
         dynamics: BeliefDynamics
             Belief-conditioned transition; ``dynamics.sample`` advances the
             state and ``dynamics.update_belief`` performs the IBIS step.
@@ -161,38 +158,13 @@ def smc_step(
     )
 
     rng_key, sub_key = random.split(rng_key)
-    if isinstance(policy, GaussSetPolicy):
-        if not isinstance(belief, SMCBelief):
-            raise TypeError("GaussSetPolicy requires particle-based beliefs")
-        nominal_weights = None
-        # Belief tokenizers use a second weight channel for the nominal posterior.
-        if policy.encoder.tokenizer.num_weights > 1:
-            _, nominal_weights = nominal_log_weights_from_alpha(
-                belief, alpha, objective=getattr(dynamics, "objective", "sibson")
-            )
-        next_carry, design_sample, log_probs, design_mean = policy.sample_and_log_prob(
-            rng_key=sub_key,
-            belief=belief,
-            observation=particles.observations,
-            nominal_weights=nominal_weights,
-        )
-    elif isinstance(policy, GaussPoolingPolicy):
-        mask = (jnp.arange(cache.designs.shape[-2]) < (time_index - 1)).astype(cache.designs.dtype)
-        next_carry, design_sample, log_probs, design_mean = policy.sample_and_log_prob(
-            rng_key=sub_key,
-            observations=cache.observations,
-            designs=cache.designs,
-            mask=mask,
-        )
-    else:
-        if particles.carry is None:
-            raise TypeError("recurrent policy particles must carry recurrent state")
-        next_carry, design_sample, log_probs, design_mean = policy.sample_and_log_prob(
-            rng_key=sub_key,
-            carry=particles.carry,
-            observation=particles.observations,
-            design=particles.designs,
-        )
+    mask = (jnp.arange(cache.designs.shape[-2]) < (time_index - 1)).astype(cache.designs.dtype)
+    next_carry, design_sample, log_probs, design_mean = policy.sample_and_log_prob(
+        rng_key=sub_key,
+        observations=cache.observations,
+        designs=cache.designs,
+        mask=mask,
+    )
     designs = jax.lax.select(stochastic, design_sample, design_mean)
     log_probs = jax.lax.select(stochastic, log_probs, jnp.zeros_like(log_probs))
 
@@ -256,7 +228,7 @@ def smc_step(
 )
 def smc_for_bamdp(
     rng_key: Array,
-    policy: RecurrentPolicy | GaussPoolingPolicy | GaussSetPolicy,
+    policy: GaussPoolingPolicy,
     dynamics: BeliefDynamics[BeliefT],
     reward_fn: BAMDPReward[BeliefT],
     *,
@@ -274,8 +246,8 @@ def smc_for_bamdp(
     Args:
         rng_key: Array
             Random key.
-        policy: GaussRecurrentPolicy | GaussPoolingPolicy | GaussSetPolicy
-            Recurrent design policy (frozen during the sweep).
+        policy: GaussPoolingPolicy
+            Pooled-history design policy (frozen during the sweep).
         dynamics: BeliefDynamics
             Belief-conditioned transition object (``sample`` /
             ``init_belief`` / ``update_belief``).

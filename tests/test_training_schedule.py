@@ -10,13 +10,10 @@ import numpy as np
 import pytest
 
 from robayesed.bamdp import _rsac_pooling
-from robayesed.bamdp import _rsac_recurrent
 from robayesed.bamdp import actor_critic
 from robayesed.bamdp.schedules import validate_update_schedule
 from robayesed.critic import PoolingCriticEnsemble
-from robayesed.critic import RecurrentCriticEnsemble
 from robayesed.policy import GaussPoolingPolicy
-from robayesed.policy import GaussRecurrentPolicy
 from robayesed.types import BeliefDynamics
 
 
@@ -29,7 +26,6 @@ class UpdateTiming(TypedDict, total=False):
     "backend, policy_type, critic_type",
     [
         (_rsac_pooling, GaussPoolingPolicy, PoolingCriticEnsemble),
-        (_rsac_recurrent, GaussRecurrentPolicy, RecurrentCriticEnsemble),
     ],
 )
 @pytest.mark.parametrize("delayed", [False, True])
@@ -49,7 +45,6 @@ def test_default_updates_and_optional_delays_keep_entropy_decay_running(
         ready=lambda *args: True,
         insert=lambda *args: None,
         sample_transitions=lambda *args: None,
-        sample_windows=lambda *args: None,
     )
     monkeypatch.setattr(backend, "ReplayBuffer", lambda **kw: buffer)
     flags, entropy_targets, reports = [], [], []
