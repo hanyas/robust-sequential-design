@@ -21,7 +21,6 @@ from robayesed.envs.models.location import create_location_ssm
 from robayesed.envs.priors import GaussianMixturePrior
 from robayesed.envs.priors import GaussianPrior
 from robayesed.envs.priors import LogNormalPrior
-from robayesed.envs.rewards import robust_info_gain_reward
 from robayesed.envs.types import BAMDP
 from robayesed.envs.types import SSM
 from robayesed.inference.ibis import initialize_smc_belief
@@ -133,7 +132,6 @@ __all__ = [
     "prepend_tree",
     "pretrain_parameter_proposal",
     "resample_smc_belief",
-    "robust_info_gain_reward",
     "train_independent_parameter_proposal",
     "train_random_walk_parameter_proposal",
     "update_kalman_belief",

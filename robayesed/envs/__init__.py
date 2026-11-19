@@ -27,9 +27,6 @@ from robayesed.envs.priors import GaussianPrior
 from robayesed.envs.priors import LogNormalPrior
 from robayesed.envs.rewards import expected_info_gain_increment
 from robayesed.envs.rewards import kalman_expected_info_gain_increment
-from robayesed.envs.rewards import kalman_expected_info_gain_reward
-from robayesed.envs.rewards import kalman_robust_info_gain_reward
-from robayesed.envs.rewards import robust_info_gain_reward
 from robayesed.envs.types import BAMDP
 from robayesed.envs.types import SSM
 from robayesed.envs.types import Normalizer
@@ -72,8 +69,5 @@ __all__ = [
     "create_location_bamdp",
     "create_location_ssm",
     "expected_info_gain_increment",
-    "kalman_robust_info_gain_reward",
     "kalman_expected_info_gain_increment",
-    "kalman_expected_info_gain_reward",
-    "robust_info_gain_reward",
 ]

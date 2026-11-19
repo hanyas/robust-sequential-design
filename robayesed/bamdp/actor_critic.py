@@ -10,7 +10,6 @@ from robayesed.bamdp import _rsac_pooling
 from robayesed.bamdp.schedules import EntropySchedule
 from robayesed.critic.pooling import PoolingCriticEnsemble
 from robayesed.policy.pooling import GaussPoolingPolicy
-from robayesed.types import BAMDPReward
 from robayesed.types import BeliefDynamics
 
 
@@ -20,7 +19,6 @@ def actor_critic(
     critics: PoolingCriticEnsemble,
     targets: PoolingCriticEnsemble,
     dynamics: BeliefDynamics,
-    reward_fn: BAMDPReward,
     *,
     alpha: float,
     discount: float = 0.99,
@@ -60,8 +58,6 @@ def actor_critic(
             ``nnx.clone(critics)``).
         dynamics: BeliefDynamics
             Belief-conditioned transition.
-        reward_fn: BAMDPReward
-            Per-step reward.
         alpha: float
             Information-objective robustness parameter. Internally converted to
             ``risk_param = (alpha - 1) / alpha``.
@@ -133,7 +129,6 @@ def actor_critic(
         critics=critics,
         targets=targets,
         dynamics=dynamics,
-        reward_fn=reward_fn,
         alpha=alpha,
         discount=discount,
         slew_rate=slew_rate,
@@ -164,7 +159,6 @@ def execute_policy(
     rng_key: Array,
     policy: GaussPoolingPolicy,
     dynamics: BeliefDynamics,
-    reward_fn: BAMDPReward,
     *,
     alpha: float,
     slew_rate: float = 0.0,
@@ -181,8 +175,6 @@ def execute_policy(
             Policy used to sample designs.
         dynamics: BeliefDynamics
             Belief-conditioned transition.
-        reward_fn: BAMDPReward
-            Per-step reward.
         alpha: float
             Information-objective robustness parameter.
         slew_rate: float
@@ -206,7 +198,6 @@ def execute_policy(
         rng_key=rng_key,
         policy=policy,
         dynamics=dynamics,
-        reward_fn=reward_fn,
         alpha=alpha,
         slew_rate=slew_rate,
         num_time_steps=num_time_steps,

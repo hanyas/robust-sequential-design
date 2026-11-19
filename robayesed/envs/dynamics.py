@@ -12,6 +12,8 @@ import jax.numpy as jnp
 from jax import Array
 from jax import random
 
+from robayesed.envs.rewards import kalman_robust_info_gain_increment
+from robayesed.envs.rewards import robust_info_gain_increment
 from robayesed.inference.ibis import initialize_smc_belief
 from robayesed.inference.ibis import resample_smc_belief
 from robayesed.inference.ibis import update_smc_belief
@@ -189,6 +191,50 @@ class SMCBeliefDynamics(NamedTuple):
             next_observation, belief.particles, observation, design
         )
         return jax.nn.logsumexp(nominal_log_weights + log_liks)
+
+    def reward(
+        self,
+        alpha: float,
+        next_observation: Array,
+        belief: SMCBelief,
+        observation: Array,
+        design: Array,
+    ) -> Array:
+        """Particle estimate of the robust one-step information gain under ``objective``.
+
+        Args:
+            alpha: float
+                Robustness parameter of the tilted beliefs.
+            next_observation: Array
+                Next observations, shape (N, obs_dim).
+            belief: SMCBelief
+                Alpha-tilted beliefs before the update, batched over the leading axis.
+            observation: Array
+                Current observations, shape (N, obs_dim).
+            design: Array
+                Designs, shape (N, design_dim).
+
+        Returns:
+            Array
+                Log information increments, shape (N,).
+        """
+        return self._reward_vmapped(alpha, next_observation, belief, observation, design)
+
+    @partial(jax.vmap, in_axes=(None, None, 0, 0, 0, 0))
+    def _reward_vmapped(
+        self,
+        alpha: float,
+        next_observation: Array,
+        belief: SMCBelief,
+        observation: Array,
+        design: Array,
+    ) -> Array:
+        """Robust log increment for one belief from its per-particle likelihoods."""
+        log_liks = jax.vmap(self.likelihood.log_prob, in_axes=(None, 0, None, None))(
+            next_observation, belief.particles, observation, design
+        )
+        log_increment, _ = robust_info_gain_increment(alpha, belief, log_liks, objective=self.objective)
+        return log_increment
 
     def init_belief(self, rng_key: Array, alpha: float = 1.0) -> SMCBelief:
         """Sample the initial particle belief from the prior.
@@ -506,6 +552,55 @@ class KalmanBeliefDynamics(NamedTuple):
         pred_cov = R + H @ nominal.cov @ H.T
         dist = distrax.MultivariateNormalFullCovariance(loc=pred_mean, covariance_matrix=pred_cov)
         return dist.log_prob(next_observation)
+
+    def reward(
+        self,
+        alpha: float,
+        next_observation: Array,
+        belief: KalmanBelief,
+        observation: Array,
+        design: Array,
+    ) -> Array:
+        """Closed-form robust one-step information gain under ``objective``.
+
+        Args:
+            alpha: float
+                Robustness parameter of the tilted beliefs.
+            next_observation: Array
+                Next observations, shape (N, obs_dim).
+            belief: KalmanBelief
+                Alpha-tilted beliefs before the update, batched over the leading axis.
+            observation: Array
+                Current observations, shape (N, obs_dim).
+            design: Array
+                Designs, shape (N, design_dim).
+
+        Returns:
+            Array
+                Information increments, shape (N,).
+        """
+        return self._reward_vmapped(alpha, next_observation, belief, observation, design)
+
+    @partial(jax.vmap, in_axes=(None, None, 0, 0, 0, 0))
+    def _reward_vmapped(
+        self,
+        alpha: float,
+        next_observation: Array,
+        belief: KalmanBelief,
+        observation: Array,
+        design: Array,
+    ) -> Array:
+        """Closed-form robust increment for one belief."""
+        return kalman_robust_info_gain_increment(
+            alpha=alpha,
+            likelihood=self.likelihood,
+            prior=self.prior,
+            belief=belief,
+            next_observation=next_observation,
+            observation=observation,
+            design=design,
+            objective=self.objective,
+        )
 
 
 jax.tree_util.register_pytree_node(KalmanBeliefDynamics, _kalman_flatten, _kalman_unflatten)

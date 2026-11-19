@@ -12,7 +12,7 @@ from jax import Array
 from jax.typing import ArrayLike
 
 from robayesed.objectives import Objective
-from robayesed.types import BAMDPReward
+from robayesed.objectives import validate_objective
 from robayesed.types import BeliefDynamics
 from robayesed.types import BeliefT
 from robayesed.types import Likelihood
@@ -90,25 +90,20 @@ class SSM(NamedTuple, Generic[LikelihoodT, PriorT]):
 
 
 class BAMDP(NamedTuple, Generic[BeliefT]):
-    """Belief-augmented MDP: belief-conditioned dynamics + robust reward.
+    """Belief-augmented MDP: belief-conditioned dynamics, whose ``reward`` gives the robust information gain.
 
     Attributes:
         dynamics: BeliefDynamics[BeliefT]
-            Belief-conditioned transition and belief update.
-        reward_fn: BAMDPReward[BeliefT]
-            Batched ``reward_fn(alpha, next_observation, belief, observation, design)``.
+            Belief-conditioned transition, belief update and reward under one objective.
         normalizer: Normalizer | None
             Observation normalizer applied by policy tokenizers; ``None`` disables rescaling.
     """
 
     dynamics: BeliefDynamics[BeliefT]
-    reward_fn: BAMDPReward[BeliefT]
     normalizer: Normalizer | None = None
 
     def with_objective(self, objective: Objective) -> BAMDP[BeliefT]:
-        """Select Sibson or Arimoto jointly for inference and information rewards.
-
-        Replaces ``reward_fn`` with the matching robust information-gain reward.
+        """Select Sibson or Arimoto for both inference and the information reward.
 
         Args:
             objective: Objective
@@ -116,11 +111,9 @@ class BAMDP(NamedTuple, Generic[BeliefT]):
 
         Returns:
             BAMDP[BeliefT]
-                Same dynamics and normalizer with the objective applied to inference and reward.
+                Same model and normalizer with the objective applied.
         """
-        from robayesed.envs.factories import _assemble_information_bamdp
-
-        return _assemble_information_bamdp(self.dynamics, self.normalizer, objective=objective)
+        return self._replace(dynamics=self.dynamics._replace(objective=validate_objective(objective)))
 
     @property
     def obs_dim(self) -> int:

@@ -111,7 +111,6 @@ def test_alpha_one_training_matches_for_ten_epochs(monkeypatch):
             nnx.clone(initial_critics),
             nnx.clone(initial_critics),
             selected.dynamics,
-            selected.reward_fn,
             alpha=1.0,
             discount=0.99,
             slew_rate=0.01,

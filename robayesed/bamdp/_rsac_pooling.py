@@ -32,7 +32,6 @@ from robayesed.numerics import exponential_mse
 from robayesed.numerics import soft_value
 from robayesed.policy.pooling import GaussPoolingPolicy
 from robayesed.policy.pooling import UniformPoolingPolicy
-from robayesed.types import BAMDPReward
 from robayesed.types import BeliefDynamics
 from robayesed.types import Cache
 from robayesed.types import Rollout
@@ -59,7 +58,6 @@ def step_mask(time_index: Array, num_time_steps: int) -> Array:
 @partial(
     nnx.jit,
     static_argnames=(
-        "reward_fn",
         "num_time_steps",
         "num_sim_envs",
         "stochastic",
@@ -69,7 +67,6 @@ def collect_rollout(
     rng_key: Array,
     policy: GaussPoolingPolicy | UniformPoolingPolicy,
     dynamics: BeliefDynamics,
-    reward_fn: BAMDPReward,
     *,
     alpha: float,
     slew_rate: float = 0.0,
@@ -86,11 +83,8 @@ def collect_rollout(
             Pooled-history policy sampling one design per step.
         dynamics: BeliefDynamics
             Belief-conditioned transition.
-        reward_fn: BAMDPReward
-            Per-step reward.
         alpha: float
-            Information-objective robustness parameter threaded into ``dynamics`` and
-            ``reward_fn``.
+            Information-objective robustness parameter threaded into ``dynamics``.
         slew_rate: float
             Penalty on squared changes between consecutive designs. The
             initial previous design is zero.
@@ -134,7 +128,7 @@ def collect_rollout(
             observation=observation,
             design=design,
         )
-        reward = reward_fn(alpha, next_observation, belief, observation, design)
+        reward = dynamics.reward(alpha, next_observation, belief, observation, design)
         reward -= slew_rate * jnp.sum(jnp.square(design - previous_design), axis=-1)
 
         cache = cache._replace(
@@ -183,7 +177,6 @@ def execute_policy(
     rng_key: Array,
     policy: GaussPoolingPolicy,
     dynamics: BeliefDynamics,
-    reward_fn: BAMDPReward,
     *,
     alpha: float,
     slew_rate: float = 0.0,
@@ -200,8 +193,6 @@ def execute_policy(
             Pooled-history Gaussian policy sampling one design per step.
         dynamics: BeliefDynamics
             Belief-conditioned transition.
-        reward_fn: BAMDPReward
-            Per-step reward.
         alpha: float
             Information-objective robustness parameter.
         slew_rate: float
@@ -225,7 +216,6 @@ def execute_policy(
         rng_key=rng_key,
         policy=policy,
         dynamics=dynamics,
-        reward_fn=reward_fn,
         alpha=alpha,
         slew_rate=slew_rate,
         num_time_steps=num_time_steps,
@@ -509,7 +499,6 @@ def train_actor_critic(
     critics: PoolingCriticEnsemble,
     targets: PoolingCriticEnsemble,
     dynamics: BeliefDynamics,
-    reward_fn: BAMDPReward,
     *,
     alpha: float,
     discount: float = 0.99,
@@ -585,7 +574,6 @@ def train_actor_critic(
             rng_key=key,
             policy=rollout_policy,
             dynamics=dynamics,
-            reward_fn=reward_fn,
             alpha=alpha,
             slew_rate=slew_rate,
             num_time_steps=num_time_steps,
