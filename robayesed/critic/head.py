@@ -1,10 +1,10 @@
-"""The shared ensemble Q-head consumed by all three critic variants."""
+"""Scalar Q-head shared by the critic ensemble."""
 
 from __future__ import annotations
 
+import jax.numpy as jnp
 from flax import nnx
 from jax import Array
-import jax.numpy as jnp
 
 from robayesed.arch import MLP
 

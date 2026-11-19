@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol, runtime_checkable
+from typing import Any
+from typing import Protocol
+from typing import runtime_checkable
 
 from jax import Array
 
+from robayesed.objectives import Objective
 from robayesed.types import Likelihood
 from robayesed.types import Prior
 from robayesed.types import SMCBelief
@@ -27,7 +30,11 @@ class Kernel(Protocol):
         observations: Array,
         designs: Array,
         time_index: int,
-    ) -> tuple[SMCBelief, Array]: ...
+        *,
+        objective: Objective = "sibson",
+    ) -> tuple[SMCBelief, Array]:
+        """Move the particles under the alpha-tilted target and return the mean acceptance rate."""
+        ...
 
 
 @runtime_checkable
@@ -35,4 +42,6 @@ class TrainableKernel(Kernel, Protocol):
     """A move kernel with trainable parameters fitted from filter output."""
 
     @property
-    def module(self) -> Any: ...
+    def module(self) -> Any:
+        """Live trainable module behind the kernel."""
+        ...

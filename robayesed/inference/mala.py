@@ -1,13 +1,17 @@
+"""Metropolis-adjusted Langevin (MALA) rejuvenation kernel."""
+
 from __future__ import annotations
 
 import jax
+import jax.numpy as jnp
 from jax import Array
 from jax import random
-import jax.numpy as jnp
 
 from robayesed.inference.statistics import gaussian_log_prob
 from robayesed.inference.tilting import log_alpha_target
 from robayesed.inference.types import Kernel
+from robayesed.objectives import Objective
+from robayesed.objectives import tilted_log_density
 from robayesed.types import Likelihood
 from robayesed.types import Prior
 from robayesed.types import SMCBelief
@@ -19,6 +23,14 @@ class MALAKernel:
     name = "mala"
 
     def __init__(self, step_size: float, num_moves: int):
+        """Store the Langevin step size and the move count.
+
+        Args:
+            step_size: float
+                Langevin step size.
+            num_moves: int
+                MH moves per rejuvenation call.
+        """
         self.step_size = float(step_size)
         self.num_moves = int(num_moves)
 
@@ -32,7 +44,35 @@ class MALAKernel:
         observations: Array,
         designs: Array,
         time_index: int,
+        *,
+        objective: Objective = "sibson",
     ) -> tuple[SMCBelief, Array]:
+        """Run ``num_moves`` MALA moves against the alpha-tilted target.
+
+        Args:
+            rng_key: Array
+                Random key.
+            alpha: float
+                Robustness parameter.
+            prior: Prior
+                Prior distribution over theta.
+            likelihood: Likelihood
+                Observation model.
+            belief: SMCBelief
+                Belief whose particles are moved; its weights are kept.
+            observations: Array
+                Observation trajectory, shape (T + 1, obs_dim).
+            designs: Array
+                Design trajectory, shape (T, design_dim).
+            time_index: int
+                Number of completed transitions included in the target.
+            objective: Objective
+                Sibson tempers only the likelihood; Arimoto tempers prior and likelihood.
+
+        Returns:
+            tuple[SMCBelief, Array]
+                Moved belief and the mean per-move acceptance rate.
+        """
         step_size = self.step_size
         num_moves = self.num_moves
         num_particles = belief.particles.shape[0]
@@ -46,6 +86,7 @@ class MALAKernel:
                 observations=observations,
                 designs=designs,
                 time_index=time_index,
+                objective=objective,
             )
             return log_target
 
@@ -68,10 +109,11 @@ class MALAKernel:
                     observations=observations,
                     designs=designs,
                     time_index=time_index,
+                    objective=objective,
                 )
             )(proposals)
 
-            current_log_target = log_prior + alpha * cumulative_loglik
+            current_log_target = tilted_log_density(log_prior, cumulative_loglik, alpha, objective)
             grad_proposal = jax.vmap(grad_target)(proposals)
             reverse_drift = proposals + 0.5 * (step_size**2) * grad_proposal
 
@@ -129,10 +171,12 @@ def create_mala_kernel(
 
 
 def _mala_flatten(kernel: MALAKernel):
+    """Flatten the kernel into no children and its static configuration."""
     return (), (kernel.step_size, kernel.num_moves)
 
 
 def _mala_unflatten(aux, children):
+    """Rebuild the kernel from its static configuration."""
     step_size, num_moves = aux
     return MALAKernel(step_size=step_size, num_moves=num_moves)
 

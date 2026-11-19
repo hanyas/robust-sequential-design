@@ -2,46 +2,58 @@
 
 from __future__ import annotations
 
+from typing import Generic
 from typing import NamedTuple
+from typing import TypeVar
 
+import jax.numpy as jnp
 from flax import nnx
 from jax import Array
-import jax.numpy as jnp
 
 from robayesed.critic import Critic
-from robayesed.inference import TrainableKernel
+from robayesed.inference.types import TrainableKernel
 from robayesed.policy import Policy
+
+PolicyT = TypeVar("PolicyT", bound=Policy)
+CriticT = TypeVar("CriticT", bound=Critic)
 
 
 class EntropyMult(nnx.Module):
     """Learnable scalar SAC entropy multiplier, log-parameterised."""
 
-    def __init__(self, init_value: float = 1.0):
+    def __init__(self, init_value: float | Array = 1.0):
+        """Store the log of the initial multiplier.
+
+        Args:
+            init_value: float | Array
+                Positive initial multiplier.
+        """
         self.log_value = nnx.Param(jnp.asarray(jnp.log(init_value), dtype=jnp.float32))
 
     @property
     def value(self) -> Array:
-        return jnp.exp(self.log_value.value)
+        """Current multiplier, the exponential of ``log_value``."""
+        return jnp.exp(self.log_value[...])
 
 
-class PolicyState(NamedTuple):
+class PolicyState(NamedTuple, Generic[PolicyT]):
     """Policy learner state.
 
-    Fields:
+    Attributes:
         module: Policy
             Online policy, mutated in place.
         optimizer: nnx.Optimizer
             Adam optimizer over the policy's Params.
     """
 
-    module: Policy
+    module: PolicyT
     optimizer: nnx.Optimizer
 
 
-class CriticState(NamedTuple):
+class CriticState(NamedTuple, Generic[CriticT]):
     """Critic learner state.
 
-    Fields:
+    Attributes:
         module: Critic
             Online critic ensemble, mutated in place.
         target: Critic
@@ -52,8 +64,8 @@ class CriticState(NamedTuple):
             The target ensemble's soft-update step.
     """
 
-    module: Critic
-    target: Critic
+    module: CriticT
+    target: CriticT
     optimizer: nnx.Optimizer
     polyak_step: float
 
@@ -61,11 +73,11 @@ class CriticState(NamedTuple):
 class EntropyState(NamedTuple):
     """Entropy-multiplier learner state (SAC v2 dual).
 
-    Fields:
+    Attributes:
         module: EntropyMult
             Log-parameterised multiplier, mutated in place.
         optimizer: nnx.Optimizer | None
-            Dual optimizer; ``None`` keeps the multiplier fixed.
+            Dual optimizer; ``None`` uses a fixed or scheduled multiplier.
         target: Array
             Target design log-probability (scalar), decayed per epoch.
     """
@@ -78,7 +90,7 @@ class EntropyState(NamedTuple):
 class ProposalState(NamedTuple):
     """Trainable belief-kernel proposal learner state.
 
-    Fields:
+    Attributes:
         kernel: TrainableKernel
             The trainable belief kernel; its ``module`` (the learned
             proposal) is fitted in place, and its concrete type selects

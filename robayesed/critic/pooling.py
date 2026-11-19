@@ -4,16 +4,16 @@ from __future__ import annotations
 
 from typing import Callable
 
+import jax.numpy as jnp
 from flax import nnx
 from jax import Array
-import jax.numpy as jnp
 
 from robayesed.arch import PoolingEncoder
 from robayesed.critic.head import CriticHead
 
 
 class PoolingCriticEnsemble(nnx.Module):
-    """Shared ``PoolingEncoder`` with an ensemble-axis ``CriticHead``."""
+    """Shared history encoder with an ensemble-axis ``CriticHead``."""
 
     def __init__(self, encoder: PoolingEncoder, heads: CriticHead, num_heads: int):
         """Store the shared encoder and the ensemble-axis head.
@@ -97,14 +97,13 @@ class PoolingCriticEnsemble(nnx.Module):
         Args:
             hidden: Array
                 Shared hidden states from ``encode``, shape
-                ``(T, N, pooling_dim + obs_dim + design_dim)``.
+                ``(..., pooling_dim + obs_dim + design_dim)``.
             designs: Array
-                Designs with a leading batch axis B, shape
-                (M, T, N, design_dim).
+                Designs with a leading sample axis, shape ``(M, ..., design_dim)``.
 
         Returns:
             Array
-                Per-head Q-values, shape (num_heads, M, T, N).
+                Per-head Q-values, shape ``(num_heads, M, ...)``.
         """
         batch_size = designs.shape[0]
         hidden_b = jnp.broadcast_to(hidden[None, ...], (batch_size,) + hidden.shape)

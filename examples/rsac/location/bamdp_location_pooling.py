@@ -1,11 +1,14 @@
 """Risk-sensitive soft actor-critic with a permutation-invariant deep-set encoder on the location-finding BA-MDP."""
 
 import argparse
+import csv
+from datetime import datetime
+from pathlib import Path
 
+import jax.numpy as jnp
 from distrax import Block
 from flax import nnx
 from jax import random
-import jax.numpy as jnp
 
 from robayesed.bamdp import actor_critic
 from robayesed.bamdp import smc_for_bamdp
@@ -17,7 +20,6 @@ from robayesed.inference import FlowProposalHead
 from robayesed.inference import PoolingProposal
 from robayesed.inference import create_learned_independent_kernel
 from robayesed.inference import create_learned_random_walk_kernel
-from robayesed.inference import create_mala_kernel
 from robayesed.inference import create_random_walk_kernel
 from robayesed.inference import make_cov_proposal
 from robayesed.policy import MLP
@@ -28,9 +30,11 @@ from robayesed.policy import PoolingEncoder
 from robayesed.policy import Tanh
 from robayesed.policy import TransitionTokenizer
 from robayesed.utils import format_metrics
+from robayesed.utils import save_module_state
 
 
 def main():
+    """Train RSAC on the location-finding BA-MDP, logging SMC evaluations to CSV and saving the policy."""
     p = argparse.ArgumentParser()
     p.add_argument("--seed", type=int, default=42)
 
@@ -40,6 +44,19 @@ def main():
 
     p.add_argument("--alpha", type=float, default=0.995)
     p.add_argument("--discount", type=float, default=0.9)
+    p.add_argument("--slew-rate", type=float, default=0.0)
+    p.add_argument(
+        "--exponent",
+        type=float,
+        default=2.0,
+        help="Power applied to the Euclidean source distance in the location likelihood.",
+    )
+    p.add_argument(
+        "--noise-scale",
+        type=float,
+        default=0.5,
+        help="Observation noise standard deviation in the location likelihood.",
+    )
 
     p.add_argument("--custom-rwmh-scale", type=float, default=0.35)
     p.add_argument("--num-mcmc-moves", type=int, default=3)
@@ -92,10 +109,44 @@ def main():
     p.add_argument("--eval-every", type=int, default=1)
     p.add_argument("--num-eval-history-particles", type=int, default=1024)
     p.add_argument("--num-eval-belief-particles", type=int, default=1024)
+    p.add_argument(
+        "--runs-dir",
+        type=str,
+        default="runs",
+        help="Directory in which to create a timestamped training-run folder.",
+    )
 
     args = p.parse_args()
+    if args.exponent <= 0.0:
+        p.error("--exponent must be positive")
+    if args.noise_scale <= 0.0:
+        p.error("--noise-scale must be positive")
 
-    ssm = create_location_ssm()
+    run_dir = Path(args.runs_dir) / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    run_dir.mkdir(parents=True, exist_ok=False)
+    policy_checkpoint = run_dir / "policy.pkl"
+    metrics_path = run_dir / "metrics.csv"
+    metrics_file = metrics_path.open("w", newline="")
+    metrics_writer = csv.DictWriter(
+        metrics_file,
+        fieldnames=(
+            "epoch",
+            "j_alpha",
+            "return_mean",
+            "return_min",
+            "return_max",
+            "policy_base_entropy",
+            "belief_move_acceptance",
+        ),
+    )
+    metrics_writer.writeheader()
+    metrics_file.flush()
+    print(f"Saving evaluation metrics to {metrics_path}")
+
+    ssm = create_location_ssm(
+        exponent=args.exponent,
+        noise_scale=args.noise_scale,
+    )
     rngs = nnx.Rngs(args.seed)
 
     if args.proposal_type == "custom-rwmh":
@@ -142,6 +193,8 @@ def main():
         kernel=kernel,
         num_particles=args.num_belief_particles,
         ess_threshold=args.ess_threshold,
+        exponent=args.exponent,
+        noise_scale=args.noise_scale,
     )
     clone = create_location_bamdp(
         kernel=create_random_walk_kernel(
@@ -150,6 +203,8 @@ def main():
         ),
         num_particles=args.num_eval_belief_particles,
         ess_threshold=args.ess_threshold,
+        exponent=args.exponent,
+        noise_scale=args.noise_scale,
     )
 
     def make_critic_encoder(rngs):
@@ -206,7 +261,7 @@ def main():
 
     rng_key = random.PRNGKey(args.seed)
 
-    def callback(epoch):
+    def evaluation_callback(epoch):
         if epoch % args.eval_every != 0:
             return
         history, _, log_evidence, _, belief_info = smc_for_bamdp(
@@ -227,6 +282,18 @@ def main():
         returns = jnp.sum(history.rewards, axis=0)
         base_entropy = policy.entropy()
         move_acceptance = jnp.nanmean(belief_info.move_acceptance)
+        metrics_writer.writerow(
+            {
+                "epoch": epoch,
+                "j_alpha": float(J_alpha),
+                "return_mean": float(jnp.mean(returns)),
+                "return_min": float(jnp.min(returns)),
+                "return_max": float(jnp.max(returns)),
+                "policy_base_entropy": float(base_entropy),
+                "belief_move_acceptance": float(move_acceptance),
+            }
+        )
+        metrics_file.flush()
         print(
             format_metrics(
                 {
@@ -251,6 +318,7 @@ def main():
         reward_fn=env.reward_fn,
         alpha=args.alpha,
         discount=args.discount,
+        slew_rate=args.slew_rate,
         entropy_init_mult=args.entropy_init_mult,
         num_time_steps=args.num_time_steps,
         num_sim_envs=args.num_sim_envs,
@@ -263,13 +331,17 @@ def main():
         policy_learning_rate=args.policy_learning_rate,
         critic_learning_rate=args.critic_learning_rate,
         polyak_learning_rate=args.polyak_learning_rate,
-        entropy_learning_rate=args.entropy_learning_rate if args.entropy_learning_rate > 0.0 else None,
+        entropy_learning_rate=args.entropy_learning_rate or None,
         entropy_decay_rate=args.entropy_decay_rate,
         max_gradient_norm=args.max_gradient_norm,
         proposal_learning_rate=args.proposal_learning_rate,
         proposal_batch_size=args.proposal_batch_size,
-        callback=callback,
+        evaluation_callback=evaluation_callback,
     )
+    save_module_state(policy_checkpoint, policy)
+    metrics_file.close()
+    print(f"Saved evaluation metrics to {metrics_path}")
+    print(f"Saved trained design policy to {policy_checkpoint}")
     print("\nTraining complete.")
 
 

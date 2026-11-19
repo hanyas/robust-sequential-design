@@ -1,26 +1,35 @@
-"""Conjugate linear-Gaussian beliefs: the alpha-tempered Kalman update and the closed-form nominal-posterior recovery."""
+"""Conjugate linear-Gaussian beliefs: the alpha-tempered Kalman update and closed-form nominal-posterior recovery."""
 
 from __future__ import annotations
 
-from jax import Array
 import jax.numpy as jnp
+from jax import Array
 
+from robayesed.objectives import Objective
+from robayesed.objectives import prior_power
+from robayesed.objectives import validate_objective
 from robayesed.types import GaussianLikelihood
 from robayesed.types import KalmanBelief
 
 
-def initialize_kalman_belief(prior) -> KalmanBelief:
+def initialize_kalman_belief(prior, *, alpha: float = 1.0, objective: Objective = "sibson") -> KalmanBelief:
     """Initialize a Gaussian belief from a Gaussian prior.
 
     Args:
         prior:
             Gaussian prior distribution with a ``to_belief`` method.
+        alpha: float
+            Positive robustness parameter.
+        objective: Objective
+            Objective whose tilted prior is being initialized.
 
     Returns:
         KalmanBelief
-            Initial belief matching the prior moments.
+            Prior mean and covariance for Sibson; covariance divided by
+            alpha for Arimoto.
     """
-    return prior.to_belief()
+    belief = prior.to_belief()
+    return belief._replace(cov=belief.cov / prior_power(alpha, objective))
 
 
 def update_kalman_belief(
@@ -42,11 +51,11 @@ def update_kalman_belief(
             Linear-Gaussian likelihood exposing sufficient statistics via
             a ``statistics(obs, design)`` method returning ``(H, h, R)``.
         next_observation: Array
-            New observation $x_{t+1}$.
+            New observation.
         observation: Array
-            Previous observation $x_t$.
+            Previous observation.
         design: Array
-            Design $\\xi_t$ applied at the current step.
+            Design applied at the current step.
 
     Returns:
         KalmanBelief
@@ -67,21 +76,28 @@ def update_kalman_belief(
     return KalmanBelief(mean=posterior_mean, cov=posterior_cov)
 
 
-def nominal_kalman_belief(belief: KalmanBelief, prior, alpha: float) -> KalmanBelief:
-    r"""Recover the un-tilted ($\alpha=1$) Gaussian posterior from an $\alpha$-tilted one.
+def nominal_kalman_belief(belief: KalmanBelief, prior, alpha: float, objective: Objective = "sibson") -> KalmanBelief:
+    """Recover the nominal (alpha = 1) Gaussian posterior from an alpha-tilted one.
 
     Args:
         belief: KalmanBelief
-            Current $\alpha$-tilted Gaussian belief.
+            Current alpha-tilted Gaussian belief.
         prior:
             Gaussian prior with ``mean`` and ``cov`` attributes.
         alpha: float
-            Robustness parameter; must be non-zero.
+            Positive robustness parameter.
+        objective: Objective
+            Must match the initialization and updates of the tilted belief.
 
     Returns:
         KalmanBelief
             The un-tilted posterior.
     """
+    if validate_objective(objective) == "arimoto":
+        # Powering a Gaussian density leaves its mean unchanged and divides
+        # its covariance by alpha, so nominal recovery needs no inverses.
+        return belief._replace(cov=alpha * belief.cov)
+
     prior_prec = jnp.linalg.inv(prior.cov)
     alpha_prec = jnp.linalg.inv(belief.cov)
 

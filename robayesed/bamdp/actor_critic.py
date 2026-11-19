@@ -7,59 +7,29 @@ from typing import Callable
 from jax import Array
 
 from robayesed.bamdp import _rsac_pooling
-from robayesed.bamdp import _rsac_recurrent
-from robayesed.critic import Critic
-from robayesed.critic import PoolingCriticEnsemble
-from robayesed.critic import RecurrentCriticEnsemble
-from robayesed.policy import GaussPoolingPolicy
-from robayesed.policy import GaussRecurrentPolicy
-from robayesed.policy import Policy
+from robayesed.bamdp.schedules import EntropySchedule
+from robayesed.critic.pooling import PoolingCriticEnsemble
+from robayesed.policy.pooling import GaussPoolingPolicy
 from robayesed.types import BAMDPReward
 from robayesed.types import BeliefDynamics
 
 
-def _route(policy, critics):
-    """Pick the implementation module for a given ``(policy, critics)`` pair.
-
-    Args:
-        policy:
-            Online policy instance; its concrete type selects the variant.
-        critics:
-            Online critic ensemble, or ``None``; validated against the
-            policy's variant when given.
-
-    Returns:
-        module
-            The implementation module of the selected variant.
-    """
-    if isinstance(policy, GaussPoolingPolicy):
-        if critics is not None and not isinstance(critics, PoolingCriticEnsemble):
-            raise TypeError("GaussPoolingPolicy requires a PoolingCriticEnsemble; " f"got {type(critics).__name__}.")
-        return _rsac_pooling
-    if isinstance(policy, GaussRecurrentPolicy):
-        if critics is not None and not isinstance(critics, RecurrentCriticEnsemble):
-            raise TypeError(f"GaussRecurrentPolicy requires a RecurrentCriticEnsemble; got {type(critics).__name__}.")  # fmt: skip
-        return _rsac_recurrent
-    raise TypeError(f"unsupported policy type {type(policy).__name__}; expected one of " "GaussPoolingPolicy, GaussRecurrentPolicy.")  # fmt: skip
-
-
 def actor_critic(
     rng_key: Array,
-    policy: Policy,
-    critics: Critic,
-    targets: Critic,
+    policy: GaussPoolingPolicy,
+    critics: PoolingCriticEnsemble,
+    targets: PoolingCriticEnsemble,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     *,
     alpha: float,
     discount: float = 0.99,
+    slew_rate: float = 0.0,
     entropy_init_mult: float = 1.0,
     num_time_steps: int,
     num_sim_envs: int,
     max_buffer_size: int,
     min_buffer_size: int,
-    window_length: int = 0,
-    burn_in_length: int = 0,
     num_learning_epochs: int,
     num_shared_updates: int,
     shared_batch_size: int,
@@ -69,40 +39,39 @@ def actor_critic(
     polyak_learning_rate: float = 0.005,
     entropy_learning_rate: float | None = 3e-4,
     entropy_decay_rate: float = 0.0,
+    entropy_schedule: EntropySchedule | None = None,
     max_gradient_norm: float | None = None,
     proposal_learning_rate: float = 3e-4,
     proposal_batch_size: int | None = None,
-    callback: Callable | None = None,
-) -> Policy:
-    """Train a BA-MDP risk-sensitive SAC policy.
+    evaluation_callback: Callable | None = None,
+    metrics_callback: Callable[[int, dict[str, Array]], None] | None = None,
+) -> GaussPoolingPolicy:
+    """Train a BA-MDP risk-sensitive SAC policy with pooled-history networks.
 
     Args:
         rng_key: Array
             Random key.
-        policy: Policy
-            Online policy, mutated in place. Its concrete type
-            (``GaussPoolingPolicy`` / ``GaussRecurrentPolicy``) selects
-            the variant.
-        critics: Critic
-            Online critic ensemble, mutated in place. Must be the
-            ensemble matching the policy's variant.
-        targets: Critic
-            Target critic ensemble of the same concrete type as
-            ``critics``, Polyak-averaged from it (e.g.
+        policy: GaussPoolingPolicy
+            Online policy, mutated in place.
+        critics: PoolingCriticEnsemble
+            Online critic ensemble, mutated in place.
+        targets: PoolingCriticEnsemble
+            Target critic ensemble, Polyak-averaged from ``critics`` (e.g.
             ``nnx.clone(critics)``).
         dynamics: BeliefDynamics
             Belief-conditioned transition.
         reward_fn: BAMDPReward
             Per-step reward.
         alpha: float
-            Sibson robustness parameter. Internally converted to
+            Information-objective robustness parameter. Internally converted to
             ``risk_param = (alpha - 1) / alpha``.
         discount: float
             Reward discount factor gamma.
+        slew_rate: float
+            Penalty on squared changes between consecutive designs. The
+            initial previous design is zero.
         entropy_init_mult: float
-            Initial value of the SAC entropy multiplier. With
-            ``entropy_learning_rate=None`` this is also the fixed value used
-            throughout training.
+            Initial SAC entropy multiplier; kept fixed when ``entropy_learning_rate=None`` and no schedule is given.
         num_time_steps: int
             Episode horizon ``T``.
         num_sim_envs: int
@@ -110,23 +79,14 @@ def actor_critic(
         max_buffer_size: int
             Replay-buffer capacity in episodes.
         min_buffer_size: int
-            Buffer fill in episodes at which the warm-up phase ends and
-            gradient updates begin.
-        window_length: int
-            ``L``, size of the loss-contributing tail of each sampled
-            window. Recurrent variant only; pass ``0`` (or ``T``) for
-            full-episode training.
-        burn_in_length: int
-            ``W``, size of the encoder warm-up prefix (R2D2-style).
-            Recurrent variant only.
+            Episodes collected with a uniform warm-up policy before gradient updates begin.
         num_learning_epochs: int
             Number of training epochs.
         num_shared_updates: int
             Gradient updates per epoch; each update draws one shared
             batch for the critic, policy, and entropy steps.
         shared_batch_size: int
-            Samples per shared gradient step: episode windows for the
-            recurrent variant, flat transitions for the pooled variant.
+            Flat transitions per shared gradient step.
         num_design_samples: int
             Designs drawn per state in the V-estimate and policy loss
             (M).
@@ -137,36 +97,37 @@ def actor_critic(
         polyak_learning_rate: float
             Target-network soft-update step.
         entropy_learning_rate: float | None
-            Adam learning rate for the SAC v2 dual update on
-            ``log entropy_init_mult``. ``None`` keeps the multiplier fixed at
-            ``entropy_init_mult``.
+            Adam learning rate for the dual update on the log multiplier; ``None`` keeps it fixed.
         entropy_decay_rate: float
-            Per-epoch decrement applied to ``entropy_target``. Only takes
-            effect when ``entropy_learning_rate`` is set.
+            Per-epoch decrement of the entropy target; only used with ``entropy_learning_rate``.
+        entropy_schedule: EntropySchedule | None
+            Optional map from zero-based learning epoch to a positive multiplier, applied before each epoch.
+            Requires ``entropy_learning_rate=None`` and ``entropy_decay_rate=0``.
         max_gradient_norm: float | None
-            If set, clip the global gradient norm to this value before every
-            Adam step, applied identically to the policy, critic, entropy,
-            and proposal optimizers. ``None`` disables clipping.
+            Global-norm gradient clip shared by all optimizers; ``None`` disables clipping.
         proposal_learning_rate: float
-            Adam learning rate for the belief kernel's proposal M-step. Only
-            takes effect when ``dynamics.kernel`` is a ``TrainableKernel``
-            (a learned RWMH / IMH proposal); fixed kernels ignore it. The
-            proposal is fitted each epoch to the rollout's (belief, history)
-            pairs, the RSAC analogue of the SMC score-climbing M-step.
+            Adam learning rate for the proposal M-step; used only when ``dynamics.kernel`` is a ``TrainableKernel``.
         proposal_batch_size: int | None
             Mini-batch size for the proposal M-step; defaults to
             ``shared_batch_size`` when ``None``.
-        callback: Callable | None
+        evaluation_callback: Callable | None
             ``fn(epoch)`` called at the start of every training epoch and
             once more after the final epoch.
+        metrics_callback: Callable | None
+            Optional ``fn(completed_epoch, metrics)`` called after each epoch's updates; epochs count from one
+            and each metric holds one entry per shared update.
 
     Returns:
-        Policy
-            The trained online policy (same concrete type as the input
-            ``policy``).
+        GaussPoolingPolicy
+            The trained online policy.
     """
-    impl = _route(policy, critics)
-    return impl.train_actor_critic(
+    if not isinstance(policy, GaussPoolingPolicy):
+        raise TypeError(f"actor_critic requires a GaussPoolingPolicy; got {type(policy).__name__}.")
+    if not isinstance(critics, PoolingCriticEnsemble):
+        raise TypeError(f"GaussPoolingPolicy requires a PoolingCriticEnsemble; got {type(critics).__name__}.")
+    if not isinstance(targets, PoolingCriticEnsemble):
+        raise TypeError(f"GaussPoolingPolicy requires pooling target critics; got {type(targets).__name__}.")
+    return _rsac_pooling.train_actor_critic(
         rng_key=rng_key,
         policy=policy,
         critics=critics,
@@ -175,13 +136,12 @@ def actor_critic(
         reward_fn=reward_fn,
         alpha=alpha,
         discount=discount,
+        slew_rate=slew_rate,
         entropy_init_mult=entropy_init_mult,
         num_time_steps=num_time_steps,
         num_sim_envs=num_sim_envs,
         max_buffer_size=max_buffer_size,
         min_buffer_size=min_buffer_size,
-        window_length=window_length,
-        burn_in_length=burn_in_length,
         num_learning_epochs=num_learning_epochs,
         num_shared_updates=num_shared_updates,
         shared_batch_size=shared_batch_size,
@@ -191,38 +151,43 @@ def actor_critic(
         polyak_learning_rate=polyak_learning_rate,
         entropy_learning_rate=entropy_learning_rate,
         entropy_decay_rate=entropy_decay_rate,
+        entropy_schedule=entropy_schedule,
         max_gradient_norm=max_gradient_norm,
         proposal_learning_rate=proposal_learning_rate,
         proposal_batch_size=proposal_batch_size,
-        callback=callback,
+        evaluation_callback=evaluation_callback,
+        metrics_callback=metrics_callback,
     )
 
 
 def execute_policy(
     rng_key: Array,
-    policy: Policy,
+    policy: GaussPoolingPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     *,
     alpha: float,
+    slew_rate: float = 0.0,
     num_time_steps: int,
     num_sim_envs: int,
     stochastic: bool = True,
 ) -> dict:
-    """Eval-only rollout, dispatched on the policy type.
+    """Eval-only rollout of a pooled-history policy.
 
     Args:
         rng_key: Array
             Random key.
-        policy: Policy
-            Policy used to sample designs; its concrete type selects the
-            variant.
+        policy: GaussPoolingPolicy
+            Policy used to sample designs.
         dynamics: BeliefDynamics
             Belief-conditioned transition.
         reward_fn: BAMDPReward
             Per-step reward.
         alpha: float
-            Sibson robustness parameter.
+            Information-objective robustness parameter.
+        slew_rate: float
+            Penalty on squared changes between consecutive designs. The
+            initial previous design is zero.
         num_time_steps: int
             Episode horizon ``T``.
         num_sim_envs: int
@@ -237,13 +202,13 @@ def execute_policy(
             ``designs[:, t]`` is the design chosen at decision time
             ``t``, and ``rewards`` of shape ``(N, T)``.
     """
-    impl = _route(policy, critics=None)
-    return impl.execute_policy(
+    return _rsac_pooling.execute_policy(
         rng_key=rng_key,
         policy=policy,
         dynamics=dynamics,
         reward_fn=reward_fn,
         alpha=alpha,
+        slew_rate=slew_rate,
         num_time_steps=num_time_steps,
         num_sim_envs=num_sim_envs,
         stochastic=stochastic,

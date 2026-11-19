@@ -1,48 +1,34 @@
-"""Damped linear generative model: linear-in-θ Gaussian transitions over (q, dq) with an affine-mapped torque control."""
+"""Linear-in-parameter dynamics."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from functools import partial
-from typing import Callable, NamedTuple
+from typing import Callable
+from typing import NamedTuple
 
-import distrax
+import jax.numpy as jnp
 from distrax import Block
 from distrax import MultivariateNormalDiag
 from distrax import ScalarAffine
 from jax import Array
-import jax.numpy as jnp
+from jax.typing import ArrayLike
 
+from robayesed.envs.priors import GaussianMixturePrior as GaussianMixturePrior
+from robayesed.envs.priors import GaussianPrior as GaussianPrior
 from robayesed.inference.types import Kernel
 from robayesed.inference.weights import systematic_resampling
-from robayesed.types import KalmanBelief
 
 _DESIGN_SHIFT = 0.0
 _DESIGN_SCALE = 1.0
 
 
-class GaussianPrior(NamedTuple):
-    r"""Gaussian prior $p(\theta) = \mathcal{N}(\mu, \Sigma)$."""
-
-    mean: Array
-    cov: Array
-
-    def _dist(self) -> distrax.MultivariateNormalFullCovariance:
-        return distrax.MultivariateNormalFullCovariance(
-            loc=self.mean,
-            covariance_matrix=self.cov,
-        )
-
-    def log_prob(self, theta: Array) -> Array:
-        return self._dist().log_prob(theta)
-
-    def sample(self, rng_key: Array, sample_shape: tuple[int, ...]) -> Array:
-        return self._dist().sample(seed=rng_key, sample_shape=sample_shape)
-
-    def to_belief(self) -> KalmanBelief:
-        return KalmanBelief(mean=self.mean, cov=self.cov)
-
-
 class LinearLikelihood(NamedTuple):
+    """Euler-discretised pendulum whose acceleration is linear in the parameters.
+
+    Observations are ``(q, dq)`` and the acceleration is ``[-sin(q), -dq, u] @ theta``.
+    """
+
     obs_dim: int = 2
     param_dim: int = 3
     design_dim: int = 1
@@ -51,55 +37,152 @@ class LinearLikelihood(NamedTuple):
     jitter_scale: float = 1e-4
 
     def _bijector(self):
+        """Affine map from normalised designs to the control input ``u``."""
         return Block(ScalarAffine(shift=_DESIGN_SHIFT, scale=_DESIGN_SCALE), ndims=1)
 
     def _feature(self, obs: Array, design: Array) -> Array:
+        """Regression features ``[-sin(q), -dq, u]`` multiplying the parameters."""
         q, dq = obs
         u = self._bijector().forward(design)
         return jnp.hstack([jnp.array([-jnp.sin(q), -dq]), u])
 
     def _drift(self, theta: Array, obs: Array, design: Array) -> Array:
+        """Euler increment of the state."""
         _, dq = obs
-        return self.step_size * jnp.array([dq, self._feature(obs, design) @ theta])
+        acceleration = self._feature(obs, design) @ theta
+        return self.step_size * jnp.array([dq, acceleration])
 
     def _noise_std(self) -> Array:
+        """Per-dimension noise standard deviation, including the jitter offset."""
         base = jnp.array([0.0, self.noise_scale])
         return jnp.sqrt(self.step_size) * base + self.jitter_scale
 
     def _dist(self, theta: Array, obs: Array, design: Array) -> MultivariateNormalDiag:
+        """Gaussian distribution of the next observation."""
         loc = obs + self._drift(theta, obs, design)
         return MultivariateNormalDiag(loc=loc, scale_diag=self._noise_std())
 
     def init(self, rng_key: Array) -> Array:
+        """Return the initial observation.
+
+        Args:
+            rng_key: Array
+                Unused random key.
+
+        Returns:
+            Array
+                Zero observation, shape (2,).
+        """
         return jnp.zeros(2)
 
     @partial(jnp.vectorize, signature="(k),(p),(o),(d)->(o)", excluded={0})
-    def sample(self, rng_key: Array, theta: Array, obs: Array, design: Array) -> Array:
-        return self._dist(theta, obs, design).sample(seed=rng_key)
+    def sample(self, rng_key: Array, theta: Array, observations: Array, design: Array) -> Array:
+        """Sample the next observation, broadcasting over leading axes.
+
+        Args:
+            rng_key: Array
+                Random key, broadcast against the other inputs.
+            theta: Array
+                Parameters, shape (..., param_dim).
+            observations: Array
+                Current observation, shape (..., obs_dim).
+            design: Array
+                Normalised design, shape (..., design_dim).
+
+        Returns:
+            Array
+                Next observation, shape (..., obs_dim).
+        """
+        return self._dist(theta, observations, design).sample(seed=rng_key)
 
     @partial(jnp.vectorize, signature="(o),(p),(o),(d)->()", excluded={0})
-    def log_prob(self, next_obs: Array, theta: Array, obs: Array, design: Array) -> Array:
-        return self._dist(theta, obs, design).log_prob(next_obs)
+    def log_prob(
+        self,
+        next_observations: Array,
+        theta: Array,
+        observations: Array,
+        design: Array,
+    ) -> Array:
+        """Log density of the next observation, broadcasting over leading axes.
 
-    def statistics(self, obs: Array, design: Array) -> tuple[Array, Array, Array]:
-        _, dq = obs
-        feat = self._feature(obs, design)
+        Args:
+            next_observations: Array
+                Next observation, shape (..., obs_dim).
+            theta: Array
+                Parameters, shape (..., param_dim).
+            observations: Array
+                Current observation, shape (..., obs_dim).
+            design: Array
+                Normalised design, shape (..., design_dim).
+
+        Returns:
+            Array
+                Log density, shape (...).
+        """
+        return self._dist(theta, observations, design).log_prob(next_observations)
+
+    def statistics(self, observation: Array, design: Array) -> tuple[Array, Array, Array]:
+        """Linear-Gaussian form of the transition.
+
+        Args:
+            observation: Array
+                Current observation, shape (obs_dim,).
+            design: Array
+                Normalised design, shape (design_dim,).
+
+        Returns:
+            tuple[Array, Array, Array]
+                ``(H, h, R)`` with next-observation mean ``H @ theta + h`` and noise covariance ``R``.
+        """
+        _, dq = observation
+        feat = self._feature(observation, design)
         H = self.step_size * jnp.stack([jnp.zeros_like(feat), feat])
-        h = obs + self.step_size * jnp.array([dq, 0.0])
+        h = observation + self.step_size * jnp.array([dq, jnp.zeros_like(dq)])
         R = jnp.diag(self._noise_std() ** 2)
         return H, h, R
 
 
 _DEFAULT_PRIOR_MEAN = jnp.array([14.7, 0.0, 3.0])
-_DEFAULT_PRIOR_SCALE = jnp.sqrt(jnp.array([0.1, 0.1, 0.1]))
+_DEFAULT_PRIOR_STD = 0.1**0.5
 
 _DEFAULT_GOAL = jnp.array([jnp.pi, 0.0])
 _DEFAULT_GOAL_COST = jnp.array([1.0, 0.1])
 _DEFAULT_DESIGN_COST = jnp.array([1e-3])
+PriorStdLike = ArrayLike | Sequence[float]
 
 
-def create_linear_ssm():
+def _create_prior(prior_std: PriorStdLike, prior_mean: Array | None = None) -> GaussianPrior:
+    """Build the diagonal Gaussian parameter prior, validating shapes and positivity."""
+    mean = _DEFAULT_PRIOR_MEAN if prior_mean is None else jnp.asarray(prior_mean)
+    if mean.shape != _DEFAULT_PRIOR_MEAN.shape:
+        raise ValueError(f"prior_mean must have shape {_DEFAULT_PRIOR_MEAN.shape}")
+
+    prior_stds = jnp.asarray(prior_std)
+    if prior_stds.ndim == 0:
+        prior_stds = jnp.full(mean.shape, prior_stds)
+    elif prior_stds.shape != mean.shape:
+        raise ValueError(f"prior_std must be a scalar or have shape {mean.shape}")
+    if not bool(jnp.all(jnp.isfinite(prior_stds) & (prior_stds > 0.0))):
+        raise ValueError("prior_std values must be finite and positive")
+
+    return GaussianPrior(
+        mean=mean,
+        cov=jnp.diag(prior_stds**2),
+    )
+
+
+def create_linear_ssm(
+    prior_std: PriorStdLike = _DEFAULT_PRIOR_STD,
+    prior_mean: Array | None = None,
+):
     """Linear state-space model with the default Gaussian prior.
+
+    Args:
+        prior_std: PriorStdLike
+            Positive prior standard deviation, shared or one per parameter.
+        prior_mean: Array | None
+            Mean of the Gaussian parameter prior. ``None`` uses the default
+            ``(14.7, 0, 3)``.
 
     Returns:
         SSM
@@ -109,46 +192,7 @@ def create_linear_ssm():
 
     return SSM(
         likelihood=LinearLikelihood(),
-        prior=GaussianPrior(
-            mean=_DEFAULT_PRIOR_MEAN,
-            cov=jnp.diag(_DEFAULT_PRIOR_SCALE**2),
-        ),
-    )
-
-
-def create_linear_mdp(
-    theta: Array,
-    goal: Array = _DEFAULT_GOAL,
-    goal_cost: Array = _DEFAULT_GOAL_COST,
-    design_cost: Array = _DEFAULT_DESIGN_COST,
-):
-    """Linear MDP with fixed parameters and a quadratic tracking reward.
-
-    Args:
-        theta: Array
-            True system parameters bound into the dynamics.
-        goal: Array
-            Target state of the quadratic reward.
-        goal_cost: Array
-            Per-dimension weights on the squared state deviation.
-        design_cost: Array
-            Per-dimension weights on the squared design magnitude.
-
-    Returns:
-        MDP
-            Dynamics and reward bundled for training.
-    """
-    from robayesed.envs.dynamics import ParametricDynamics
-    from robayesed.envs.rewards import quadratic_reward
-    from robayesed.envs.types import MDP
-
-    likelihood = LinearLikelihood()
-    dynamics = ParametricDynamics(likelihood=likelihood, theta=theta)
-    reward_fn = quadratic_reward(goal=goal, goal_cost=goal_cost, design_cost=design_cost)
-
-    return MDP(
-        dynamics=dynamics,
-        reward_fn=reward_fn,
+        prior=_create_prior(prior_std, prior_mean),
     )
 
 
@@ -156,7 +200,9 @@ def create_linear_bamdp(
     kernel: Kernel,
     num_particles: int = 128,
     ess_threshold: float = 0.75,
-    resample_fn: Callable = systematic_resampling,
+    resample_fn: Callable[[Array, Array], Array] = systematic_resampling,
+    prior_std: PriorStdLike = _DEFAULT_PRIOR_STD,
+    prior_mean: Array | None = None,
 ):
     """Linear BA-MDP with an SMC belief and robust info-gain reward.
 
@@ -167,60 +213,50 @@ def create_linear_bamdp(
             Inner belief particles ``M``.
         ess_threshold: float
             ESS fraction triggering the inner resample-move step.
-        resample_fn: Callable
+        resample_fn: Callable[[Array, Array], Array]
             Resampling function for the belief particles.
+        prior_std: PriorStdLike
+            Positive prior standard deviation, shared or one per parameter.
+        prior_mean: Array | None
+            Mean of the Gaussian parameter prior. ``None`` uses the default
+            ``(14.7, 0, 3)``.
 
     Returns:
         BAMDP
             Belief dynamics and robust info-gain reward bundled
             for training.
     """
-    from robayesed.envs.dynamics import SMCBeliefDynamics
-    from robayesed.envs.rewards import robust_info_gain_reward
-    from robayesed.envs.types import BAMDP
+    from robayesed.envs.factories import create_smc_bamdp
 
-    likelihood = LinearLikelihood()
-    prior = GaussianPrior(
-        mean=_DEFAULT_PRIOR_MEAN,
-        cov=jnp.diag(_DEFAULT_PRIOR_SCALE**2),
-    )
-    dynamics = SMCBeliefDynamics(
-        prior=prior,
-        likelihood=likelihood,
+    return create_smc_bamdp(
+        create_linear_ssm(prior_std=prior_std, prior_mean=prior_mean),
         kernel=kernel,
         ess_threshold=ess_threshold,
         resample_fn=resample_fn,
         num_particles=num_particles,
     )
-    reward_fn = robust_info_gain_reward(likelihood=likelihood)
-
-    return BAMDP(
-        dynamics=dynamics,
-        reward_fn=reward_fn,
-    )
 
 
-def create_linear_kalman_bamdp():
+def create_linear_kalman_bamdp(
+    prior_std: PriorStdLike = _DEFAULT_PRIOR_STD,
+    prior_mean: Array | None = None,
+):
     """Linear BA-MDP with closed-form Kalman beliefs and rewards.
+
+    Args:
+        prior_std: PriorStdLike
+            Positive prior standard deviation, shared or one per parameter.
+        prior_mean: Array | None
+            Mean of the Gaussian parameter prior. ``None`` uses the default
+            ``(14.7, 0, 3)``.
 
     Returns:
         BAMDP
             Kalman belief dynamics and closed-form robust info-gain reward
             bundled for training.
     """
-    from robayesed.envs.dynamics import KalmanBeliefDynamics
-    from robayesed.envs.rewards import kalman_robust_info_gain_reward
-    from robayesed.envs.types import BAMDP
+    from robayesed.envs.factories import create_kalman_bamdp
 
-    likelihood = LinearLikelihood()
-    prior = GaussianPrior(
-        mean=_DEFAULT_PRIOR_MEAN,
-        cov=jnp.diag(_DEFAULT_PRIOR_SCALE**2),
-    )
-    dynamics = KalmanBeliefDynamics(prior=prior, likelihood=likelihood)
-    reward_fn = kalman_robust_info_gain_reward(likelihood=likelihood, prior=prior)
-
-    return BAMDP(
-        dynamics=dynamics,
-        reward_fn=reward_fn,
+    return create_kalman_bamdp(
+        create_linear_ssm(prior_std=prior_std, prior_mean=prior_mean),
     )

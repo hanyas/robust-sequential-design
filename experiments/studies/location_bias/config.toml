@@ -1,0 +1,97 @@
+[experiment]
+# The paper trains one campaign per objective; set "arimoto" for the Arimoto policies.
+objective = "sibson"
+seed = 101
+seeds = [101, 103, 107, 109, 113, 127, 131, 137, 139, 149]
+# Paper grid; nominal and oracle (alpha = 1) are shared by both objectives.
+robust_alphas = [0.8, 0.6, 0.4, 0.2]
+
+[model]
+smoothing = 0.0001
+noise_scale = 0.5
+exponent = 2.0
+prior_mean = 0.0
+prior_std = 1.0
+
+[truth]
+smoothing = 0.0001
+noise_scale = 0.5
+exponent = 2.0
+prior_mean = 0.0
+prior_std = 1.0
+observation_bias = -2.0
+
+[training]
+num_time_steps = 10
+num_sim_envs = 64
+num_learning_epochs = 5000
+num_shared_updates = 32
+shared_batch_size = 512
+max_buffer_size = 20000
+min_buffer_size = 512
+num_design_samples = 8
+discount = 0.99
+slew_rate = 0.0
+policy_learning_rate = 0.0001
+critic_learning_rate = 0.0003
+polyak_learning_rate = 0.005
+max_gradient_norm = 10.0
+
+[entropy]
+# Learn the multiplier while decreasing the target entropy by decay_rate per
+# learning epoch.
+mode = "learned"
+init_value = 0.2
+learning_rate = 0.0001
+decay_rate = 0.0007
+
+[inference]
+num_particles = 512
+ess_threshold = 0.75
+rwmh_scale = 0.35
+num_mcmc_moves = 3
+
+[policy]
+encoder_hidden = [128, 128]
+encoder_pooling = 64
+head_hidden = [128, 128]
+init_log_std = -0.5
+min_log_std = -7.0
+max_log_std = 0.0
+
+[critic]
+encoder_hidden = [128, 128]
+encoder_pooling = 64
+head_hidden = [128, 128]
+ensemble_size = 2
+
+[checkpoint]
+# Zero keeps only the final checkpoint.
+every_epochs = 0
+report_every_epochs = 100
+
+[callback]
+# Evaluate J_alpha before training, every 50 completed epochs, and at the end.
+# Zero disables periodic objective evaluation without disabling training logs.
+eval_every = 50
+num_eval_history_particles = 256
+
+[logging]
+use_wandb = true
+wandb_entity = "robust-sequential-design"
+wandb_project = "design-bamdp"
+wandb_group = "location-bias-rsac"
+wandb_mode = "online"
+
+[evaluation]
+# The evaluator reserves this default for exploratory comparisons. The paper
+# evaluates every policy on the banks 10007, 10009, 10037, 10039, 10061, 10067,
+# 10069, 10079, 10091 and 10093 (pass each with --evaluation-seed).
+evaluation_seed = 8989
+enable_x64 = true
+matmul_precision = "highest"
+num_trajectories = 4096
+num_spce_samples = 262144
+trajectory_batch_size = 32
+parameter_batch_size = 256
+bootstrap_draws = 8192

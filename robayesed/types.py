@@ -2,35 +2,59 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, NamedTuple, Protocol, Union, runtime_checkable
+from typing import Any
+from typing import Callable
+from typing import NamedTuple
+from typing import Protocol
+from typing import TypeAlias
+from typing import TypeVar
+from typing import Union
+from typing import runtime_checkable
 
 from flax.core import FrozenDict
 from jax import Array
 
 Parameters = dict[str, Any] | FrozenDict[str, Any]
+BeliefT = TypeVar("BeliefT")
 
-MDPReward = Callable[[Array, Array], Array]
-BAMDPReward = Callable[[float, Array, "SMCBelief | KalmanBelief", Array, Array], Array]
+BAMDPReward: TypeAlias = Callable[[float, Array, BeliefT, Array, Array], Array]
 
 
 @runtime_checkable
 class Prior(Protocol):
-    r"""Distribution over model parameters $\theta$."""
+    """Distribution over model parameters theta."""
 
-    def log_prob(self, theta: Array) -> Array: ...
+    def log_prob(self, theta: Array) -> Array:
+        """Log density of parameters ``theta``."""
+        ...
 
-    def sample(self, rng_key: Array, sample_shape: tuple[int, ...]) -> Array: ...
+    def sample(self, rng_key: Array, sample_shape: tuple[int, ...]) -> Array:
+        """Draw parameters with leading shape ``sample_shape``."""
+        ...
 
 
 @runtime_checkable
 class Likelihood(Protocol):
-    r"""Generative observation model $p(x_{t+1} \mid x_t, \xi_t, \theta)$."""
+    """Generative model of the next observation given the current observation, design, and parameters."""
 
-    obs_dim: int
-    design_dim: int
-    param_dim: int
+    @property
+    def obs_dim(self) -> int:
+        """Observation dimension."""
+        ...
 
-    def init(self, rng_key: Array) -> Array: ...
+    @property
+    def design_dim(self) -> int:
+        """Design dimension."""
+        ...
+
+    @property
+    def param_dim(self) -> int:
+        """Parameter dimension."""
+        ...
+
+    def init(self, rng_key: Array) -> Array:
+        """Initial observation."""
+        ...
 
     def sample(
         self,
@@ -38,7 +62,9 @@ class Likelihood(Protocol):
         theta: Array,
         observations: Array,
         design: Array,
-    ) -> Array: ...
+    ) -> Array:
+        """Sample the next observation given parameters, current observation, and design."""
+        ...
 
     def log_prob(
         self,
@@ -46,101 +72,117 @@ class Likelihood(Protocol):
         theta: Array,
         observations: Array,
         design: Array,
-    ) -> Array: ...
+    ) -> Array:
+        """Log density of the next observation given parameters, current observation, and design."""
+        ...
 
 
 @runtime_checkable
 class GaussianLikelihood(Likelihood, Protocol):
-    r"""Linear-Gaussian likelihood whose observation conditional is"""
+    """Likelihood whose next observation is Gaussian with mean affine in the parameters."""
 
     def statistics(
         self,
-        observations: Array,
+        observation: Array,
         design: Array,
-    ) -> tuple[Array, Array, Array]: ...
+    ) -> tuple[Array, Array, Array]:
+        """Return ``(H, h, R)``: next-observation mean ``H @ theta + h`` and noise covariance ``R``."""
+        ...
 
 
 @runtime_checkable
-class Dynamics(Protocol):
-    r"""Sample-able transition $p(x_{t+1} \mid x_t, \xi_t)$."""
+class BeliefDynamics(Protocol[BeliefT]):
+    """Belief-conditioned transition for a Bayes-adaptive MDP."""
 
-    obs_dim: int
-    design_dim: int
+    @property
+    def prior(self) -> Prior:
+        """Prior over the model parameters."""
+        ...
 
-    def sample(
-        self,
-        rng_key: Array,
-        observations: Array,
-        design: Array,
-    ) -> Array: ...
+    @property
+    def likelihood(self) -> Likelihood:
+        """Observation likelihood."""
+        ...
 
-    def log_prob(
-        self,
-        next_observations: Array,
-        observations: Array,
-        design: Array,
-    ) -> Array: ...
+    @property
+    def obs_dim(self) -> int:
+        """Observation dimension."""
+        ...
 
+    @property
+    def design_dim(self) -> int:
+        """Design dimension."""
+        ...
 
-@runtime_checkable
-class BeliefDynamics(Protocol):
-    r"""Belief-conditioned transition for a Bayes-adaptive MDP."""
-
-    obs_dim: int
-    design_dim: int
-    param_dim: int
+    @property
+    def param_dim(self) -> int:
+        """Parameter dimension."""
+        ...
 
     def sample(
         self,
         rng_key: Array,
         alpha: float,
-        belief: "SMCBelief | KalmanBelief",
+        belief: BeliefT,
         observation: Array,
         design: Array,
-    ) -> Array: ...
+    ) -> Array:
+        """Sample the next observation from the belief's posterior predictive."""
+        ...
 
     def log_prob(
         self,
         next_observation: Array,
         alpha: float,
-        belief: "SMCBelief | KalmanBelief",
+        belief: BeliefT,
         observation: Array,
         design: Array,
-    ) -> Array: ...
+    ) -> Array:
+        """Log density of the next observation under the belief's posterior predictive."""
+        ...
 
     def init_belief(
         self,
         rng_key: Array,
-    ) -> "SMCBelief | KalmanBelief": ...
+        alpha: float = 1.0,
+    ) -> BeliefT:
+        """Build the initial belief for robustness parameter ``alpha``."""
+        ...
 
     def update_belief(
         self,
         rng_key: Array,
         alpha: float,
-        belief: "SMCBelief | KalmanBelief",
+        belief: BeliefT,
         observations: Array,
         designs: Array,
         time_index: int,
-    ) -> tuple["SMCBelief | KalmanBelief", "BeliefInfo"]: ...
+    ) -> tuple[BeliefT, "BeliefInfo"]:
+        """Condition the belief on the transition into ``observations[time_index]`` and return diagnostics."""
+        ...
 
 
 @runtime_checkable
 class Tokenizer(Protocol):
-    """Turns raw inputs into a weighted set of per-element tokens."""
+    """Turns tokenizer-specific raw inputs into weighted element tokens."""
 
     @property
-    def raw_dim(self) -> int: ...
+    def raw_dim(self) -> int:
+        """Width of each token."""
+        ...
 
     @property
-    def num_weights(self) -> int: ...
+    def num_weights(self) -> int:
+        """Number of log-weight channels per token."""
+        ...
 
-    def __call__(self, *raw: Array) -> tuple[Array, Array]: ...
+    def __call__(self, *args: Any, **kwargs: Any) -> tuple[Array, Array]:
+        """Return the tokens and their log-weights."""
+        ...
 
 
 class SMCBelief(NamedTuple):
     """Particle approximation of an alpha-tilted posterior belief.
-
-    Maintained and updated sequentially as new observations arrive.
 
     Attributes:
         particles: Array
@@ -222,19 +264,19 @@ class Rollout(NamedTuple):
 
 
 class Particles(NamedTuple):
-    """Collection of trajectory particles for SMC-based MDP control.
+    """Collection of trajectory particles for SMC-based BA-MDP control.
 
     Attributes:
-        carry: list[Array]
-            Recurrent policy carry state for each particle (one entry per
-            GRU cell, leading particle axis).
+        carry: list[Array] | None
+            Per-particle policy state; always ``None`` for the stateless
+            pooled-history policies.
         observations: Array
             Current observations.
         designs: Array
             Most recent designs.
     """
 
-    carry: list[Array]
+    carry: list[Array] | None
     observations: Array
     designs: Array
 
@@ -274,23 +316,6 @@ class HistoryInfo(NamedTuple):
 
     ess: Array
     resampled: Array
-
-
-class BeliefMoments(NamedTuple):
-    """Weighted posterior statistics computed from SMC particles.
-
-    Attributes:
-        mean: Array
-            Weighted posterior mean.
-        var: Array
-            Weighted posterior variance.
-        quantiles: Array
-            Weighted posterior quantiles.
-    """
-
-    mean: Array
-    var: Array
-    quantiles: Array
 
 
 class BeliefInfo(NamedTuple):

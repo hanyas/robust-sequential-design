@@ -1,38 +1,48 @@
-"""Shared core of risk-sensitive SAC on the BA-MDP: learner states, risk transforms, the entropy dual, the Polyak update, and the proposal M-step."""
+"""Shared RSAC core: optimizers, learner-state builders, the entropy dual, Polyak update, and proposal M-step."""
 
 from __future__ import annotations
 
-from flax import nnx
-import jax
-from jax import Array
-import jax.numpy as jnp
-from jax.scipy.special import logsumexp
-import optax
+from typing import TypeVar
 
+import jax
+import jax.numpy as jnp
+import optax
+from flax import nnx
+from jax import Array
+
+from robayesed.bamdp.schedules import EntropySchedule
+from robayesed.bamdp.schedules import entropy_schedule_value
 from robayesed.bamdp.types import CriticState
 from robayesed.bamdp.types import EntropyMult
 from robayesed.bamdp.types import EntropyState
 from robayesed.bamdp.types import PolicyState
 from robayesed.bamdp.types import ProposalState
 from robayesed.critic import Critic
-from robayesed.inference import LearnedIndependentKernel
-from robayesed.inference import LearnedRandomWalkKernel
-from robayesed.inference import TrainableKernel
-from robayesed.inference import train_independent_parameter_proposal
-from robayesed.inference import train_random_walk_parameter_proposal
-from robayesed.policy import GaussPoolingPolicy
-from robayesed.policy import GaussRecurrentPolicy
+from robayesed.inference.imh import LearnedIndependentKernel
+from robayesed.inference.rwmh import LearnedRandomWalkKernel
+from robayesed.inference.types import TrainableKernel
+from robayesed.numerics import broadcast_mask as broadcast_mask
+from robayesed.numerics import exp_transform as exp_transform
+from robayesed.numerics import exponential_mean as exponential_mean
+from robayesed.numerics import exponential_mse as exponential_mse
+from robayesed.numerics import masked_mean as masked_mean
+from robayesed.numerics import soft_value as soft_value
 from robayesed.policy import Policy
-from robayesed.policy import UniformPoolingPolicy
-from robayesed.policy import UniformRecurrentPolicy
+from robayesed.policy.pooling import GaussPoolingPolicy
+from robayesed.policy.pooling import UniformPoolingPolicy
+from robayesed.proposal.training import train_independent_parameter_proposal
+from robayesed.proposal.training import train_random_walk_parameter_proposal
 from robayesed.types import BeliefDynamics
 from robayesed.types import Rollout
 from robayesed.utils import batch_data
 
+PolicyT = TypeVar("PolicyT", bound=Policy)
+CriticT = TypeVar("CriticT", bound=Critic)
+
 
 def make_optimizer(
     model: nnx.Module,
-    learning_rate: float,
+    learning_rate: float | optax.Schedule,
     max_gradient_norm: float | None = None,
 ) -> nnx.Optimizer:
     """Adam optimizer over a module's Params, optionally global-norm clipped.
@@ -40,7 +50,7 @@ def make_optimizer(
     Args:
         model: nnx.Module
             Module whose ``nnx.Param`` leaves are optimized.
-        learning_rate: float
+        learning_rate: float | optax.Schedule
             Adam learning rate.
         max_gradient_norm: float | None
             If set, clip the gradient's global norm to this value before the
@@ -56,41 +66,38 @@ def make_optimizer(
     return nnx.Optimizer(model, tx, wrt=nnx.Param)
 
 
-def make_warmup_policy(policy: Policy, design_dim: int) -> Policy:
-    """Uniform warm-start policy matched to the learnable policy's type.
+def make_warmup_policy(policy: Policy, design_dim: int) -> UniformPoolingPolicy:
+    """Uniform warm-start policy matched to the learnable pooled policy.
 
     Args:
         policy: Policy
-            The learnable online policy; its concrete type selects the
-            matching paramless uniform sampler.
+            The learnable online policy; must be a ``GaussPoolingPolicy``.
         design_dim: int
-            Design dimensionality; the uniform range is the squashed
-            ``[-1, 1]^design_dim`` the learnable policy also emits.
+            Design dimensionality; samples are uniform on
+            ``[-1, 1]^design_dim`` in normalized design coordinates.
 
     Returns:
-        Policy
+        UniformPoolingPolicy
             A paramless uniform policy usable by ``collect_rollout``.
     """
     low = -jnp.ones(design_dim)
     high = jnp.ones(design_dim)
     if isinstance(policy, GaussPoolingPolicy):
         return UniformPoolingPolicy(low=low, high=high)
-    if isinstance(policy, GaussRecurrentPolicy):
-        return UniformRecurrentPolicy(low=low, high=high)
     raise TypeError(f"no uniform warm-up policy for {type(policy).__name__}.")
 
 
 def init_policy_state(
-    policy: Policy,
-    learning_rate: float,
+    policy: PolicyT,
+    learning_rate: float | optax.Schedule,
     max_gradient_norm: float | None = None,
-) -> PolicyState:
+) -> PolicyState[PolicyT]:
     """Bundle the online policy with its optimizer.
 
     Args:
         policy: Policy
             Online policy.
-        learning_rate: float
+        learning_rate: float | optax.Schedule
             Adam learning rate.
         max_gradient_norm: float | None
             Global-norm clip shared with the other optimizers.
@@ -106,12 +113,12 @@ def init_policy_state(
 
 
 def init_critic_state(
-    critics: Critic,
-    targets: Critic,
-    learning_rate: float,
+    critics: CriticT,
+    targets: CriticT,
     polyak_step: float,
+    learning_rate: float | optax.Schedule,
     max_gradient_norm: float | None = None,
-) -> CriticState:
+) -> CriticState[CriticT]:
     """Bundle the online critic ensemble with its Polyak twin and optimizer.
 
     Args:
@@ -120,10 +127,10 @@ def init_critic_state(
         targets: Critic
             Target ensemble of the same concrete type, Polyak-averaged
             from ``critics``.
-        learning_rate: float
-            Adam learning rate.
         polyak_step: float
             The target ensemble's soft-update step.
+        learning_rate: float | optax.Schedule
+            Adam learning rate.
         max_gradient_norm: float | None
             Global-norm clip shared with the other optimizers.
 
@@ -144,6 +151,8 @@ def init_entropy_state(
     design_dim: int,
     learning_rate: float | None,
     max_gradient_norm: float | None = None,
+    entropy_schedule: EntropySchedule | None = None,
+    entropy_decay_rate: float = 0.0,
 ) -> EntropyState:
     """Build the SAC v2 entropy-multiplier state.
 
@@ -160,13 +169,24 @@ def init_entropy_state(
             log value. ``None`` keeps the multiplier fixed.
         max_gradient_norm: float | None
             Global-norm clip shared with the other optimizers.
+        entropy_schedule: EntropySchedule | None
+            Optional coefficient schedule; requires disabled dual learning
+            and target decay. Its epoch-zero value initializes the module.
+        entropy_decay_rate: float
+            Target-entropy decay, incompatible with a coefficient schedule.
 
     Returns:
         EntropyState
-            The entropy learner state; ``optimizer`` is ``None`` when the
-            multiplier is fixed.
+            The entropy learner state; ``optimizer`` is ``None`` for fixed
+            and scheduled multipliers.
     """
-    module = EntropyMult(init_value=init_value)
+    if entropy_schedule is not None:
+        if not callable(entropy_schedule):
+            raise TypeError("entropy_schedule must be callable")
+        if learning_rate is not None or entropy_decay_rate != 0.0:
+            raise ValueError("entropy_schedule requires entropy_learning_rate=None and entropy_decay_rate=0")
+    initial_value = entropy_schedule_value(entropy_schedule, 0) if entropy_schedule is not None else init_value
+    module = EntropyMult(init_value=initial_value)
     return EntropyState(
         module=module,
         optimizer=make_optimizer(module, learning_rate, max_gradient_norm) if learning_rate is not None else None,
@@ -205,44 +225,6 @@ def init_proposal_state(
     )
 
 
-def exp_transform(v: Array, risk_param: float) -> Array:
-    """Apply the exponential utility transform ``T_eta``.
-
-    Args:
-        v: Array
-            Input values.
-        risk_param: float
-            Risk parameter ``(alpha - 1) / alpha``. ``0`` returns ``v``
-            unchanged.
-
-    Returns:
-        Array
-            Transformed values, same shape as ``v``.
-    """
-    if risk_param == 0.0:
-        return v
-    return jnp.expm1(risk_param * v) / risk_param
-
-
-def soft_value(Y: Array, risk_param: float) -> Array:
-    """Sample estimate of the soft value ``V`` from per-sample surrogates.
-
-    Args:
-        Y: Array
-            Per-sample surrogate values, shape ``(M, ...)``.
-        risk_param: float
-            Risk parameter.
-
-    Returns:
-        Array
-            Soft value estimate, shape ``(...)``.
-    """
-    M = Y.shape[0]
-    if risk_param == 0.0:
-        return jnp.mean(Y, axis=0)
-    return (logsumexp(risk_param * Y, axis=0) - jnp.log(M)) / risk_param
-
-
 def entropy_loss(
     entropy_mult: EntropyMult,
     entropy_target: Array,
@@ -262,7 +244,7 @@ def entropy_loss(
         Array
             Scalar dual loss.
     """
-    return -entropy_mult.log_value.value * jax.lax.stop_gradient(log_prob + entropy_target)
+    return -entropy_mult.log_value[...] * jax.lax.stop_gradient(log_prob + entropy_target)
 
 
 def update_target(
@@ -293,9 +275,7 @@ def update_target(
 def flatten_belief_rows(rollout: Rollout) -> tuple[Array, Array, Array, Array, Array]:
     """Pair each rollout step's belief cloud with its history prefix.
 
-    Rows repeat every env's full observation / design cache once per step,
-    with a per-step mask selecting the valid prefix -- the RSAC analogue of
-    the SMC path's ``flatten_kernel_rows`` (no history resampling here).
+    Rows repeat each env's full caches once per step, with a mask selecting the valid prefix.
 
     Args:
         rollout: Rollout

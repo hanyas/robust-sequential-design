@@ -1,19 +1,19 @@
-"""Risk-sensitive soft actor-critic with a permutation-invariant deep-set encoder on the constant elasticity of substitution BA-MDP."""
+"""Risk-sensitive soft actor-critic with a deep-set encoder on the constant elasticity of substitution BA-MDP."""
 
 import argparse
 
+import jax.numpy as jnp
 from distrax import Block
 from flax import nnx
 from jax import random
-import jax.numpy as jnp
 
 from robayesed.bamdp import actor_critic
 from robayesed.bamdp import smc_for_bamdp
 from robayesed.critic import CriticHead
 from robayesed.critic import create_pooling_critic_ensemble
 from robayesed.envs import create_elasticity_bamdp
+from robayesed.envs.models.elasticity import make_elasticity_proposal
 from robayesed.inference import create_random_walk_kernel
-from robayesed.inference import make_cov_proposal
 from robayesed.policy import MLP
 from robayesed.policy import GaussPoolingPolicy
 from robayesed.policy import MultiHeadGaussDecoder
@@ -24,6 +24,7 @@ from robayesed.utils import format_metrics
 
 
 def main():
+    """Train RSAC on the CES BA-MDP, printing periodic SMC evaluations of the policy."""
     p = argparse.ArgumentParser()
     p.add_argument("--seed", type=int, default=42)
 
@@ -33,6 +34,7 @@ def main():
 
     p.add_argument("--alpha", type=float, default=0.995)
     p.add_argument("--discount", type=float, default=0.9)
+    p.add_argument("--slew-rate", type=float, default=0.0)
 
     p.add_argument("--custom-rwmh-scale", type=float, default=0.35)
     p.add_argument("--num-mcmc-moves", type=int, default=3)
@@ -73,7 +75,7 @@ def main():
     args = p.parse_args()
 
     kernel = create_random_walk_kernel(
-        proposal_fn=make_cov_proposal(scale=args.custom_rwmh_scale),
+        proposal_fn=make_elasticity_proposal(scale=args.custom_rwmh_scale),
         num_moves=args.num_mcmc_moves,
     )
     env = create_elasticity_bamdp(
@@ -83,7 +85,7 @@ def main():
     )
     clone = create_elasticity_bamdp(
         kernel=create_random_walk_kernel(
-            proposal_fn=make_cov_proposal(scale=args.custom_rwmh_scale),
+            proposal_fn=make_elasticity_proposal(scale=args.custom_rwmh_scale),
             num_moves=args.num_mcmc_moves,
         ),
         num_particles=args.num_eval_belief_particles,
@@ -146,7 +148,7 @@ def main():
 
     rng_key = random.PRNGKey(args.seed)
 
-    def callback(epoch):
+    def evaluation_callback(epoch):
         if epoch % args.eval_every != 0:
             return
         history, _, log_evidence, _, belief_info = smc_for_bamdp(
@@ -191,6 +193,7 @@ def main():
         reward_fn=env.reward_fn,
         alpha=args.alpha,
         discount=args.discount,
+        slew_rate=args.slew_rate,
         entropy_init_mult=args.entropy_init_mult,
         num_time_steps=args.num_time_steps,
         num_sim_envs=args.num_sim_envs,
@@ -203,10 +206,10 @@ def main():
         policy_learning_rate=args.policy_learning_rate,
         critic_learning_rate=args.critic_learning_rate,
         polyak_learning_rate=args.polyak_learning_rate,
-        entropy_learning_rate=args.entropy_learning_rate if args.entropy_learning_rate > 0.0 else None,
+        entropy_learning_rate=args.entropy_learning_rate or None,
         entropy_decay_rate=args.entropy_decay_rate,
         max_gradient_norm=args.max_gradient_norm,
-        callback=callback,
+        evaluation_callback=evaluation_callback,
     )
     print("\nTraining complete.")
 

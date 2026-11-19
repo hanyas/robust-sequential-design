@@ -5,22 +5,20 @@ from __future__ import annotations
 from functools import partial
 from typing import Callable
 
-from flax import nnx
 import jax
+import jax.numpy as jnp
+from flax import nnx
 from jax import Array
 from jax import random
-import jax.numpy as jnp
 
-from robayesed.inference import effective_sample_size
-from robayesed.inference import normalize_log_weights
-from robayesed.inference import systematic_resampling
-from robayesed.policy import GaussPoolingPolicy
-from robayesed.policy import GaussRecurrentPolicy
-from robayesed.policy import GaussSetPolicy
+from robayesed.inference.weights import effective_sample_size
+from robayesed.inference.weights import normalize_log_weights
+from robayesed.inference.weights import systematic_resampling
+from robayesed.policy.pooling import GaussPoolingPolicy
 from robayesed.types import BAMDPReward
-from robayesed.types import Belief
 from robayesed.types import BeliefDynamics
 from robayesed.types import BeliefInfo
+from robayesed.types import BeliefT
 from robayesed.types import Cache
 from robayesed.types import History
 from robayesed.types import HistoryInfo
@@ -82,19 +80,19 @@ def resample_history(
 def smc_step(
     rng_key: Array,
     history: History,
-    belief: SMCBelief,
+    belief: BeliefT,
     cache: Cache,
     alpha: float,
-    policy: GaussRecurrentPolicy | GaussPoolingPolicy | GaussSetPolicy,
-    dynamics: BeliefDynamics,
-    reward_fn: BAMDPReward,
+    policy: GaussPoolingPolicy,
+    dynamics: BeliefDynamics[BeliefT],
+    reward_fn: BAMDPReward[BeliefT],
     slew_rate: float,
     entropy_mult: float,
     ess_threshold: float,
     resample_fn: Callable,
     stochastic: bool,
     time_index: int,
-) -> tuple[History, Cache, Belief, Array, HistoryInfo, BeliefInfo]:
+) -> tuple[History, Cache, BeliefT, Array, HistoryInfo, BeliefInfo]:
     """A single BA-MDP SMC step.
 
     Args:
@@ -102,27 +100,23 @@ def smc_step(
             Random key.
         history: History
             Current history particle cloud.
-        belief: SMCBelief
+        belief: BeliefT
             Per-history-particle beliefs.
         cache: Cache
             Accumulated observation/design history buffers.
         alpha: float
-            Robustness parameter in (0, 1). The per-step log-potential
-            is ``log Psi_t = risk_param * g_t^alpha`` with
-            ``risk_param = (alpha - 1) / alpha``.
-        policy: GaussRecurrentPolicy | GaussPoolingPolicy | GaussSetPolicy
-            Recurrent design policy.
+            Robustness parameter in (0, 1); log-weights are scaled by ``risk_param = (alpha - 1) / alpha``.
+        policy: GaussPoolingPolicy
+            Pooled-history design policy.
         dynamics: BeliefDynamics
             Belief-conditioned transition; ``dynamics.sample`` advances the
             state and ``dynamics.update_belief`` performs the IBIS step.
         reward_fn: BAMDPReward
-            ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t^alpha``.
+            Per-step reward ``reward_fn(alpha, next_obs, belief, obs, design)``.
         slew_rate: float
-            Penalty on design changes.
+            Penalty on design changes inside the risk-sensitive utility.
         entropy_mult: float
-            Per-step entropy bonus weight. Adds ``-entropy_mult * log_prob``
-            to the log-weight increment when ``stochastic=True``; ignored
-            otherwise.
+            Per-step entropy coefficient in RSAC utility units; ignored unless ``stochastic=True``.
         ess_threshold: float
             ESS threshold for history resampling. ``0.0`` disables resampling.
         resample_fn: Callable
@@ -134,7 +128,7 @@ def smc_step(
             Current time step (1-indexed for the kernel).
 
     Returns:
-        tuple[History, Cache, SMCBelief, Array, HistoryInfo, BeliefInfo]
+        tuple[History, Cache, BeliefT, Array, HistoryInfo, BeliefInfo]
             Updated history, cache, belief, the scalar log-evidence
             increment for this step, and the per-step outer/inner SMC
             diagnostics.
@@ -159,27 +153,13 @@ def smc_step(
     )
 
     rng_key, sub_key = random.split(rng_key)
-    if isinstance(policy, GaussSetPolicy):
-        next_carry, design_sample, log_probs, design_mean = policy.sample_and_log_prob(
-            rng_key=sub_key,
-            belief=belief,
-            observation=particles.observations,
-        )
-    elif isinstance(policy, GaussPoolingPolicy):
-        mask = (jnp.arange(cache.designs.shape[-2]) < (time_index - 1)).astype(cache.designs.dtype)
-        next_carry, design_sample, log_probs, design_mean = policy.sample_and_log_prob(
-            rng_key=sub_key,
-            observations=cache.observations,
-            designs=cache.designs,
-            mask=mask,
-        )
-    else:
-        next_carry, design_sample, log_probs, design_mean = policy.sample_and_log_prob(
-            rng_key=sub_key,
-            carry=particles.carry,
-            observation=particles.observations,
-            design=particles.designs,
-        )
+    mask = (jnp.arange(cache.designs.shape[-2]) < (time_index - 1)).astype(cache.designs.dtype)
+    next_carry, design_sample, log_probs, design_mean = policy.sample_and_log_prob(
+        rng_key=sub_key,
+        observations=cache.observations,
+        designs=cache.designs,
+        mask=mask,
+    )
     designs = jax.lax.select(stochastic, design_sample, design_mean)
     log_probs = jax.lax.select(stochastic, log_probs, jnp.zeros_like(log_probs))
 
@@ -193,16 +173,10 @@ def smc_step(
         design=designs,
     )
 
-    rewards = reward_fn(
-        alpha=alpha,
-        next_observation=next_observations,
-        belief=belief,
-        observation=particles.observations,
-        design=designs,
+    rewards = reward_fn(alpha, next_observations, belief, particles.observations, designs)
+    log_w_inc = risk_param * (
+        rewards - slew_rate * jnp.sum(jnp.square(designs - particles.designs), axis=-1) - entropy_mult * log_probs
     )
-    slew = jax.vmap(jnp.dot)(designs - particles.designs, designs - particles.designs)
-
-    log_w_inc = risk_param * rewards - slew_rate * slew - entropy_mult * log_probs
     log_evidence_inc = jax.nn.logsumexp(history.log_weights + log_w_inc) - jax.nn.logsumexp(history.log_weights)
     next_log_weights, next_weights = normalize_log_weights(history.log_weights + log_w_inc)
 
@@ -249,9 +223,9 @@ def smc_step(
 )
 def smc_for_bamdp(
     rng_key: Array,
-    policy: GaussRecurrentPolicy | GaussPoolingPolicy | GaussSetPolicy,
-    dynamics: BeliefDynamics,
-    reward_fn: BAMDPReward,
+    policy: GaussPoolingPolicy,
+    dynamics: BeliefDynamics[BeliefT],
+    reward_fn: BAMDPReward[BeliefT],
     *,
     alpha: float,
     slew_rate: float = 0.0,
@@ -261,27 +235,26 @@ def smc_for_bamdp(
     ess_threshold: float = 0.75,
     resample_fn: Callable = systematic_resampling,
     stochastic: bool = True,
-) -> tuple[History, Belief, Array, HistoryInfo, BeliefInfo]:
+) -> tuple[History, BeliefT, Array, HistoryInfo, BeliefInfo]:
     """Run the nested SMC forward sweep for BA-MDP trajectory sampling.
 
     Args:
         rng_key: Array
             Random key.
-        policy: GaussRecurrentPolicy | GaussPoolingPolicy | GaussSetPolicy
-            Recurrent design policy (frozen during the sweep).
+        policy: GaussPoolingPolicy
+            Pooled-history design policy (frozen during the sweep).
         dynamics: BeliefDynamics
             Belief-conditioned transition object (``sample`` /
             ``init_belief`` / ``update_belief``).
         reward_fn: BAMDPReward
-            ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t^alpha``.
+            Per-step reward ``reward_fn(alpha, next_obs, belief, obs, design)``.
         alpha: float
             Robustness parameter in (0, 1).
         slew_rate: float
-            Penalty on design changes.
+            Penalty on design changes inside the risk-sensitive utility.
         entropy_mult: float
-            Per-step entropy bonus weight. Adds ``-entropy_mult * log_prob``
-            to the log-weight increment when ``stochastic=True``; ignored
-            otherwise. Pass ``0.0`` for unbiased evaluation.
+            Per-step entropy coefficient in RSAC utility units; ignored unless ``stochastic=True``.
+            Pass ``0.0`` for unbiased evaluation.
         num_time_steps: int
             Number of experimental steps T.
         num_particles: int
@@ -295,7 +268,7 @@ def smc_for_bamdp(
             deterministic mean.
 
     Returns:
-        tuple[History, SMCBelief, Array, HistoryInfo, BeliefInfo]
+        tuple[History, BeliefT, Array, HistoryInfo, BeliefInfo]
             Time-major history ``(T+1, N, ...)``; beliefs
             ``(T+1, N, ...)`` holding every step's decision-time belief
             with the final post-update belief appended; a scalar
@@ -306,7 +279,7 @@ def smc_for_bamdp(
 
     rng_key, belief_subkey, init_subkey = random.split(rng_key, 3)
     belief_keys = random.split(belief_subkey, num_particles)
-    init_belief = jax.vmap(dynamics.init_belief)(belief_keys)
+    init_belief = jax.vmap(lambda key: dynamics.init_belief(key, alpha=alpha))(belief_keys)
 
     init_carry = policy.reset(num_particles)
     init_keys = random.split(init_subkey, num_particles)
@@ -378,70 +351,3 @@ def smc_for_bamdp(
     beliefs = append_tree(all_beliefs, last_belief)
     log_evidence = jnp.sum(log_evidence_steps)
     return history, beliefs, log_evidence, history_info, belief_info
-
-
-@partial(nnx.jit, static_argnames=("resample", "resample_fn"))
-def backward_tracing(
-    rng_key: Array,
-    history: History,
-    beliefs: SMCBelief,
-    resample: bool = True,
-    resample_fn: Callable = systematic_resampling,
-) -> tuple[Particles, SMCBelief, Array]:
-    """Genealogy tracking to recover smoothed trajectories and beliefs.
-
-    Args:
-        rng_key: Array
-            Random key (used when resample=True).
-        history: History
-            Output of smc_for_bamdp (time-major), shape (T+1, N, ...).
-        beliefs: SMCBelief
-            Time-major beliefs from smc_for_bamdp, shape (T+1, N, ...).
-        resample: bool
-            If True, sample final particles proportional to weights.
-        resample_fn: Callable
-            Resampling function.
-
-    Returns:
-        tuple[Particles, SMCBelief, Array]
-            traced_particles (T+1, N, ...), traced_beliefs (T, N, ...),
-            and traced_indices (T+1, N) — the per-step ancestor index at
-            which each surviving final particle was located. Useful for
-            measuring genealogy depth via ``len(unique(traced_indices[t]))``.
-    """
-    _, num_particles = history.weights.shape
-
-    ancestor = jax.lax.select(
-        pred=resample,
-        on_true=resample_fn(rng_key, history.weights[-1]),
-        on_false=jnp.arange(num_particles, dtype=jnp.int32),
-    )
-
-    last_particles = tree_take(
-        jax.tree.map(lambda x: x[-1], history.particles),
-        ancestor,
-    )
-
-    def tracing_fn(idx, args):
-        particles, ancestors = args
-        a = ancestors[idx]
-        return a, (a, tree_take(particles, a))
-
-    _, (traced_indices_inner, traced_particles) = jax.lax.scan(
-        f=tracing_fn,
-        init=ancestor,
-        xs=(
-            jax.tree.map(lambda x: x[:-1], history.particles),
-            history.ancestors[1:],
-        ),
-        reverse=True,
-    )
-
-    traced_particles = append_tree(traced_particles, last_particles)
-    traced_beliefs = jax.vmap(tree_take, in_axes=(0, 0))(
-        jax.tree.map(lambda x: x[:-1], beliefs),
-        traced_indices_inner,
-    )
-    traced_indices = jnp.concatenate([traced_indices_inner, ancestor[None, :]], axis=0)
-
-    return traced_particles, traced_beliefs, traced_indices

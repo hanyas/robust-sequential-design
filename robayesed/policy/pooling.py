@@ -1,12 +1,11 @@
-"""NNX permutation-invariant deep-set Gaussian policy over (design, observation) history pairs."""
+"""NNX deep-set Gaussian policy with direct latest-pair input."""
 
 from __future__ import annotations
 
+import jax.numpy as jnp
 from distrax import Bijector
 from flax import nnx
 from jax import Array
-import jax.numpy as jnp
-import optax
 
 from robayesed.arch import PoolingEncoder
 from robayesed.policy.decoder import GaussDecoder
@@ -15,7 +14,7 @@ from robayesed.policy.head import UniformPolicyHead
 
 
 class GaussPoolingPolicy(nnx.Module):
-    """Permutation-invariant deep-set policy: history encoder -> Gaussian head."""
+    """Gaussian policy using pooled history plus the latest observation/design pair."""
 
     def __init__(
         self,
@@ -29,10 +28,8 @@ class GaussPoolingPolicy(nnx.Module):
             encoder: PoolingEncoder
                 Permutation-invariant deep-set encoder over history pairs.
             decoder: GaussDecoder
-                Maps the pooled history encoding (concatenated with the current
-                observation and last design) to (mean, log_std) of the base
-                Gaussian. Its ``input_dim`` must be
-                ``pooling_dim + obs_dim + design_dim``.
+                Maps the decoder input to (mean, log_std) of the base Gaussian.
+                Its ``input_dim`` must be ``encoder.dim + obs_dim + design_dim``.
             bijector: Bijector
                 Invertible map applied to the base Gaussian (e.g. Tanh
                 squash) to produce the sampling distribution.
@@ -42,10 +39,11 @@ class GaussPoolingPolicy(nnx.Module):
 
     @property
     def dim(self) -> int:
+        """Design dimensionality."""
         return self.head.dim
 
     def reset(self, batch_size: int) -> None:
-        """Return ``None`` to match the recurrent-policy carry interface.
+        """Return ``None``; the pooled policy keeps no per-sequence state.
 
         Args:
             batch_size: int
@@ -76,10 +74,9 @@ class GaussPoolingPolicy(nnx.Module):
             Array
                 Pooled history encoding concatenated with the current
                 observation and last design, shape
-                ``(..., pooling_dim + obs_dim + design_dim)``.
+                ``(..., encoder.dim + obs_dim + design_dim)``.
         """
         pooled = self.encoder(observations, designs, mask.astype(designs.dtype))
-
         k = mask.sum(-1).astype(jnp.int32)
         k = jnp.broadcast_to(k, observations.shape[:-2])
 
@@ -113,7 +110,7 @@ class GaussPoolingPolicy(nnx.Module):
         Returns:
             tuple[None, Array, Array]
                 ``(None, sampled_design, deterministic_mean_design)``. The
-                first slot mirrors the recurrent-policy carry interface.
+                first slot is the (absent) policy state.
         """
         hidden = self.encode(observations, designs, mask)
         design, mean = self.head.sample(rng_key, hidden)
@@ -221,6 +218,7 @@ class UniformPoolingPolicy(nnx.Module):
 
     @property
     def dim(self) -> int:
+        """Design dimensionality."""
         return self.head.dim
 
     def reset(self, batch_size: int) -> None:
@@ -266,48 +264,27 @@ class UniformPoolingPolicy(nnx.Module):
         next_design = self.head.sample(rng_key, observations.shape[:-2])
         return None, next_design, next_design
 
+    def mean(
+        self,
+        observations: Array,
+        designs: Array,
+        mask: Array,
+    ) -> tuple[None, Array]:
+        """Return the midpoint of the uniform design range.
 
-@nnx.jit
-def train_gauss_pooling_policy(
-    policy: GaussPoolingPolicy,
-    optimizer: nnx.Optimizer,
-    observations: Array,
-    designs: Array,
-    masks: Array,
-    targets: Array,
-    sign: float = 1.0,
-) -> tuple[Array, Array]:
-    """Take a single Adam step on a batch of decision triples.
+        Args:
+            observations: Array
+                Full observation cache; only its leading shape is used.
+            designs: Array
+                Full design cache. Ignored.
+            mask: Array
+                Per-pair validity mask. Ignored.
 
-    Args:
-        policy: GaussPoolingPolicy
-            Policy whose parameters will be updated.
-        optimizer: nnx.Optimizer
-            Optimiser wrapping ``policy``.
-        observations: Array
-            Per-row observation cache, shape ``(B, T + 1, obs_dim)``.
-        designs: Array
-            Per-row design cache, shape ``(B, T, design_dim)``.
-        masks: Array
-            Per-row pair-validity mask, shape ``(B, T)``.
-        targets: Array
-            Designs to score, shape ``(B, design_dim)``.
-        sign: float
-            Multiplier on the loss. Defaults to ``+1`` (gradient descent on
-            ``+log_probs``); pass ``-1`` to flip the gradient direction
-            (e.g. when the risk parameter $\\eta_\\alpha$ is negative).
-
-    Returns:
-        tuple[Array, Array]
-            Scalar M-step loss and the global L2 gradient norm before the
-            optimizer update (``optax.global_norm``).
-    """
-
-    def loss_fn(p: GaussPoolingPolicy) -> Array:
-        log_probs = p.log_prob(targets, observations, designs, masks)
-        return -1.0 * sign * jnp.mean(log_probs)
-
-    loss, grads = nnx.value_and_grad(loss_fn)(policy)
-    grad_norm = optax.global_norm(grads)
-    optimizer.update(policy, grads)
-    return loss, grad_norm
+        Returns:
+            tuple[None, Array]
+                ``(None, midpoint)`` broadcast to shape ``(..., design_dim)``.
+        """
+        del designs, mask
+        midpoint = 0.5 * (self.head.low + self.head.high)
+        mean = jnp.broadcast_to(midpoint, observations.shape[:-2] + (self.dim,))
+        return None, mean

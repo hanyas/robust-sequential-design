@@ -5,29 +5,33 @@ from __future__ import annotations
 from functools import partial
 from typing import Callable
 
-from flax import nnx
 import jax
+import jax.numpy as jnp
+from flax import nnx
 from jax import Array
 from jax import random
-import jax.numpy as jnp
 
 from robayesed.bamdp._rsac_core import entropy_loss
-from robayesed.bamdp._rsac_core import exp_transform
 from robayesed.bamdp._rsac_core import init_critic_state
 from robayesed.bamdp._rsac_core import init_entropy_state
 from robayesed.bamdp._rsac_core import init_policy_state
 from robayesed.bamdp._rsac_core import init_proposal_state
 from robayesed.bamdp._rsac_core import make_warmup_policy
-from robayesed.bamdp._rsac_core import soft_value
 from robayesed.bamdp._rsac_core import update_proposal
 from robayesed.bamdp._rsac_core import update_target
+from robayesed.bamdp.schedules import EntropySchedule
+from robayesed.bamdp.schedules import entropy_schedule_value
 from robayesed.bamdp.types import CriticState
 from robayesed.bamdp.types import EntropyState
 from robayesed.bamdp.types import PolicyState
 from robayesed.buffer import ReplayBuffer
 from robayesed.buffer import TransitionBatch
-from robayesed.critic import PoolingCriticEnsemble
-from robayesed.policy import GaussPoolingPolicy
+from robayesed.critic.pooling import PoolingCriticEnsemble
+from robayesed.numerics import exponential_mean
+from robayesed.numerics import exponential_mse
+from robayesed.numerics import soft_value
+from robayesed.policy.pooling import GaussPoolingPolicy
+from robayesed.policy.pooling import UniformPoolingPolicy
 from robayesed.types import BAMDPReward
 from robayesed.types import BeliefDynamics
 from robayesed.types import Cache
@@ -63,11 +67,12 @@ def step_mask(time_index: Array, num_time_steps: int) -> Array:
 )
 def collect_rollout(
     rng_key: Array,
-    policy: GaussPoolingPolicy,
+    policy: GaussPoolingPolicy | UniformPoolingPolicy,
     dynamics: BeliefDynamics,
     reward_fn: BAMDPReward,
     *,
     alpha: float,
+    slew_rate: float = 0.0,
     num_time_steps: int,
     num_sim_envs: int,
     stochastic: bool = True,
@@ -77,15 +82,18 @@ def collect_rollout(
     Args:
         rng_key: Array
             Random key.
-        policy: GaussPoolingPolicy
-            Pooled-history Gaussian policy sampling one design per step.
+        policy: GaussPoolingPolicy | UniformPoolingPolicy
+            Pooled-history policy sampling one design per step.
         dynamics: BeliefDynamics
             Belief-conditioned transition.
         reward_fn: BAMDPReward
             Per-step reward.
         alpha: float
-            Sibson robustness parameter threaded into ``dynamics`` and
+            Information-objective robustness parameter threaded into ``dynamics`` and
             ``reward_fn``.
+        slew_rate: float
+            Penalty on squared changes between consecutive designs. The
+            initial previous design is zero.
         num_time_steps: int
             Episode horizon ``T``.
         num_sim_envs: int
@@ -115,6 +123,8 @@ def collect_rollout(
             mask=mask,
         )
         design = jnp.where(stochastic, design_sample, design_mean)
+        # At time_index = 0 this wraps to the cache's still-zero last design.
+        previous_design = cache.designs[:, time_index - 1]
 
         observation = cache.observations[:, time_index]
         next_observation = dynamics.sample(
@@ -124,13 +134,8 @@ def collect_rollout(
             observation=observation,
             design=design,
         )
-        reward = reward_fn(
-            alpha=alpha,
-            next_observation=next_observation,
-            belief=belief,
-            observation=observation,
-            design=design,
-        )
+        reward = reward_fn(alpha, next_observation, belief, observation, design)
+        reward -= slew_rate * jnp.sum(jnp.square(design - previous_design), axis=-1)
 
         cache = cache._replace(
             observations=cache.observations.at[:, time_index + 1].set(next_observation),
@@ -148,7 +153,7 @@ def collect_rollout(
 
     rng_key, belief_key, obs_key, scan_key = random.split(rng_key, 4)
 
-    init_belief = jax.vmap(dynamics.init_belief)(random.split(belief_key, num_sim_envs))
+    init_belief = jax.vmap(lambda key: dynamics.init_belief(key, alpha=alpha))(random.split(belief_key, num_sim_envs))
     init_obs = jax.vmap(dynamics.likelihood.init)(random.split(obs_key, num_sim_envs))
 
     init_cache = Cache(
@@ -181,11 +186,12 @@ def execute_policy(
     reward_fn: BAMDPReward,
     *,
     alpha: float,
+    slew_rate: float = 0.0,
     num_time_steps: int,
     num_sim_envs: int,
     stochastic: bool = True,
 ) -> dict:
-    """Eval-only rollout in the dict layout shared by both variants.
+    """Eval-only rollout returned as a dict of arrays.
 
     Args:
         rng_key: Array
@@ -197,7 +203,10 @@ def execute_policy(
         reward_fn: BAMDPReward
             Per-step reward.
         alpha: float
-            Sibson robustness parameter.
+            Information-objective robustness parameter.
+        slew_rate: float
+            Penalty on squared changes between consecutive designs. The
+            initial previous design is zero.
         num_time_steps: int
             Episode horizon ``T``.
         num_sim_envs: int
@@ -218,6 +227,7 @@ def execute_policy(
         dynamics=dynamics,
         reward_fn=reward_fn,
         alpha=alpha,
+        slew_rate=slew_rate,
         num_time_steps=num_time_steps,
         num_sim_envs=num_sim_envs,
         stochastic=stochastic,
@@ -240,7 +250,7 @@ def bellman_targets(
     entropy_value: Array,
     num_design_samples: int,
 ) -> Array:
-    """Risk-sensitive TD values in ``T_eta``-space, per transition.
+    """Raw risk-sensitive TD values, per transition.
 
     Args:
         rng_key: Array
@@ -264,7 +274,7 @@ def bellman_targets(
 
     Returns:
         Array
-            TD values in ``T_eta``-space, shape ``(B,)``.
+            Raw TD values, shape ``(B,)``.
     """
     observations = batch.observations
     designs = batch.designs
@@ -284,8 +294,10 @@ def bellman_targets(
     soft_q = q_min - entropy_value * sampled_next_log_probs
     next_value = soft_value(soft_q, risk_param)
 
-    td_values = batch.reward + discount * batch.continuation * next_value
-    return exp_transform(td_values, risk_param)
+    continuation = discount * batch.continuation
+    next_value = jnp.where(continuation != 0.0, next_value, 0.0)
+    td_values = batch.reward + continuation * next_value
+    return td_values
 
 
 def critic_loss(
@@ -295,13 +307,13 @@ def critic_loss(
     *,
     risk_param: float,
 ) -> tuple[Array, Array]:
-    """MSE in ``T_eta``-space between per-head Q and shared values.
+    """MSE in ``T_eta``-space between per-head Q and raw TD values.
 
     Args:
         critics: PoolingCriticEnsemble
             Online critic ensemble.
         values: Array
-            Pre-computed TD values in ``T_eta``-space, shape ``(B,)``.
+            Pre-computed raw TD values, shape ``(B,)``.
         batch: TransitionBatch
             Sampled flat transitions supplying the observation / design
             caches, decision times, and the design taken at each row.
@@ -310,15 +322,14 @@ def critic_loss(
 
     Returns:
         tuple[Array, Array]
-            ``(loss, stop_gradient(hidden))``. The hidden states are
-            reused by the policy update to skip a second critic encode.
+            ``(loss, stop_gradient(hidden))``. These features describe the critic
+            before its optimizer update; re-encode after changing its parameters.
     """
     designs = batch.designs
     mask = step_mask(batch.time_index, designs.shape[-2])
     hidden = critics.encode(observations=batch.observations, designs=designs, mask=mask)
     q_values = critics.evaluate(hidden, batch.design)
-    squared_errors = (exp_transform(q_values, risk_param) - values[None]) ** 2
-    loss = jnp.mean(squared_errors)
+    loss = exponential_mse(q_values, values[None], risk_param)
     return loss, jax.lax.stop_gradient(hidden)
 
 
@@ -344,8 +355,7 @@ def policy_loss(
             Online critic ensemble (post-update; held constant via
             ``argnums=0`` in the calling ``value_and_grad``).
         critic_hidden: Array
-            Stop-gradient'd critic hidden states from the preceding
-            ``critic_loss`` forward.
+            Stop-gradient critic features recomputed after the critic update.
         batch: TransitionBatch
             Sampled flat transitions supplying the observation / design
             caches and decision times.
@@ -375,7 +385,7 @@ def policy_loss(
     q_min = jnp.min(q_values, axis=0)
 
     soft_q = q_min - entropy_value * sampled_log_probs
-    loss = -jnp.mean(exp_transform(soft_q, risk_param))
+    loss = -exponential_mean(soft_q, risk_param)
     log_prob_mean = jnp.mean(sampled_log_probs)
     return loss, log_prob_mean
 
@@ -391,8 +401,8 @@ def policy_loss(
 def training_step(
     rng_key: Array,
     batch: TransitionBatch,
-    policy_state: PolicyState,
-    critic_state: CriticState,
+    policy_state: PolicyState[GaussPoolingPolicy],
+    critic_state: CriticState[PoolingCriticEnsemble],
     entropy_state: EntropyState,
     *,
     risk_param: float,
@@ -441,8 +451,18 @@ def training_step(
     def _critic_loss(critics):
         return critic_loss(critics, values, batch, risk_param=risk_param)
 
-    (critic_loss_value, critic_hidden), grads = nnx.value_and_grad(_critic_loss, has_aux=True)(critic_state.module)
+    (critic_loss_value, _), grads = nnx.value_and_grad(_critic_loss, has_aux=True)(critic_state.module)
     critic_state.optimizer.update(critic_state.module, grads)
+
+    # The encoder was updated with the critic heads; use the same parameter
+    # version for both parts of the critic during policy improvement.
+    critic_hidden = jax.lax.stop_gradient(
+        critic_state.module.encode(
+            observations=batch.observations,
+            designs=batch.designs,
+            mask=step_mask(batch.time_index, batch.designs.shape[-2]),
+        )
+    )
 
     def _policy_loss(policy, critics):
         return policy_loss(
@@ -465,7 +485,9 @@ def training_step(
         "critic/loss": critic_loss_value,
         "policy/loss": policy_loss_value,
         "policy/log_prob": log_prob,
+        "policy/action_entropy": -log_prob,
         "entropy/value": entropy_value,
+        "entropy/target": entropy_state.target,
     }
 
     if entropy_state.optimizer is not None:
@@ -491,13 +513,12 @@ def train_actor_critic(
     *,
     alpha: float,
     discount: float = 0.99,
+    slew_rate: float = 0.0,
     entropy_init_mult: float = 1.0,
     num_time_steps: int,
     num_sim_envs: int,
     max_buffer_size: int,
     min_buffer_size: int,
-    window_length: int = 0,
-    burn_in_length: int = 0,
     num_learning_epochs: int,
     num_shared_updates: int,
     shared_batch_size: int,
@@ -507,10 +528,12 @@ def train_actor_critic(
     polyak_learning_rate: float = 0.005,
     entropy_learning_rate: float | None = 3e-4,
     entropy_decay_rate: float = 0.0,
+    entropy_schedule: EntropySchedule | None = None,
     max_gradient_norm: float | None = None,
     proposal_learning_rate: float = 3e-4,
     proposal_batch_size: int | None = None,
-    callback: Callable | None = None,
+    evaluation_callback: Callable | None = None,
+    metrics_callback: Callable[[int, dict[str, Array]], None] | None = None,
 ) -> GaussPoolingPolicy:
     """Risk-sensitive SAC training loop on the BA-MDP, pooled variant.
 
@@ -520,9 +543,6 @@ def train_actor_critic(
         GaussPoolingPolicy
             The trained online policy.
     """
-    if window_length != 0 or burn_in_length != 0:
-        raise ValueError("window_length / burn_in_length are only supported by the recurrent-history variant.")
-
     risk_param = (alpha - 1.0) / alpha
 
     policy_state = init_policy_state(
@@ -542,6 +562,8 @@ def train_actor_critic(
         design_dim=dynamics.design_dim,
         learning_rate=entropy_learning_rate,
         max_gradient_norm=max_gradient_norm,
+        entropy_schedule=entropy_schedule,
+        entropy_decay_rate=entropy_decay_rate,
     )
     proposal_state = init_proposal_state(
         dynamics=dynamics,
@@ -565,6 +587,7 @@ def train_actor_critic(
             dynamics=dynamics,
             reward_fn=reward_fn,
             alpha=alpha,
+            slew_rate=slew_rate,
             num_time_steps=num_time_steps,
             num_sim_envs=num_sim_envs,
         )
@@ -586,8 +609,10 @@ def train_actor_critic(
             )
 
     for epoch in range(num_learning_epochs):
-        if callback is not None:
-            callback(epoch)
+        if entropy_schedule is not None:
+            entropy_state.module.log_value[...] = jnp.log(entropy_schedule_value(entropy_schedule, epoch))
+        if evaluation_callback is not None:
+            evaluation_callback(epoch)
 
         rng_key, rollout_key = random.split(rng_key)
         rollout = collect(rollout_key, policy)
@@ -602,10 +627,11 @@ def train_actor_critic(
                 batch_size=proposal_batch,
             )
 
+        epoch_metrics = []
         for _ in range(num_shared_updates):
             rng_key, sample_key, step_key = random.split(rng_key, 3)
             batch = buffer.sample_transitions(buffer_state, sample_key, shared_batch_size)
-            training_step(
+            metrics = training_step(
                 rng_key=step_key,
                 batch=batch,
                 policy_state=policy_state,
@@ -615,11 +641,18 @@ def train_actor_critic(
                 discount=discount,
                 num_design_samples=num_design_samples,
             )
+            if metrics_callback is not None:
+                epoch_metrics.append(metrics)
+
+        if metrics_callback is not None:
+            metrics_callback(
+                epoch + 1, jax.tree.map(lambda *xs: jnp.stack(xs), *epoch_metrics) if epoch_metrics else {}
+            )
 
         if entropy_state.optimizer is not None:
             entropy_state = entropy_state._replace(target=entropy_state.target - entropy_decay_rate)
 
-    if callback is not None:
-        callback(num_learning_epochs)
+    if evaluation_callback is not None:
+        evaluation_callback(num_learning_epochs)
 
     return policy

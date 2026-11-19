@@ -1,11 +1,11 @@
-"""Risk-sensitive soft actor-critic with a permutation-invariant deep-set encoder on the linear BA-MDP with closed-form Kalman belief updates."""
+"""Risk-sensitive soft actor-critic with a deep-set encoder on the linear BA-MDP with closed-form Kalman beliefs."""
 
 import argparse
 
+import jax.numpy as jnp
 from distrax import Block
 from flax import nnx
 from jax import random
-import jax.numpy as jnp
 
 from robayesed.bamdp import actor_critic
 from robayesed.bamdp import smc_for_bamdp
@@ -25,6 +25,7 @@ from robayesed.utils import format_metrics
 
 
 def main():
+    """Train RSAC on the Kalman-belief linear BA-MDP, evaluating periodically with an SMC-belief clone."""
     p = argparse.ArgumentParser()
     p.add_argument("--seed", type=int, default=42)
 
@@ -33,6 +34,7 @@ def main():
 
     p.add_argument("--alpha", type=float, default=1.65)
     p.add_argument("--discount", type=float, default=0.99)
+    p.add_argument("--slew-rate", type=float, default=0.0)
 
     p.add_argument("--custom-rwmh-scale", type=float, default=1.25)
     p.add_argument("--num-mcmc-moves", type=int, default=3)
@@ -141,7 +143,7 @@ def main():
 
     rng_key = random.PRNGKey(args.seed)
 
-    def callback(epoch):
+    def evaluation_callback(epoch):
         if epoch % args.eval_every != 0:
             return
         history, _, log_evidence, _, belief_info = smc_for_bamdp(
@@ -186,6 +188,7 @@ def main():
         reward_fn=env.reward_fn,
         alpha=args.alpha,
         discount=args.discount,
+        slew_rate=args.slew_rate,
         entropy_init_mult=args.entropy_init_mult,
         num_time_steps=args.num_time_steps,
         num_sim_envs=args.num_sim_envs,
@@ -198,10 +201,10 @@ def main():
         policy_learning_rate=args.policy_learning_rate,
         critic_learning_rate=args.critic_learning_rate,
         polyak_learning_rate=args.polyak_learning_rate,
-        entropy_learning_rate=args.entropy_learning_rate if args.entropy_learning_rate > 0.0 else None,
+        entropy_learning_rate=args.entropy_learning_rate or None,
         entropy_decay_rate=args.entropy_decay_rate,
         max_gradient_norm=args.max_gradient_norm,
-        callback=callback,
+        evaluation_callback=evaluation_callback,
     )
     print("\nTraining complete.")
 

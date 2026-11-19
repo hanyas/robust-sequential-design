@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import jax.numpy as jnp
 from distrax import Bijector
 from distrax import MultivariateNormalDiag
 from distrax import Transformed
 from flax import nnx
 from jax import Array
 from jax import random
-import jax.numpy as jnp
 
 from robayesed.policy.decoder import GaussDecoder
 
@@ -32,6 +32,7 @@ class GaussPolicyHead(nnx.Module):
 
     @property
     def dim(self) -> int:
+        """Design dimensionality."""
         return self.decoder.dim
 
     def dist(self, hidden: Array) -> tuple[Transformed, Array]:
@@ -144,6 +145,7 @@ class UniformPolicyHead(nnx.Module):
 
     @property
     def dim(self) -> int:
+        """Design dimensionality."""
         return self._dim
 
     def sample(self, rng_key: Array, batch_shape: tuple[int, ...] = ()) -> Array:

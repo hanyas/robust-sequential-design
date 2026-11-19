@@ -14,15 +14,21 @@ dependencies = [
   "flax>=0.8.5",
   "optax>=0.2.3",
   "distrax>=0.1.5",
-  "matplotlib>=3.8",
   "numpy>=1.26",
-  "tqdm>=4.66",
-  "wandb>=0.17",
 ]
 
 [project.optional-dependencies]
+experiments = [
+  "scipy>=1.11",
+  "wandb>=0.17",
+]
 test = [
   "pytest>=8.0",
+  "scipy>=1.11",
+]
+lint = [
+  "black==26.5.1",
+  "isort==8.0.1",
 ]
 
 [tool.setuptools.packages.find]
@@ -34,7 +40,16 @@ testpaths = ["tests"]
 
 [tool.black]
 line-length = 120
+target-version = ["py311"]
 
 [tool.isort]
 profile = "black"
-line_length = 120
+force_single_line = true
+
+[tool.pylint.design]
+max-args = 10
+max-locals = 16
+
+[tool.pyright]
+stubPath = "typings"
+exclude = ["experiments/artifacts"]

@@ -1,65 +1,41 @@
-"""J_alpha from ``execute_policy`` returns vs from ``smc_for_bamdp`` log-evidence.
-
-The RSAC eval callbacks used to estimate the risk-sensitive objective by rolling
-out ``execute_policy`` and forming, from the per-episode returns ``R``,
-
-    J_alpha = (logsumexp(risk_param * R) - log N) / risk_param.
-
-They now read ``log_evidence`` straight out of ``smc_for_bamdp`` and set
-
-    J_alpha = log_evidence / risk_param.
-
-Both rollout paths draw the next observation from the same alpha-tilted
-belief-predictive ``dynamics.sample`` and score it with the same ``reward_fn``.
-``smc_for_bamdp`` adds history log-weights, optional resampling, a slew penalty
-and an entropy bonus on top. Under the eval settings the callbacks actually use
--- ``slew_rate=0``, ``ess_threshold=0`` (history resampling disabled) and no
-entropy term -- the per-step log-evidence increment is
-``logsumexp(W + risk_param * r) - logsumexp(W)``, and with the weights never
-resampled these telescope to ``logsumexp(risk_param * R) - log N``. So the two
-J_alpha expressions are the *same* estimator, not merely two estimators of the
-same quantity.
-
-``test_smc_log_evidence_matches_return_logsumexp`` pins the exact identity down
-on shared trajectories; ``test_execute_policy_and_smc_agree_on_jalpha`` checks
-the two full pipelines land on the same value up to Monte-Carlo noise.
-"""
+"""J_alpha from ``execute_policy`` returns vs from ``smc_for_bamdp`` log-evidence."""
 
 from __future__ import annotations
 
+import jax.numpy as jnp
+import pytest
 from distrax import Block
 from flax import nnx
 from jax import Array
 from jax import random
-import jax.numpy as jnp
 from jax.scipy.special import logsumexp
 
 from robayesed.bamdp import execute_policy
 from robayesed.bamdp import smc_for_bamdp
 from robayesed.envs import create_linear_kalman_bamdp
-from robayesed.policy import GaussRecurrentPolicy
+from robayesed.policy import GaussPoolingPolicy
 from robayesed.policy import MultiHeadGaussDecoder
-from robayesed.policy import RecurrentEncoder
+from robayesed.policy import PairTokenizer
+from robayesed.policy import PoolingEncoder
 from robayesed.policy import Tanh
 
 ALPHA = 1.65
 RISK_PARAM = (ALPHA - 1.0) / ALPHA
 
 
-def _build_policy(env, seed: int = 0) -> GaussRecurrentPolicy:
-    """A small fixed recurrent policy usable by both rollout paths."""
+def _build_policy(env, seed: int = 0) -> GaussPoolingPolicy:
+    """A small fixed pooled-history policy usable by both rollout paths."""
     rngs = nnx.Rngs(seed)
-    cell_dim = (16,)
-    return GaussRecurrentPolicy(
-        encoder=RecurrentEncoder(
-            obs_dim=env.obs_dim,
-            design_dim=env.design_dim,
+    pooling_dim = 16
+    return GaussPoolingPolicy(
+        encoder=PoolingEncoder(
+            PairTokenizer(env.obs_dim, env.design_dim),
             hidden_dim=(32,),
-            cell_dim=cell_dim,
+            pooling_dim=pooling_dim,
             rngs=rngs,
         ),
         decoder=MultiHeadGaussDecoder(
-            input_dim=cell_dim[-1],
+            input_dim=pooling_dim + env.obs_dim + env.design_dim,
             hidden_dim=(32,),
             output_dim=env.design_dim,
             init_log_std=0.0,
@@ -77,7 +53,8 @@ def _jalpha_from_returns(returns: Array, risk_param: float) -> Array:
     return (logsumexp(risk_param * returns) - jnp.log(num_particles)) / risk_param
 
 
-def test_smc_log_evidence_matches_return_logsumexp() -> None:
+@pytest.mark.parametrize("alpha", [0.5, ALPHA])
+def test_smc_log_evidence_matches_return_logsumexp(alpha) -> None:
     """On its own trajectories, ``log_evidence / risk_param`` equals the old formula."""
     env = create_linear_kalman_bamdp()
     policy = _build_policy(env)
@@ -92,7 +69,7 @@ def test_smc_log_evidence_matches_return_logsumexp() -> None:
             policy=policy,
             dynamics=env.dynamics,
             reward_fn=env.reward_fn,
-            alpha=ALPHA,
+            alpha=alpha,
             slew_rate=0.0,
             entropy_mult=0.0,
             num_time_steps=num_time_steps,
@@ -101,8 +78,9 @@ def test_smc_log_evidence_matches_return_logsumexp() -> None:
             stochastic=stochastic,
         )
         returns = jnp.sum(history.rewards, axis=0)
-        j_returns = _jalpha_from_returns(returns, RISK_PARAM)
-        j_evidence = log_evidence / RISK_PARAM
+        risk_param = (alpha - 1.0) / alpha
+        j_returns = _jalpha_from_returns(returns, risk_param)
+        j_evidence = log_evidence / risk_param
         assert jnp.allclose(j_returns, j_evidence, atol=1e-3, rtol=1e-4), (
             f"stochastic={stochastic}: "
             f"J from returns {float(j_returns):.6f} != "

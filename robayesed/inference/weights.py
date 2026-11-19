@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import jax
+import jax.numpy as jnp
 from jax import Array
 from jax import random
-import jax.numpy as jnp
 
 
 def normalize_log_weights(log_weights: Array) -> tuple[Array, Array]:
@@ -19,8 +19,7 @@ def normalize_log_weights(log_weights: Array) -> tuple[Array, Array]:
         tuple[Array, Array]
             ``(log_weights, weights)`` normalised along the last axis.
     """
-    log_norm = jax.nn.logsumexp(log_weights, axis=-1, keepdims=True)
-    normalized = log_weights - log_norm
+    normalized = jax.nn.log_softmax(log_weights, axis=-1)
     return normalized, jnp.exp(normalized)
 
 
@@ -35,7 +34,7 @@ def effective_sample_size(log_weights: Array) -> Array:
         Array
             ESS in [1, M], shape (...).
     """
-    weights = jnp.exp(log_weights - jax.nn.logsumexp(log_weights, axis=-1, keepdims=True))
+    _, weights = normalize_log_weights(log_weights)
     return 1.0 / jnp.sum(jnp.square(weights), axis=-1)
 
 
@@ -58,25 +57,3 @@ def systematic_resampling(rng_key: Array, weights: Array) -> Array:
     grid = (jnp.arange(num_particles, dtype=weights.dtype) + u) / num_particles
     indices = jnp.searchsorted(cumsum, grid, side="right")
     return jnp.clip(indices, 0, num_particles - 1).astype(jnp.int32)
-
-
-def multinomial_resampling(rng_key: Array, weights: Array) -> Array:
-    """Multinomial resampling: i.i.d. categorical draws from the weights.
-
-    Args:
-        rng_key: Array
-            Random key.
-        weights: Array
-            Normalised weights, shape (M,).
-
-    Returns:
-        Array
-            Ancestor indices, shape (M,).
-    """
-    num_particles = weights.shape[0]
-    return random.choice(
-        key=rng_key,
-        a=jnp.arange(num_particles, dtype=jnp.int32),
-        shape=(num_particles,),
-        p=weights,
-    )

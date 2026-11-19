@@ -3,18 +3,16 @@
 from __future__ import annotations
 
 from functools import partial
-from typing import Callable, NamedTuple
+from typing import Callable
+from typing import NamedTuple
 
-import distrax
-from distrax import Block
-from distrax import Lambda
-from distrax import MultivariateNormalDiag
-from distrax import MultivariateNormalTri
-from distrax import ScalarAffine
-from distrax import Transformed
-from jax import Array
 import jax.numpy as jnp
+from distrax import Block
+from distrax import MultivariateNormalDiag
+from distrax import ScalarAffine
+from jax import Array
 
+from robayesed.envs.priors import LogNormalPrior as LogNormalPrior
 from robayesed.inference.types import Kernel
 from robayesed.inference.weights import systematic_resampling
 
@@ -22,28 +20,12 @@ _DESIGN_SHIFT = 0.0
 _DESIGN_SCALE = 5.0
 
 
-class LogNormalPrior(NamedTuple):
-    r"""Log-normal prior $\theta = \exp(z)$ with $z \sim \mathcal{N}(\mu, \Sigma)$."""
-
-    log_mean: Array
-    log_cov: Array
-
-    def _dist(self) -> Transformed:
-        base = distrax.MultivariateNormalFullCovariance(
-            loc=self.log_mean,
-            covariance_matrix=self.log_cov,
-        )
-        bijector = Block(Lambda(jnp.exp), ndims=1)
-        return Transformed(distribution=base, bijector=bijector)
-
-    def log_prob(self, theta: Array) -> Array:
-        return self._dist().log_prob(theta)
-
-    def sample(self, rng_key: Array, sample_shape: tuple[int, ...]) -> Array:
-        return self._dist().sample(seed=rng_key, sample_shape=sample_shape)
-
-
 class CartpoleLikelihood(NamedTuple):
+    """Euler-discretised cartpole with Gaussian noise on the velocity updates.
+
+    Observations are ``(s, q, ds, dq)``; parameters are pole length, pole mass, and cart mass.
+    """
+
     obs_dim: int = 4
     param_dim: int = 3
     design_dim: int = 1
@@ -52,9 +34,11 @@ class CartpoleLikelihood(NamedTuple):
     jitter_scale: float = 1e-4
 
     def _bijector(self):
+        """Affine map from normalised designs to the cart force."""
         return Block(ScalarAffine(shift=_DESIGN_SHIFT, scale=_DESIGN_SCALE), ndims=1)
 
     def _drift(self, theta: Array, obs: Array, design: Array) -> Array:
+        """Euler increment of the state."""
         s, q, ds, dq = obs
         l, mp, mc = theta
         u = self._bijector().forward(design)[0]
@@ -82,40 +66,13 @@ class CartpoleLikelihood(NamedTuple):
 
         return self.step_size * jnp.array([ds, dq, dds, ddq])
 
-    def _drift(self, theta: Array, obs: Array, design: Array) -> Array:
-        s, q, ds, dq = obs
-        l, mp, mc = theta
-        u = self._bijector().forward(design)[0]
-
-        g = 9.81
-        cart_damp, cart_stiff = 1e-2, 1e-2
-        pole_damp, pole_stiff = 1e-2, 1e-2
-
-        sin_q = jnp.sin(q)
-        cos_q = jnp.cos(q)
-
-        # Uniform rod inertia about the pivot:
-        J = (4.0 / 3.0) * mp * l**2
-
-        # Mass-matrix entries for coordinates (s, q).
-        A = mc + mp
-        B = mp * l * cos_q
-
-        # Generalized force and torque.
-        rhs_s = u - cart_damp * ds - cart_stiff * s + mp * l * sin_q * dq**2
-        rhs_q = -mp * g * l * sin_q - pole_damp * dq - pole_stiff * q
-        inv_det = 1.0 / (A * J - B**2)
-
-        dds = inv_det * (J * rhs_s - B * rhs_q)
-        ddq = inv_det * (A * rhs_q - B * rhs_s)
-
-        return self.step_size * jnp.array([ds, dq, dds, ddq])
-
     def _noise_std(self) -> Array:
+        """Per-dimension noise standard deviation, including the jitter offset."""
         base = jnp.array([0.0, 0.0, self.noise_scale, self.noise_scale])
         return jnp.sqrt(self.step_size) * base + self.jitter_scale
 
     def _dist(self, theta: Array, obs: Array, design: Array) -> MultivariateNormalDiag:
+        """Gaussian distribution of the next observation."""
         loc = obs + self._drift(theta, obs, design)
         return MultivariateNormalDiag(loc=loc, scale_diag=self._noise_std())
 
@@ -212,14 +169,56 @@ class CartpoleLikelihood(NamedTuple):
     #     )
 
     def init(self, rng_key: Array) -> Array:
+        """Return the initial observation.
+
+        Args:
+            rng_key: Array
+                Unused random key.
+
+        Returns:
+            Array
+                Zero observation, shape (4,).
+        """
         return jnp.zeros(4)
 
     @partial(jnp.vectorize, signature="(k),(p),(o),(d)->(o)", excluded={0})
     def sample(self, rng_key: Array, theta: Array, obs: Array, design: Array) -> Array:
+        """Sample the next observation, broadcasting over leading axes.
+
+        Args:
+            rng_key: Array
+                Random key, broadcast against the other inputs.
+            theta: Array
+                Parameters, shape (..., param_dim).
+            obs: Array
+                Current observation, shape (..., obs_dim).
+            design: Array
+                Normalised design, shape (..., design_dim).
+
+        Returns:
+            Array
+                Next observation, shape (..., obs_dim).
+        """
         return self._dist(theta, obs, design).sample(seed=rng_key)
 
     @partial(jnp.vectorize, signature="(o),(p),(o),(d)->()", excluded={0})
     def log_prob(self, next_obs: Array, theta: Array, obs: Array, design: Array) -> Array:
+        """Log density of the next observation, broadcasting over leading axes.
+
+        Args:
+            next_obs: Array
+                Next observation, shape (..., obs_dim).
+            theta: Array
+                Parameters, shape (..., param_dim).
+            obs: Array
+                Current observation, shape (..., obs_dim).
+            design: Array
+                Normalised design, shape (..., design_dim).
+
+        Returns:
+            Array
+                Log density, shape (...).
+        """
         return self._dist(theta, obs, design).log_prob(next_obs)
 
 
@@ -268,26 +267,12 @@ def create_cartpole_bamdp(
             Belief dynamics and robust info-gain reward bundled
             for training.
     """
-    from robayesed.envs.dynamics import SMCBeliefDynamics
-    from robayesed.envs.rewards import robust_info_gain_reward
-    from robayesed.envs.types import BAMDP
+    from robayesed.envs.factories import create_smc_bamdp
 
-    likelihood = CartpoleLikelihood()
-    prior = LogNormalPrior(
-        log_mean=_DEFAULT_LOG_PRIOR_MEAN,
-        log_cov=_DEFAULT_LOG_PRIOR_COV,
-    )
-    dynamics = SMCBeliefDynamics(
-        prior=prior,
-        likelihood=likelihood,
+    return create_smc_bamdp(
+        create_cartpole_ssm(),
         kernel=kernel,
         ess_threshold=ess_threshold,
         resample_fn=resample_fn,
         num_particles=num_particles,
-    )
-    reward_fn = robust_info_gain_reward(likelihood=likelihood)
-
-    return BAMDP(
-        dynamics=dynamics,
-        reward_fn=reward_fn,
     )

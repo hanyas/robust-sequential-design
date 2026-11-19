@@ -1,16 +1,11 @@
-"""ReplayBuffer views against hand-indexed episode content.
-
-Episodes are filled with content that encodes its own (episode, step)
-coordinates, so every sampled batch can be checked cell by cell: window
-sampling must reproduce the old EpisodeBuffer semantics (zero-prepended
-designs, burn-in loss mask, terminal continuation), and step sampling must
-gather the design/reward/continuation the old stored-mask path recovered.
-"""
+"""ReplayBuffer views against hand-indexed episode content."""
 
 from __future__ import annotations
 
-from jax import random
 import jax.numpy as jnp
+import numpy as np
+import pytest
+from jax import random
 
 from robayesed.buffer import ReplayBuffer
 from robayesed.types import Rollout
@@ -31,58 +26,6 @@ def _coded_rollout(num_episodes: int, num_time_steps: int, offset: int = 0) -> R
         rewards=1000.0 * n_idx + t_step + 0.5,
         beliefs=None,
     )
-
-
-def test_window_sampling_matches_episode_semantics() -> None:
-    """Full-episode windows carry zero-prepended designs, terminal continuation, all-ones loss mask."""
-    num_episodes, num_time_steps, batch_size = 5, 6, 64
-    buffer = ReplayBuffer(obs_dim=1, design_dim=1, capacity=8, num_time_steps=num_time_steps)
-    state = buffer.insert(buffer.init(), _coded_rollout(num_episodes, num_time_steps))
-    assert bool(buffer.ready(state, num_episodes))
-
-    batch = buffer.sample_windows(state, random.PRNGKey(0), batch_size)
-    assert batch.observations.shape == (num_time_steps + 1, batch_size, 1)
-    assert batch.designs.shape == (num_time_steps + 1, batch_size, 1)
-    assert batch.reward.shape == (num_time_steps, batch_size)
-
-    episode = jnp.floor(batch.observations[0, :, 0] / 1000.0)
-    assert jnp.all(batch.designs[0] == 0.0)
-    assert jnp.all(batch.design == batch.designs[1:])
-    for t in range(num_time_steps):
-        assert jnp.allclose(batch.observations[t + 1, :, 0], 1000.0 * episode + t + 1)
-        assert jnp.allclose(batch.design[t, :, 0], 1000.0 * episode + t + 0.25)
-        assert jnp.allclose(batch.reward[t], 1000.0 * episode + t + 0.5)
-    assert jnp.all(batch.continuation[:-1] == 1.0)
-    assert jnp.all(batch.continuation[-1] == 0.0)
-    assert jnp.all(batch.loss_mask == 1.0)
-
-
-def test_window_sampling_burn_in_geometry() -> None:
-    """Windowed sampling masks the burn-in prefix and stays inside the episode."""
-    num_episodes, num_time_steps, batch_size = 4, 8, 128
-    window_length, burn_in_length = 3, 2
-    buffer = ReplayBuffer(
-        obs_dim=1,
-        design_dim=1,
-        capacity=8,
-        num_time_steps=num_time_steps,
-        window_length=window_length,
-        burn_in_length=burn_in_length,
-    )
-    state = buffer.insert(buffer.init(), _coded_rollout(num_episodes, num_time_steps))
-
-    batch = buffer.sample_windows(state, random.PRNGKey(1), batch_size)
-    total = window_length + burn_in_length
-    assert batch.observations.shape == (total + 1, batch_size, 1)
-    assert jnp.all(batch.loss_mask[:burn_in_length] == 0.0)
-    assert jnp.all(batch.loss_mask[burn_in_length:] == 1.0)
-
-    episode = jnp.floor(batch.reward[0] / 1000.0)
-    start = batch.reward[0] - 1000.0 * episode - 0.5
-    assert jnp.all(start >= 0) and jnp.all(start + total <= num_time_steps)
-    # continuation flags exactly the windows whose last transition is terminal.
-    assert jnp.all(batch.continuation[:-1] == 1.0)
-    assert jnp.allclose(batch.continuation[-1], (start + total < num_time_steps).astype(jnp.float32))
 
 
 def test_step_sampling_matches_hand_indexed_values() -> None:
@@ -120,3 +63,21 @@ def test_ring_wraparound_overwrites_oldest_episodes() -> None:
     assert int(state.ptr) == 2
     stored = jnp.floor(state.observations[:, 0, 0] / 1000.0)
     assert jnp.allclose(stored, jnp.asarray([4.0, 5.0, 2.0, 3.0]))
+
+
+def test_oversized_insert_keeps_latest_episodes_in_ring_order():
+    buffer = ReplayBuffer(1, 1, capacity=3, num_time_steps=2)
+    state = buffer.insert(buffer.init(), _coded_rollout(2, 2))
+    state = buffer.insert(state, _coded_rollout(8, 2, offset=2))
+    assert int(state.size) == 3
+    assert int(state.ptr) == 1
+    np.testing.assert_allclose(state.observations[:, 0, 0], [9000, 7000, 8000])
+    np.testing.assert_allclose(state.designs[:, 1, 0], [9000.25, 7000.25, 8000.25])
+    np.testing.assert_allclose(state.rewards[:, 0], [9000.5, 7000.5, 8000.5])
+
+
+@pytest.mark.parametrize("min_episodes", [0, 4])
+def test_invalid_warmup_threshold_fails_before_training(min_episodes):
+    buffer = ReplayBuffer(1, 1, capacity=3, num_time_steps=2)
+    with pytest.raises(ValueError, match="min_episodes"):
+        buffer.ready(buffer.init(), min_episodes)

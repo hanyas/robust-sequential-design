@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import jax
-from jax import random
 import jax.numpy as jnp
+from jax import random
 
 from robayesed.envs import CartpoleLikelihood
 from robayesed.envs import LogNormalPrior

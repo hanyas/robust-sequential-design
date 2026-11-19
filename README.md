@@ -1,39 +1,76 @@
-# Robust Sequential Experimental Design
+# Robust Bayes-Adaptive Experimental Design
 
-JAX implementation of robust sequential Bayesian experimental design. The objective is a robust, Sibson $\alpha$-mutual-information design criterion; policies are trained by two interchangeable routes:
-
-- **Score climbing policy gradient** — nested SMC, following [Inside-Out SMC²](https://github.com/Sahel13/InsideOutSMC.jl), with the robust objective and policy-gradient optimization.
-- **Risk-sensitive soft actor-critic** — an off-policy alternative over the same BA-MDP / MDP formulations.
-
-Both share the same environment models and SMC/IBIS inference, and run over four interchangeable state representations:
-
-- **belief** — an SMC particle posterior over the latent parameters.
-- **pooling** — a permutation-invariant deep set over the history.
-- **recurrent** — an R2D2-style GRU over the history.
+JAX implementation of robust sequential experimental design under model
+misspecification. Designs maximize Sibson or Arimoto $\alpha$-information gains,
+which recover Shannon's expected information gain as $\alpha \to 1$. Sequential
+design is cast as a risk-sensitive Bayes-adaptive MDP and amortized with a
+risk-sensitive soft actor-critic: a permutation-invariant (deep-set) history
+encoder feeds the policy and the critics, and particle beliefs (IBIS with MCMC
+moves) simulate outcomes and estimate the information gains.
 
 ## Installation
 
-Install [JAX](https://github.com/jax-ml/jax?tab=readme-ov-file#installation) for the available hardware, then run
+Install [JAX](https://github.com/jax-ml/jax?tab=readme-ov-file#installation) for your hardware, then
 
 ```bash
-$ pip install -e .
+pip install -e .                   # library
+pip install -e ".[experiments]"    # paper experiments (SciPy, Weights & Biases)
+pip install -e ".[test]" && pytest # tests
 ```
 
-## Examples
+## Example
 
-See `examples/`, organised by algorithm and model:
-
-- `examples/smc/` — score climbing via nested SMC on the linear, location-finding, and cartpole models.
-- `examples/rsac/` — risk-sensitive soft actor-critic on the same models and naming scheme.
-
-For instance, to train a design policy on the linear BA-MDP with score climbing:
+Train a robust design policy (alpha = 0.6) on the two-source location-finding problem:
 
 ```bash
-python examples/smc/linear/bamdp_linear_recurrent.py
+python examples/rsac/location/bamdp_location_pooling.py \
+    --alpha 0.6 --num-time-steps 10 --proposal-type custom-rwmh --num-learning-epochs 1000
 ```
 
-or with the actor-critic on the location-finding BA-MDP:
+Training metrics and the final policy are written to a timestamped folder under
+`runs/`. `examples/rsac/` contains the same actor-critic on the CES preference,
+linear (with particle or Kalman beliefs), cartpole and hyperbolic temporal
+discounting models; `examples/mcmc/` demonstrates the particle belief updates.
+
+## Experiments
+
+[`experiments/`](experiments/README.md) reproduces the paper:
+
+| Study | Result |
+|---|---|
+| `studies/location_bias` | Source localization under sensor calibration bias |
+| `studies/ces_contamination` | Preference elicitation under an extreme response style |
+| `studies/robustness_mechanisms` | Contamination-sensitivity and design-selection figures |
+| `paper/tables.py` | Regret tables (sPCE and CVaR-10%) from the completed campaigns |
+
+Training runs are planned into a manifest and executed locally or on Slurm:
 
 ```bash
-python examples/rsac/location/bamdp_location_pooling.py
+python -m experiments.plan --study location_bias --campaign my_campaign \
+    --output experiments/artifacts/location_bias/campaigns/my_campaign/manifest.json
+python -m experiments.run \
+    --manifest experiments/artifacts/location_bias/campaigns/my_campaign/manifest.json --all
 ```
+
+Evaluation and reporting commands are in each study's README. The diagnostic
+figures and the paper tables are regenerated with
+
+```bash
+python -m experiments.studies.robustness_mechanisms.contamination_sensitivity.plot --recompute
+python -m experiments.studies.robustness_mechanisms.design_selection.plot --recompute
+python -m experiments.paper.tables
+```
+
+## Citation
+
+```bibtex
+@misc{abdulsamad2026robust,
+  title  = {Robust Bayes-Adaptive Experimental Design},
+  author = {Abdulsamad, Hany and Iqbal, Sahel and Naesseth, Christian A.},
+  year   = {2026},
+}
+```
+
+## License
+
+[MIT](LICENSE)

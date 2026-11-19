@@ -1,14 +1,14 @@
 """Prior-predictive pre-training of the learned independent-MH flow proposal for the cartpole BA-MDP."""
 
 import argparse
-from pathlib import Path
 import time
+from pathlib import Path
 
+import jax.numpy as jnp
 from distrax import Block
 from distrax import Lambda
 from flax import nnx
 from jax import random
-import jax.numpy as jnp
 
 from robayesed.envs import create_cartpole_ssm
 from robayesed.inference import FlowProposalHead
@@ -16,13 +16,13 @@ from robayesed.inference import PoolingEncoder
 from robayesed.inference import PoolingProposal
 from robayesed.inference import TransitionTokenizer
 from robayesed.inference import pretrain_parameter_proposal
-from robayesed.utils import enable_compilation_cache
 from robayesed.utils import load_module_state
 from robayesed.utils import save_module_state
 from robayesed.utils import select_checkpoint
 
 
 def main():
+    """Pre-train the cartpole flow proposal on prior-predictive simulations and checkpoint it."""
     p = argparse.ArgumentParser()
     p.add_argument("--seed", type=int, default=42)
 
