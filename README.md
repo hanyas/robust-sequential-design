@@ -14,7 +14,7 @@ Install [JAX](https://github.com/jax-ml/jax?tab=readme-ov-file#installation) for
 
 ```bash
 pip install -e .                   # library
-pip install -e ".[experiments]"    # paper experiments (SciPy, Weights & Biases)
+pip install -e ".[experiments]"    # experiments
 pip install -e ".[test]" && pytest # tests
 ```
 
