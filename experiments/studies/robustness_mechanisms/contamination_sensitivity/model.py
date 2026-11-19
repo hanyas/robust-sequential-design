@@ -48,57 +48,46 @@ def calculate(output, config=CONFIG):
     grid = config["theta_grid"]
     theta = np.linspace(grid["lower"], grid["upper"], grid["points"])
     weight, alphas = config["weight"], config["alphas"]
-    mass_errors, analytic_errors = [], []
-    for name in ("location", "variance"):
-        setup = config[name]
-        if name == "location":
-            sweep = np.linspace(setup["start"], setup["stop"], setup["points"])
-            means, stds, column = sweep, np.full_like(sweep, np.sqrt(setup["variance"])), "d"
-            density_means, density_stds = setup["density_locations"], [stds[0]] * 3
-        else:
-            stds = np.linspace(setup["std_start"], setup["std_stop"], setup["points"])
-            sweep, means, column = stds**2, np.full_like(stds, setup["location"]), "variance"
-            density_means, density_stds = [setup["location"]] * 3, setup["density_stds"]
-        results = [evaluate(theta, weight, mean, std, alphas) for mean, std in zip(means, stds)]
-        header = column + ",logarithmic," + ",".join(f"alpha_{a:g}" for a in alphas)
-        for index, kind in enumerate(("value", "report")):
-            data = np.column_stack([sweep, np.array([row[index] for row in results])])
-            np.savetxt(output / f"{name}_{kind}.csv", data, delimiter=",", header=header, comments="")
-        mass_errors.extend(row[2] for row in results)
-        if name == "location":
-            exact = weight * (2 * ndtr(means / 2) - 1)
-            error = float(np.max(abs(np.array([row[1][0] for row in results]) - exact)))
-            assert error < 5e-8
-            analytic_errors.append(error)
-        lower, upper = setup["density_xlim"]
-        candidates = np.flatnonzero((theta >= lower) & (theta <= upper))
-        indices = candidates[np.linspace(0, len(candidates) - 1, setup["density_points"], dtype=int)]
-        visible = theta[indices]
-        density = np.column_stack(
-            [
-                visible,
-                np.exp(normal_logpdf(visible)),
-                *[np.exp(mixture_logpdf(visible, weight, d, s)) for d, s in zip(density_means, density_stds)],
-            ]
-        )
-        np.savetxt(output / f"{name}_density.csv", density, delimiter=",", header="theta,rho,q_0,q_1,q_2", comments="")
+    name, setup = "location", config["location"]
+    sweep = np.linspace(setup["start"], setup["stop"], setup["points"])
+    means, stds, column = sweep, np.full_like(sweep, np.sqrt(setup["variance"])), "d"
+    density_means, density_stds = setup["density_locations"], [stds[0]] * 3
+    results = [evaluate(theta, weight, mean, std, alphas) for mean, std in zip(means, stds)]
+    header = column + ",logarithmic," + ",".join(f"alpha_{a:g}" for a in alphas)
+    for index, kind in enumerate(("value", "report")):
+        data = np.column_stack([sweep, np.array([row[index] for row in results])])
+        np.savetxt(output / f"{name}_{kind}.csv", data, delimiter=",", header=header, comments="")
+    mass_error = max(row[2] for row in results)
+    exact = weight * (2 * ndtr(means / 2) - 1)
+    analytic_error = float(np.max(abs(np.array([row[1][0] for row in results]) - exact)))
+    assert analytic_error < 5e-8
+    lower, upper = setup["density_xlim"]
+    candidates = np.flatnonzero((theta >= lower) & (theta <= upper))
+    indices = candidates[np.linspace(0, len(candidates) - 1, setup["density_points"], dtype=int)]
+    visible = theta[indices]
+    density = np.column_stack(
+        [
+            visible,
+            np.exp(normal_logpdf(visible)),
+            *[np.exp(mixture_logpdf(visible, weight, d, s)) for d, s in zip(density_means, density_stds)],
+        ]
+    )
+    np.savetxt(output / f"{name}_density.csv", density, delimiter=",", header="theta,rho,q_0,q_1,q_2", comments="")
     # Explicit zero-contamination controls and truncation/refinement checks.
     evaluate(theta, weight, 0, 1, alphas)
     evaluate(theta, 0, 6, 5, alphas)
-    width_errors, refinement_errors = [], []
-    for mean, std in ((10.0, 1.0), (6.0, 5.0)):
-        base = evaluate(theta, weight, mean, std, alphas)
-        wider = evaluate(np.linspace(-78, 90, 336001), weight, mean, std, alphas)
-        finer = evaluate(np.linspace(grid["lower"], grid["upper"], 2 * grid["points"] - 1), weight, mean, std, alphas)
-        width_errors.append(float(np.max(abs(np.r_[base[0], base[1]] - np.r_[wider[0], wider[1]]))))
-        refinement_errors.append(float(np.max(abs(np.r_[base[0], base[1]] - np.r_[finer[0], finer[1]]))))
-    assert max(width_errors) < 1e-10 and max(refinement_errors) < 5e-8
+    base = evaluate(theta, weight, 10.0, 1.0, alphas)
+    wider = evaluate(np.linspace(-78, 90, 336001), weight, 10.0, 1.0, alphas)
+    finer = evaluate(np.linspace(grid["lower"], grid["upper"], 2 * grid["points"] - 1), weight, 10.0, 1.0, alphas)
+    width_error = float(np.max(abs(np.r_[base[0], base[1]] - np.r_[wider[0], wider[1]])))
+    refinement_error = float(np.max(abs(np.r_[base[0], base[1]] - np.r_[finer[0], finer[1]])))
+    assert width_error < 1e-10 and refinement_error < 5e-8
     checks = dict(
-        max_mass_error=max(mass_errors),
-        max_analytic_tv_error=max(analytic_errors),
-        max_wider_grid_change=max(width_errors),
-        max_half_spacing_change=max(refinement_errors),
-        settings=142,
+        max_mass_error=mass_error,
+        max_analytic_tv_error=analytic_error,
+        max_wider_grid_change=width_error,
+        max_half_spacing_change=refinement_error,
+        settings=config["location"]["points"],
         theta_grid=grid,
         weight=weight,
         alphas=alphas,

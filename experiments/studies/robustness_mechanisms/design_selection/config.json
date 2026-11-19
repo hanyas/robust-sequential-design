@@ -37,9 +37,11 @@
     0.8,
     0.9
   ],
-  "progression": {
-    "start": 0.1,
-    "stop": 1.0,
-    "points": 91
-  }
+  "paper_designs": [
+    1,
+    4,
+    6,
+    8,
+    10
+  ]
 }

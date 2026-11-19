@@ -1,9 +1,10 @@
-"""Exact objectives for the accepted categorical diagnostic-design example."""
+"""Exact objectives for the categorical design-selection example in the paper."""
 
 import json
 from pathlib import Path
 
 import numpy as np
+from scipy.optimize import brentq
 from scipy.special import logsumexp, xlogy
 
 CONFIG = json.loads(Path(__file__).with_name("config.json").read_text())
@@ -11,9 +12,8 @@ RARE_STATES = CONFIG["rare_states"]
 RARE_MASS = CONFIG["rare_mass"]
 SUCCESS = np.array([CONFIG["common_success"], CONFIG["rare_success"]])
 SPECTRUM_ALPHAS = np.array(CONFIG["spectrum_alphas"])
-PROGRESSION_ALPHAS = np.round(
-    np.linspace(CONFIG["progression"]["start"], CONFIG["progression"]["stop"], CONFIG["progression"]["points"]), 2
-)
+# The paper's five designs, as 1-based indices into the ten-design menu.
+PAPER_DESIGNS = CONFIG["paper_designs"]
 
 
 def information(prior, channel, alpha):
@@ -58,8 +58,8 @@ def exact(prior, channels, alpha):
 
 def build(success=SUCCESS, rare_mass=RARE_MASS, rare_states=RARE_STATES, noise=0):
     success = np.asarray(success)
-    if success.shape != (2, 10) or not np.all((success > 0) & (success < 1)):
-        raise ValueError("Expected two groups and ten strictly interior success rates.")
+    if success.ndim != 2 or success.shape[0] != 2 or not np.all((success > 0) & (success < 1)):
+        raise ValueError("Expected two groups of strictly interior success rates, one column per design.")
     if not 0 < rare_mass < 1 or rare_states < 2 or not 0 <= noise < 1:
         raise ValueError("Invalid prior or noise parameters.")
     prior = np.r_[np.full(2, (1 - rare_mass) / 2), np.full(rare_states, rare_mass / rare_states)]
@@ -114,3 +114,69 @@ def evaluate(success=SUCCESS, rare_mass=RARE_MASS, rare_states=RARE_STATES, alph
         values.append(value)
         errors.append(error)
     return np.array(values), max(errors)
+
+
+def paper_success():
+    """Success rates of the paper's five designs, shape (2, 5)."""
+    return SUCCESS[:, np.asarray(PAPER_DESIGNS) - 1]
+
+
+def selections(success, alphas):
+    """Selected (1-based) design per alpha, ordered Log, Sibson, Arimoto."""
+    values, _ = evaluate(success, alphas=alphas)
+    return values.argmax(axis=-1) + 1
+
+
+def switch_points(success, criterion, alphas):
+    """Exact alphas where the selected design changes along a grid, with the new design.
+
+    Each switch is bracketed by consecutive grid points and located by root finding
+    on the analytic two-group values of the outgoing and incoming designs.
+    """
+    path = selections(success, alphas)[:, criterion]
+    switches = []
+    for index in np.flatnonzero(path[1:] != path[:-1]) + 1:
+        old, new = path[index - 1] - 1, path[index] - 1
+
+        def difference(alpha):
+            values = group_values(success, alpha=alpha)[criterion]
+            return values[new] - values[old]
+
+        crossing = brentq(difference, alphas[index - 1], alphas[index], xtol=1e-14)
+        switches.append((float(crossing), int(path[index])))
+    return int(path[0]), switches
+
+
+def paper_table(success=None, step=0.01):
+    """Rows of the paper's design-selection table on alpha = 0, 0.1, ..., 1.
+
+    Raw columns give the selected design at each interior tenth (NaN at the
+    endpoints for the robust objectives); display columns place each switch at
+    its exact crossing rounded to the nearest tenth, as drawn in the paper.
+    """
+    success = paper_success() if success is None else np.asarray(success)
+    tenths = np.round(np.arange(11) / 10, 1)
+    coarse = selections(success, tenths[1:-1])
+    shannon = int(selections(success, [1.0])[0, 0])
+    if not np.all(coarse[:, 0] == shannon):
+        raise ValueError("the log objective does not depend on alpha")
+    fine = np.round(np.arange(tenths[1], tenths[-2] + step / 2, step), 10)
+    display = {}
+    for criterion in (1, 2):
+        current, switches = switch_points(success, criterion, fine)
+        column = []
+        for alpha in tenths:
+            design = current
+            for crossing, new in switches:
+                if alpha >= round(crossing, 1) - 1e-12:
+                    design = new
+            column.append(design)
+        display[criterion] = column
+    if display[1][-1] != shannon or display[2][-1] != shannon:
+        raise ValueError("robust selections must reach the Shannon design by alpha = 1")
+    rows = []
+    for index, alpha in enumerate(tenths):
+        interior = 0 < index < len(tenths) - 1
+        robust = coarse[index - 1, 1:] if interior else (None, None)
+        rows.append((float(alpha), shannon, *robust, display[1][index], display[2][index]))
+    return rows

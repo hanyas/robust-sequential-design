@@ -78,9 +78,9 @@
 
 \begin{axis}[
   density axis,
-  at={(0cm,2.4cm)},
+  at={(0cm,1.8cm)},
   anchor=south west,
-  height=0.9cm,
+  height=0.7cm,
   xmin=-4,
   xmax=12,
   ymin=0,
@@ -147,10 +147,10 @@ table[
 ] {figures/location_density.csv};
 \addlegendentry{$b$}
 
-\node[
-  anchor=east,
-  font=\scriptsize
-] at (axis description cs:0.98,0.25) {$d_\delta=0$};
+% \node[
+%   anchor=east,
+%   font=\scriptsize
+% ] at (axis description cs:0.98,0.25) {$d_\delta=0$};
 
 \end{axis}
 
@@ -160,9 +160,9 @@ table[
 
 \begin{axis}[
   density axis,
-  at={(0cm,1.3cm)},
+  at={(0cm,0.9cm)},
   anchor=south west,
-  height=0.9cm,
+  height=0.7cm,
   xmin=-4,
   xmax=12,
   ymin=0,
@@ -208,10 +208,10 @@ table[
   col sep=comma
 ] {figures/location_density.csv};
 
-\node[
-  anchor=east,
-  font=\scriptsize
-] at (axis description cs:0.98,0.25) {$d_\delta=3$};
+% \node[
+%   anchor=east,
+%   font=\scriptsize
+% ] at (axis description cs:0.98,0.25) {$d_\delta=3$};
 
 \end{axis}
 
@@ -221,9 +221,9 @@ table[
 
 \begin{axis}[
   density axis,
-  at={(0cm,0.2cm)},
+  at={(0cm,0cm)},
   anchor=south west,
-  height=0.9cm,
+  height=0.7cm,
   xmin=-4,
   xmax=12,
   ymin=0,
@@ -269,10 +269,10 @@ table[
   col sep=comma
 ] {figures/location_density.csv};
 
-\node[
-  anchor=east,
-  font=\scriptsize
-] at (axis description cs:0.98,0.25) {$d_\delta=6$};
+% \node[
+%   anchor=east,
+%   font=\scriptsize
+% ] at (axis description cs:0.98,0.25) {$d_\delta=6$};
 
 \end{axis}
 
@@ -285,7 +285,7 @@ table[
   at={(4.9cm,0cm)},
   anchor=south west,
   width=4.7cm,
-  height=3.3cm,
+  height=2.5cm,
   xmin=0,
   xmax=10,
   ymin=0,
@@ -370,7 +370,7 @@ table[
   at={(11cm,0cm)},
   anchor=south west,
   width=4.7cm,
-  height=3.3cm,
+  height=2.5cm,
   xmin=0,
   xmax=10,
   ymin=0,
@@ -379,7 +379,7 @@ table[
   xticklabels={$0$,,,,,$5$,,,,,$10$},
   ytick={0,0.1,0.2,0.3,0.4},
   xlabel={Location $d_\delta$},
-  ylabel={$\mathrm{TV}\left[b,r_{\!\alpha}(q)\right]$},
+  ylabel={$\mathbb{D}_{\mathrm{TV}}\left[b\,\Vert\,r_{\!\alpha}\right]$},
   legend style={
     at={(0.03,0.97)},
     anchor=north west,
