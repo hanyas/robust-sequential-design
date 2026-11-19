@@ -19,8 +19,7 @@ def normalize_log_weights(log_weights: Array) -> tuple[Array, Array]:
         tuple[Array, Array]
             ``(log_weights, weights)`` normalised along the last axis.
     """
-    log_norm = jax.nn.logsumexp(log_weights, axis=-1, keepdims=True)
-    normalized = log_weights - log_norm
+    normalized = jax.nn.log_softmax(log_weights, axis=-1)
     return normalized, jnp.exp(normalized)
 
 
@@ -35,7 +34,7 @@ def effective_sample_size(log_weights: Array) -> Array:
         Array
             ESS in [1, M], shape (...).
     """
-    weights = jnp.exp(log_weights - jax.nn.logsumexp(log_weights, axis=-1, keepdims=True))
+    _, weights = normalize_log_weights(log_weights)
     return 1.0 / jnp.sum(jnp.square(weights), axis=-1)
 
 
