@@ -48,7 +48,7 @@ class RandomWalkKernel:
         designs: Array,
         time_index: int,
         *,
-        objective: Objective = "sibson",
+        objective: Objective,
     ) -> tuple[SMCBelief, Array]:
         """Run ``num_moves`` random-walk MH moves against the alpha-tilted target.
 
@@ -160,7 +160,7 @@ class LogRandomWalkKernel:
         designs: Array,
         time_index: int,
         *,
-        objective: Objective = "sibson",
+        objective: Objective,
     ) -> tuple[SMCBelief, Array]:
         """Run ``num_moves`` log-space random-walk MH moves against the alpha-tilted target.
 
@@ -368,7 +368,7 @@ class LearnedRandomWalkKernel:
         designs: Array,
         time_index: int,
         *,
-        objective: Objective = "sibson",
+        objective: Objective,
     ) -> tuple[SMCBelief, Array]:
         """Run ``num_moves`` MH moves with learned random-walk steps against the alpha-tilted target.
 

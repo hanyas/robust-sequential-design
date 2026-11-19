@@ -149,6 +149,7 @@ def run_ibis(
                 observations=all_observations,
                 designs=designs,
                 time_index=time_index,
+                objective="sibson",
             )
 
         def false_fn(current_belief: SMCBelief) -> tuple[SMCBelief, Array]:

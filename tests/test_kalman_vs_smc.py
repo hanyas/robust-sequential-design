@@ -135,6 +135,7 @@ def _run_ibis(
                 observations=all_observations,
                 designs=designs,
                 time_index=time_index,
+                objective="sibson",
             )
             return new_b
 

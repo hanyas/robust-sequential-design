@@ -51,7 +51,7 @@ class IndependentKernel:
         designs: Array,
         time_index: int,
         *,
-        objective: Objective = "sibson",
+        objective: Objective,
     ) -> tuple[SMCBelief, Array]:
         """Run ``num_moves`` independent MH moves from the moment-matched Gaussian.
 
@@ -176,7 +176,7 @@ class LogIndependentKernel:
         designs: Array,
         time_index: int,
         *,
-        objective: Objective = "sibson",
+        objective: Objective,
     ) -> tuple[SMCBelief, Array]:
         """Run ``num_moves`` independent MH moves from a Gaussian moment-matched in log-space.
 
@@ -401,7 +401,7 @@ class LearnedIndependentKernel:
         designs: Array,
         time_index: int,
         *,
-        objective: Objective = "sibson",
+        objective: Objective,
     ) -> tuple[SMCBelief, Array]:
         """Run ``num_moves`` independent MH moves from the history-conditioned proposal.
 

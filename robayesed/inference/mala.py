@@ -45,7 +45,7 @@ class MALAKernel:
         designs: Array,
         time_index: int,
         *,
-        objective: Objective = "sibson",
+        objective: Objective,
     ) -> tuple[SMCBelief, Array]:
         """Run ``num_moves`` MALA moves against the alpha-tilted target.
 
