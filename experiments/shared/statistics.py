@@ -8,11 +8,7 @@ import numpy as np
 def bootstrap_indices(
     num_samples: int, num_draws: int, seed: int, *, compact: bool = False
 ) -> Iterator[tuple[int, int, np.ndarray]]:
-    """Yield paired bootstrap indices in bounded chunks.
-
-    The integer dtype is explicit because it changes NumPy's random stream.
-    Compact indices preserve the random stream used by historical linear reports.
-    """
+    """Yield paired bootstrap indices in bounded chunks."""
     if num_samples < 2 or num_draws < 1:
         raise ValueError("bootstrap requires at least two samples and one draw")
     rng = np.random.default_rng(seed)
@@ -40,3 +36,114 @@ def paired_mean_summary(
         }
         for row, samples in zip(values, draws, strict=True)
     ]
+
+
+def crossed_bootstrap_means(values: np.ndarray, *, num_draws: int, seed: int) -> dict[str, np.ndarray]:
+    """Resample training rows and shared evaluation-bank columns separately.
+
+    Args:
+        values: np.ndarray
+            Finite matrix with shape (training seeds, evaluation seeds).
+            For a paired comparison, pass the matrix of differences. Calls
+            with the same shape, seed and draw count use the same indices.
+        num_draws: int
+            Positive number of bootstrap replicates.
+        seed: int
+            Random seed for the paired resampling plan.
+
+    Returns:
+        dict[str, np.ndarray]
+            Means from resampling both axes, training rows alone, and
+            evaluation columns alone. The latter two are conditional
+            sensitivity analyses, not an additive variance decomposition.
+    """
+    values = np.asarray(values, dtype=np.float64)
+    if values.ndim != 2 or min(values.shape) < 2 or not np.all(np.isfinite(values)):
+        raise ValueError("crossed bootstrap requires a finite matrix with at least two rows and columns")
+    if num_draws < 1:
+        raise ValueError("bootstrap draw count must be positive")
+    rng = np.random.default_rng(seed)
+    rows = rng.integers(values.shape[0], size=(num_draws, values.shape[0]))
+    columns = rng.integers(values.shape[1], size=(num_draws, values.shape[1]))
+    joint = np.empty(num_draws)
+    for start in range(0, num_draws, 128):
+        stop = min(start + 128, num_draws)
+        joint[start:stop] = values[rows[start:stop, :, None], columns[start:stop, None, :]].mean(axis=(1, 2))
+    return {
+        "joint": joint,
+        "training": values.mean(axis=1)[rows].mean(axis=1),
+        "evaluation": values.mean(axis=0)[columns].mean(axis=1),
+    }
+
+
+def pooled_lower_tail_mean(
+    values: np.ndarray, tail_fractions: np.ndarray, *, bank_counts: np.ndarray | None = None,
+) -> np.ndarray:
+    """Exact empirical lower-tail CVaR after pooling equally sized banks.
+
+    ``bank_counts[d, b]`` repeats bank b in resample d. Sorting is done once;
+    cumulative bank counts and sums permit exact weighted quantile searches.
+    Fractional mass at the boundary handles ties and noninteger tail sizes.
+    Returns shape (resamples, tail fractions), including one resample by default.
+    """
+    values = np.asarray(values, dtype=np.float64)
+    fractions = np.asarray(tail_fractions, dtype=np.float64)
+    if values.ndim != 2 or min(values.shape) < 1 or not np.isfinite(values).all():
+        raise ValueError("values must be a finite nonempty bank-by-trajectory matrix")
+    if fractions.ndim != 1 or not len(fractions) or not np.isfinite(fractions).all() or np.any((fractions <= 0) | (fractions > 1)):
+        raise ValueError("tail fractions must be in (0, 1]")
+    banks, trajectories = values.shape
+    counts = np.ones((1, banks), dtype=np.int64) if bank_counts is None else np.asarray(bank_counts)
+    if (counts.ndim != 2 or counts.shape[1] != banks or len(counts) < 1
+            or not np.isfinite(counts).all() or np.any(counts < 0)
+            or np.any(counts != np.floor(counts)) or np.any(counts.sum(axis=1) <= 0)):
+        raise ValueError("bank counts must be nonnegative integer rows with positive total")
+    counts = counts.astype(np.int64)
+    order = np.argsort(values, axis=None, kind="stable")
+    sorted_values = values.ravel()[order]
+    membership = np.eye(banks, dtype=np.int64)[order // trajectories]
+    cumulative_count = np.vstack((np.zeros((1, banks), dtype=np.int64), membership.cumsum(axis=0)))
+    cumulative_sum = np.vstack((np.zeros((1, banks)), (membership * sorted_values[:, None]).cumsum(axis=0)))
+    targets = counts.sum(axis=1)[:, None] * trajectories * fractions[None]
+    lower = np.zeros(targets.shape, dtype=np.int64)
+    upper = np.full(targets.shape, values.size, dtype=np.int64)
+    weights = counts[:, None, :]
+    while np.any(upper-lower > 1):
+        middle = (lower+upper)//2
+        below = np.sum(cumulative_count[middle]*weights, axis=-1) < targets
+        lower = np.where(below, middle, lower)
+        upper = np.where(below, upper, middle)
+    before = upper-1
+    remaining = targets-np.sum(cumulative_count[before]*weights, axis=-1)
+    return (np.sum(cumulative_sum[before]*weights, axis=-1) + remaining*sorted_values[before])/targets
+
+
+def crossed_bootstrap_lower_tail(
+    values: np.ndarray, tail_fractions: np.ndarray, *, num_draws: int, seed: int,
+) -> dict[str, np.ndarray]:
+    """Mean of per-trained-policy CVaRs, recomputed under crossed resampling.
+
+    Input axes are training seed, evaluation bank, trajectory. Evaluation banks
+    are pooled within each trained policy before selecting its lower tail.
+    Matching shape, seed and draw count preserve paired comparisons across
+    policies and use the same resampling plan as ``crossed_bootstrap_means``.
+    """
+    values = np.asarray(values, dtype=np.float64)
+    if values.ndim != 3 or min(values.shape[:2]) < 2 or values.shape[2] < 1 or not np.isfinite(values).all():
+        raise ValueError("crossed tail bootstrap needs finite training-by-bank-by-trajectory values and at least two training seeds and banks")
+    if not isinstance(num_draws, (int, np.integer)) or num_draws < 1:
+        raise ValueError("bootstrap draws must be positive")
+    seeds, banks = values.shape[:2]
+    rng = np.random.default_rng(seed)
+    rows = rng.integers(seeds, size=(num_draws, seeds))
+    columns = rng.integers(banks, size=(num_draws, banks))
+    row_counts = np.eye(seeds, dtype=np.int64)[rows].sum(axis=1)
+    column_counts = np.eye(banks, dtype=np.int64)[columns].sum(axis=1)
+    per_seed = np.asarray([pooled_lower_tail_mean(v, tail_fractions)[0] for v in values])
+    joint = np.zeros((num_draws, per_seed.shape[1]))
+    for i, v in enumerate(values):
+        # Recompute the pooled lower tail in every resample, rather than
+        # averaging bank-level CVaRs or bootstrapping fixed tail membership.
+        tails = pooled_lower_tail_mean(v, tail_fractions, bank_counts=column_counts)
+        joint += tails * row_counts[:, i, None] / seeds
+    return {"estimate": per_seed.mean(axis=0), "per_training_seed": per_seed, "joint": joint}
