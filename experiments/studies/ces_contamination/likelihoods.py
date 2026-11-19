@@ -1,7 +1,8 @@
-"""CES ratings with response, precision, and design-execution misspecification.
+"""CES ratings with continuous (assumed) or rounded extreme (true) responses.
 
 Unrounded responses use censoring atoms and a continuous reference measure.
-Rounded responses use categorical bin probabilities, including both tails.
+Rounded responses use categorical bin probabilities, including both tails;
+``rating_num_levels=2`` gives the extreme response style used as the truth.
 """
 
 from functools import partial
@@ -17,11 +18,6 @@ from robayesed.envs.models.elasticity import ElasticityLikelihood
 
 class CESLikelihood(NamedTuple):
     tau: float = 0.005
-    logit_bias: float = 0.0
-    contamination_prob: float = 0.0
-    outlier_logit_scale: float = 8.0
-    logit_noise_floor: float = 0.0
-    basket_quantization: float = 0.0
     rating_num_levels: int = 0
     epsilon: float = 2.0**-22
     obs_dim: int = 1
@@ -32,16 +28,7 @@ class CESLikelihood(NamedTuple):
         return ElasticityLikelihood(tau=self.tau, epsilon=self.epsilon)
 
     def _eta_params(self, theta, design):
-        if self.basket_quantization:
-            bijector = self._base()._bijector()
-            physical = bijector.forward(design)
-            physical = jnp.clip(jnp.round(physical / self.basket_quantization) * self.basket_quantization,
-                                0.01, 100.0)
-            design = bijector.inverse(physical)
-        mu, sigma = self._base()._eta_params(theta, design)
-        if self.logit_noise_floor:
-            sigma = jnp.sqrt(sigma**2 + self.logit_noise_floor**2)
-        return mu + self.logit_bias, sigma
+        return self._base()._eta_params(theta, design)
 
     def _rounded_rating(self, y):
         intervals = self.rating_num_levels - 1
@@ -96,13 +83,10 @@ class CESLikelihood(NamedTuple):
 
     @partial(jnp.vectorize, signature="(k),(p),(o),(d)->(o)", excluded={0})
     def sample(self, rng_key, theta, obs, design):
-        # Always split identically, preserving common random numbers across DGPs.
-        noise_key, choice_key, outlier_key = jax.random.split(rng_key, 3)
+        # The three-way split keeps the observation noise of the saved campaigns.
+        noise_key, _, _ = jax.random.split(rng_key, 3)
         mu, sigma = self._eta_params(theta, design)
         eta = mu + sigma * jax.random.normal(noise_key)
-        if self.contamination_prob:
-            outlier = self.outlier_logit_scale * jax.random.normal(outlier_key)
-            eta = jnp.where(jax.random.uniform(choice_key) < self.contamination_prob, outlier, eta)
         y = jnp.clip(jax.nn.sigmoid(eta), self.epsilon, 1 - self.epsilon)
         if self.rating_num_levels:
             y = self._rounded_rating(y)
@@ -111,11 +95,4 @@ class CESLikelihood(NamedTuple):
     @partial(jnp.vectorize, signature="(o),(p),(o),(d)->()", excluded={0})
     def log_prob(self, next_obs, theta, obs, design):
         mu, sigma = self._eta_params(theta, design)
-        regular = self._rating_log_prob(next_obs[0], mu, sigma)
-        if not self.contamination_prob:
-            return regular
-        outlier = self._rating_log_prob(next_obs[0], 0.0, self.outlier_logit_scale)
-        if self.contamination_prob == 1:
-            return outlier
-        return jnp.logaddexp(jnp.log1p(-self.contamination_prob) + regular,
-                            jnp.log(self.contamination_prob) + outlier)
+        return self._rating_log_prob(next_obs[0], mu, sigma)

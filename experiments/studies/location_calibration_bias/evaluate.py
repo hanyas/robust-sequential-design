@@ -271,15 +271,8 @@ def evaluate(
             true_m=float(true_model.likelihood.smoothing),
             model_noise_scale=spec.train_model["noise_scale"],
             true_noise_scale=float(true_model.likelihood.noise_scale),
-            model_radial_noise_scale=spec.train_model.get("radial_noise_scale", 0.0),
-            true_radial_noise_scale=float(getattr(true_model.likelihood, "radial_noise_scale", 0.0)),
             model_observation_bias=spec.train_model.get("observation_bias", 0.0),
             true_observation_bias=float(getattr(true_model.likelihood, "observation_bias", 0.0)),
-            model_source_amplitudes=spec.train_model.get("source_amplitudes", [1.0, 1.0]),
-            true_source_amplitudes=list(getattr(true_model.likelihood, "source_amplitudes", (1.0, 1.0))),
-            model_contamination_prob=spec.train_model.get("contamination_prob", 0.0),
-            true_contamination_prob=float(getattr(true_model.likelihood, "contamination_prob", 0.0)),
-            true_outlier_scale=config["truth"].get("outlier_scale", 2.0),
             **diagnostic,
         )
     provenance.update(status="complete", diagnostics=rows, evaluation_seconds=time.monotonic() - started)

@@ -22,11 +22,6 @@ from experiments.shared.networks import policy_settings
 from experiments.studies.location_calibration_bias.likelihoods import (
     create_location_likelihood,
 )
-from experiments.studies.location_calibration_bias.likelihoods import (
-    validate_source_amplitudes,
-)
-from robayesed.bamdp.schedules import cosine_entropy_schedule
-from robayesed.bamdp.schedules import exponential_entropy_schedule
 from robayesed.envs.factories import create_smc_bamdp
 from robayesed.envs.models.location import create_location_ssm
 from robayesed.envs.priors import GaussianPrior
@@ -39,25 +34,19 @@ CAMPAIGN_ROOT = ARTIFACT_ROOT / "location_calibration_bias" / "campaigns"
 
 
 def entropy_settings(config: dict) -> dict:
-    """Resolve learned target decay, retaining historical coefficient schedules."""
+    """Resolve the learned entropy multiplier and its decaying target entropy."""
     settings = dict(config["entropy"])
-    if "mode" in settings and "schedule" in settings:
-        raise ValueError("choose entropy.mode or the historical entropy.schedule, not both")
-    mode = settings.pop("mode", settings.pop("schedule", "learned"))
-    if mode in ("cosine", "exponential"):
-        factory = {"cosine": cosine_entropy_schedule, "exponential": exponential_entropy_schedule}[mode]
-        return dict(entropy_schedule=factory(**settings), entropy_learning_rate=None, entropy_decay_rate=0.0)
-    if mode not in ("learned", "constant"):
-        raise ValueError("entropy mode must be learned, constant, cosine, or exponential")
-    allowed = {"init_value", "learning_rate", "decay_rate"} if mode == "learned" else {"init_value"}
+    if settings.pop("mode", "learned") != "learned":
+        raise ValueError("entropy.mode must be learned")
+    allowed = {"init_value", "learning_rate", "decay_rate"}
     if settings.keys() - allowed:
-        raise ValueError(f"unsupported {mode} entropy settings: {sorted(settings.keys() - allowed)}")
+        raise ValueError(f"unsupported entropy settings: {sorted(settings.keys() - allowed)}")
     initial = float(settings.get("init_value", 0.2))
-    rate = float(settings.get("learning_rate", 1e-4)) if mode == "learned" else None
-    decay = float(settings.get("decay_rate", 0.0007)) if mode == "learned" else 0.0
+    rate = float(settings.get("learning_rate", 1e-4))
+    decay = float(settings.get("decay_rate", 0.0007))
     if not math.isfinite(initial) or initial <= 0:
         raise ValueError("entropy.init_value must be finite and positive")
-    if rate is not None and (not math.isfinite(rate) or rate <= 0):
+    if not math.isfinite(rate) or rate <= 0:
         raise ValueError("entropy.learning_rate must be finite and positive")
     if not math.isfinite(decay) or decay < 0:
         raise ValueError("entropy.decay_rate must be finite and nonnegative")
@@ -90,69 +79,40 @@ class PolicySpec:
     train_model: dict
 
 
+# Likelihood variants explored before the paper, recorded at these inactive
+# values in saved configurations and checkpoint metadata. Only these values are
+# accepted, and they are dropped from the canonical settings.
+INACTIVE_SETTINGS = {
+    "contamination_prob": 0.0,
+    "outlier_scale": 2.0,
+    "radial_noise_scale": 0.0,
+    "source_amplitudes": [1.0, 1.0],
+}
+
+
 def model_settings(settings: dict) -> dict:
     """Canonical JSON-compatible fixed likelihood and Gaussian-prior settings."""
-    allowed = {
-        "smoothing",
-        "noise_scale",
-        "exponent",
-        "prior_mean",
-        "prior_std",
-        "contamination_prob",
-        "outlier_scale",
-        "radial_noise_scale",
-        "observation_bias",
-        "source_amplitudes",
-    }
+    settings = dict(settings)
+    for name, inactive in INACTIVE_SETTINGS.items():
+        if name in settings and np.asarray(settings.pop(name), dtype=float).tolist() != inactive:
+            raise ValueError(f"{name} is not supported; only {inactive} is accepted")
+    allowed = {"smoothing", "noise_scale", "exponent", "prior_mean", "prior_std", "observation_bias"}
     unknown = settings.keys() - allowed
     if unknown:
         raise ValueError(f"unknown location settings: {sorted(unknown)}")
-    result = {
-        "smoothing": 1e-4,
-        "noise_scale": 0.5,
-        "exponent": 2.0,
-        "contamination_prob": 0.0,
-        "outlier_scale": 2.0,
-        "radial_noise_scale": 0.0,
-        "observation_bias": 0.0,
-        **settings,
-    }
-    for name in ("smoothing", "noise_scale", "exponent", "outlier_scale"):
+    result = {"smoothing": 1e-4, "noise_scale": 0.5, "exponent": 2.0, "observation_bias": 0.0, **settings}
+    for name in ("smoothing", "noise_scale", "exponent"):
         value = float(result[name])
         if not math.isfinite(value) or value <= 0:
             raise ValueError(f"{name} must be finite and positive")
         result[name] = value
-    probability = float(result["contamination_prob"])
-    if not math.isfinite(probability) or not 0 <= probability <= 1:
-        raise ValueError("contamination_prob must be finite and in [0, 1]")
-    result["contamination_prob"] = probability
-    radial_scale = float(result["radial_noise_scale"])
-    if not math.isfinite(radial_scale) or radial_scale < 0:
-        raise ValueError("radial_noise_scale must be finite and nonnegative")
-    if radial_scale > 0 and probability > 0:
-        raise ValueError("nonzero radial_noise_scale and contamination_prob cannot be combined")
     bias = float(result["observation_bias"])
     if not math.isfinite(bias):
         raise ValueError("observation_bias must be finite")
-    if bias != 0 and (radial_scale > 0 or probability > 0):
-        raise ValueError("nonzero observation_bias cannot be combined with radial_noise_scale or contamination_prob")
-    amplitudes = validate_source_amplitudes(result.get("source_amplitudes", (1.0, 1.0)))
-    if amplitudes != (1.0, 1.0) and (bias != 0 or radial_scale > 0 or probability > 0):
-        raise ValueError("nondefault source_amplitudes cannot be combined with bias, radial noise, or contamination")
-    # Keep the exact pre-extension canonical dictionary for ordinary models;
-    # existing immutable checkpoint metadata compares this dictionary exactly.
-    if radial_scale == 0:
-        result.pop("radial_noise_scale")
-    else:
-        result["radial_noise_scale"] = radial_scale
     if bias == 0:
         result.pop("observation_bias")
     else:
         result["observation_bias"] = bias
-    if amplitudes == (1.0, 1.0):
-        result.pop("source_amplitudes", None)
-    else:
-        result["source_amplitudes"] = list(amplitudes)
     for name, default in (("prior_mean", 0.0), ("prior_std", 1.0)):
         value = np.asarray(result.get(name, default), dtype=float)
         if value.ndim == 0:
@@ -267,19 +227,10 @@ def create_model(settings: dict):
     model = create_location_ssm(**_model_kwargs(settings))
     return model._replace(
         likelihood=create_location_likelihood(
-            source_amplitudes=settings.get("source_amplitudes", (1.0, 1.0)),
-            **{
-                name: settings.get(name, 0.0)
-                for name in (
-                    "smoothing",
-                    "noise_scale",
-                    "exponent",
-                    "contamination_prob",
-                    "outlier_scale",
-                    "radial_noise_scale",
-                    "observation_bias",
-                )
-            },
+            smoothing=settings["smoothing"],
+            noise_scale=settings["noise_scale"],
+            exponent=settings["exponent"],
+            observation_bias=settings.get("observation_bias", 0.0),
         )
     )
 
@@ -335,7 +286,10 @@ def load_policy(config: dict, spec: PolicySpec, run_dir: Path | str):
         "training_seed": config["experiment"]["seed"],
         "training_dgp": spec.train_model,
     }.items():
-        if metadata.get(name) != value:
+        recorded = metadata.get(name)
+        if name in ("train_model", "training_dgp") and isinstance(recorded, dict):
+            recorded = model_settings(recorded)
+        if recorded != value:
             raise ValueError(f"checkpoint {name} mismatch: {run_dir}")
     for section in ("training", "inference", "policy", "critic", "entropy"):
         if metadata["config"][section] != config[section]:

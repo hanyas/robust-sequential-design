@@ -1,4 +1,4 @@
-"""CES contamination models, policy roles and checkpoint loading."""
+"""CES response-misspecification models, policy roles and checkpoint loading."""
 
 from __future__ import annotations
 
@@ -20,9 +20,6 @@ from experiments.shared.artifacts import verify_checksums
 from experiments.shared.networks import build_policy as pooling_policy
 from experiments.shared.networks import policy_settings
 from experiments.studies.ces_contamination.likelihoods import CESLikelihood
-from experiments.studies.ces_contamination.priors import ContaminatedSensitivityPrior
-from robayesed.bamdp.schedules import cosine_entropy_schedule
-from robayesed.bamdp.schedules import exponential_entropy_schedule
 from robayesed.envs.factories import create_smc_bamdp
 from robayesed.envs.models.elasticity import ElasticityPrior
 from robayesed.envs.models.elasticity import make_elasticity_proposal
@@ -37,25 +34,19 @@ CAMPAIGN_ROOT = ARTIFACT_ROOT / "ces_contamination" / "campaigns"
 
 
 def entropy_settings(config: dict) -> dict:
-    """Resolve learned target decay, retaining historical coefficient schedules."""
+    """Resolve the learned entropy multiplier and its decaying target entropy."""
     settings = dict(config["entropy"])
-    if "mode" in settings and "schedule" in settings:
-        raise ValueError("choose entropy.mode or the historical entropy.schedule, not both")
-    mode = settings.pop("mode", settings.pop("schedule", "learned"))
-    if mode in ("cosine", "exponential"):
-        factory = {"cosine": cosine_entropy_schedule, "exponential": exponential_entropy_schedule}[mode]
-        return dict(entropy_schedule=factory(**settings), entropy_learning_rate=None, entropy_decay_rate=0.0)
-    if mode not in ("learned", "constant"):
-        raise ValueError("entropy mode must be learned, constant, cosine, or exponential")
-    allowed = {"init_value", "learning_rate", "decay_rate"} if mode == "learned" else {"init_value"}
+    if settings.pop("mode", "learned") != "learned":
+        raise ValueError("entropy.mode must be learned")
+    allowed = {"init_value", "learning_rate", "decay_rate"}
     if settings.keys() - allowed:
-        raise ValueError(f"unsupported {mode} entropy settings: {sorted(settings.keys() - allowed)}")
+        raise ValueError(f"unsupported entropy settings: {sorted(settings.keys() - allowed)}")
     initial = float(settings.get("init_value", 0.2))
-    rate = float(settings.get("learning_rate", 1e-4)) if mode == "learned" else None
-    decay = float(settings.get("decay_rate", 0.0007)) if mode == "learned" else 0.0
+    rate = float(settings.get("learning_rate", 1e-4))
+    decay = float(settings.get("decay_rate", 0.0007))
     if not math.isfinite(initial) or initial <= 0:
         raise ValueError("entropy.init_value must be finite and positive")
-    if rate is not None and (not math.isfinite(rate) or rate <= 0):
+    if not math.isfinite(rate) or rate <= 0:
         raise ValueError("entropy.learning_rate must be finite and positive")
     if not math.isfinite(decay) or decay < 0:
         raise ValueError("entropy.decay_rate must be finite and nonnegative")
@@ -79,19 +70,32 @@ class PolicySpec:
     train_model: dict
 
 
+# Response, precision, design-execution and prior-sensitivity variants explored
+# before the paper, recorded at these inactive values in saved configurations
+# and checkpoint metadata. Only these values are accepted, and they are dropped
+# from the canonical settings.
+INACTIVE_SETTINGS = {
+    "logit_bias": 0.0,
+    "contamination_prob": 0.0,
+    "outlier_logit_scale": 8.0,
+    "logit_noise_floor": 0.0,
+    "basket_quantization": 0.0,
+    "sensitivity_contamination_prob": 0.0,
+    "contaminant_u_log_loc": 3.0,
+    "contaminant_u_log_scale": 1.0,
+}
+
+
 def model_settings(settings: dict) -> dict:
+    """Canonical JSON-compatible CES likelihood and prior settings."""
+    settings = dict(settings)
+    for name, inactive in INACTIVE_SETTINGS.items():
+        if name in settings and float(settings.pop(name)) != inactive:
+            raise ValueError(f"{name} is not supported; only {inactive} is accepted")
     defaults = dict(
         tau=0.005,
-        logit_bias=0.0,
-        contamination_prob=0.0,
-        outlier_logit_scale=8.0,
         u_log_loc=1.0,
         u_log_scale=3.0,
-        sensitivity_contamination_prob=0.0,
-        contaminant_u_log_loc=3.0,
-        contaminant_u_log_scale=1.0,
-        logit_noise_floor=0.0,
-        basket_quantization=0.0,
         rating_num_levels=0,
         rho_concentration=[1.0, 1.0],
         alpha_concentration=[1.0, 1.0, 1.0],
@@ -99,13 +103,11 @@ def model_settings(settings: dict) -> dict:
     if settings.keys() - defaults.keys():
         raise ValueError(f"unknown CES settings: {settings.keys() - defaults.keys()}")
     result = {**defaults, **settings}
-    for name in ("tau", "logit_bias", "contamination_prob", "outlier_logit_scale", "u_log_loc", "u_log_scale"):
+    for name in ("tau", "u_log_loc", "u_log_scale"):
         result[name] = float(result[name])
         if not math.isfinite(result[name]):
             raise ValueError(f"{name} must be finite")
-    if not 0 <= result["contamination_prob"] <= 1:
-        raise ValueError("contamination_prob must lie in [0,1]")
-    for name in ("tau", "outlier_logit_scale", "u_log_scale"):
+    for name in ("tau", "u_log_scale"):
         if result[name] <= 0:
             raise ValueError(f"{name} must be positive")
     for name, length in (("rho_concentration", 2), ("alpha_concentration", 3)):
@@ -113,28 +115,13 @@ def model_settings(settings: dict) -> dict:
         if values.shape != (length,) or not np.all(np.isfinite(values) & (values > 0)):
             raise ValueError(f"invalid {name}")
         result[name] = values.tolist()
-    for name in ("sensitivity_contamination_prob", "contaminant_u_log_loc", "contaminant_u_log_scale"):
-        result[name] = float(result[name])
-        if not math.isfinite(result[name]):
-            raise ValueError(f"{name} must be finite")
-    if not 0 <= result["sensitivity_contamination_prob"] <= 1 or result["contaminant_u_log_scale"] <= 0:
-        raise ValueError("invalid sensitivity contamination probability or scale")
-    for name in ("logit_noise_floor", "basket_quantization"):
-        result[name] = float(result[name])
-        if not math.isfinite(result[name]) or result[name] < 0:
-            raise ValueError(f"{name} must be finite and nonnegative")
     if type(result["rating_num_levels"]) is not int or not (
         result["rating_num_levels"] == 0 or 2 <= result["rating_num_levels"] <= 1024
     ):
         raise ValueError("rating_num_levels must be zero or an integer in [2,1024]")
-    # Keep clean-policy metadata compatible with the previously frozen runs.
-    for name in ("logit_noise_floor", "basket_quantization", "rating_num_levels"):
-        if result[name] == 0:
-            result.pop(name)
-    # Preserve the canonical dictionary of the already-trained clean-prior pilots.
-    if result["sensitivity_contamination_prob"] == 0:
-        for name in ("sensitivity_contamination_prob", "contaminant_u_log_loc", "contaminant_u_log_scale"):
-            result.pop(name)
+    # The continuous assumed response is recorded without a level count.
+    if result["rating_num_levels"] == 0:
+        result.pop("rating_num_levels")
     return result
 
 
@@ -230,30 +217,9 @@ def create_model(settings: dict):
         u_log_loc=settings["u_log_loc"],
         u_log_scale=settings["u_log_scale"],
     )
-    if settings.get("sensitivity_contamination_prob", 0):
-        prior = ContaminatedSensitivityPrior(
-            prior,
-            settings["sensitivity_contamination_prob"],
-            settings["contaminant_u_log_loc"],
-            settings["contaminant_u_log_scale"],
-        )
     return SSM(
         prior=prior,
-        likelihood=CESLikelihood(
-            **{
-                key: settings[key]
-                for key in (
-                    "tau",
-                    "logit_bias",
-                    "contamination_prob",
-                    "outlier_logit_scale",
-                    "logit_noise_floor",
-                    "basket_quantization",
-                    "rating_num_levels",
-                )
-                if key in settings
-            }
-        ),
+        likelihood=CESLikelihood(tau=settings["tau"], rating_num_levels=settings.get("rating_num_levels", 0)),
         normalizer=Normalizer(low=0.0, high=1.0),
     )
 
@@ -303,7 +269,10 @@ def load_policy(config: dict, spec: PolicySpec, run_dir: Path | str):
         "training_seed": config["experiment"]["seed"],
         "training_dgp": spec.train_model,
     }.items():
-        if metadata.get(name) != value:
+        recorded = metadata.get(name)
+        if name in ("train_model", "training_dgp") and isinstance(recorded, dict):
+            recorded = model_settings(recorded)
+        if recorded != value:
             raise ValueError(f"checkpoint {name} mismatch: {run_dir}")
     if not objectives_compatible(
         metadata["config"]["experiment"].get("objective", "sibson"),

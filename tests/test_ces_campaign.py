@@ -2,6 +2,7 @@
 
 import copy
 import json
+import tomllib
 from dataclasses import asdict
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from experiments.studies.ces_contamination import report
 from experiments.studies.ces_contamination.study import DEFAULT_CONFIG
 from experiments.studies.ces_contamination.study import configured_policy_specs
 from experiments.studies.ces_contamination.study import entropy_settings
+from experiments.studies.ces_contamination.study import model_settings
 from experiments.studies.ces_contamination.study import objectives_compatible
 from experiments.studies.ces_contamination.study import read_config
 from experiments.studies.ces_contamination.train import training_kwargs
@@ -96,9 +98,13 @@ def test_training_recipe_preserved_except_entropy():
     )
     if not archive.is_file():
         pytest.skip("historical artifact not installed")
-    old, new = read_config(archive), read_config(DEFAULT_CONFIG)
-    for section in ("training", "inference", "policy", "critic", "callback", "checkpoint", "model", "truth"):
+    # The archived discovery run used a cosine entropy schedule, which is no
+    # longer supported, so read its TOML directly.
+    old, new = tomllib.loads(archive.read_text()), read_config(DEFAULT_CONFIG)
+    for section in ("training", "inference", "policy", "critic", "callback", "checkpoint"):
         assert old[section] == new[section], section
+    for section in ("model", "truth"):
+        assert model_settings(old[section]) == model_settings(new[section]), section
     assert entropy_settings(new) == location_entropy(new)
     kwargs = training_kwargs(new)
     assert kwargs["entropy_init_mult"] == 0.2 and kwargs["entropy_learning_rate"] == 1e-4
@@ -240,13 +246,14 @@ def test_prepared_campaign_batches_banks_and_shares_baselines(tmp_path):
     root = tmp_path / "campaign"
     result = campaign.prepare(root, DEFAULT_CONFIG)
     plan, manifest = campaign.read_campaign(root)
-    assert result["training_runs"] == 200 and result["evaluation_seed_tasks"] == 10
-    assert len({t["output_dir"] for t in manifest["tasks"]}) == 200
+    # Ten seeds, each with shared nominal/oracle baselines and four alphas per objective.
+    assert result["training_runs"] == 100 and result["evaluation_seed_tasks"] == 10
+    assert len({t["output_dir"] for t in manifest["tasks"]}) == 100
     assert sum(t["role"] == "nominal" for t in manifest["tasks"]) == 10
     assert sum(t["role"] == "oracle" for t in manifest["tasks"]) == 10
     workers = json.loads((root / "training_workers.json").read_text())
     assert len(workers) == 6
-    assert sorted(i for worker in workers for i in worker) == list(range(200))
+    assert sorted(i for worker in workers for i in worker) == list(range(100))
     paths = json.loads((root / "evaluation_checkpoints.json").read_text())
     for seed in paths.values():
         for name in ("nominal", "oracle"):

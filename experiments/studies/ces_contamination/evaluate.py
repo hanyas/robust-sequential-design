@@ -74,15 +74,8 @@ def trajectory_diagnostics(true_model, trajectory, utilities, num_spce_samples):
     ratings = np.asarray(trajectory.observations[:, 1:, 0])
     utilities = np.asarray(utilities)
     distances = np.asarray(jnp.linalg.norm(physical[..., :3] - physical[..., 3:], axis=-1))
-    executed = physical
-    if likelihood.basket_quantization:
-        step = likelihood.basket_quantization
-        executed = jnp.clip(jnp.round(physical / step) * step, 0.01, 100.0)
-    executed_distances = np.asarray(jnp.linalg.norm(executed[..., :3] - executed[..., 3:], axis=-1))
     diagnostics = {
         "basket_distance_mean_by_stage": distances.mean(axis=0).tolist(),
-        "executed_basket_distance_mean_by_stage": executed_distances.mean(axis=0).tolist(),
-        "identical_executed_baskets_fraction_by_stage": (executed_distances == 0).mean(axis=0).tolist(),
         "rating_censored_fraction_by_stage": ((ratings <= likelihood.epsilon) | (ratings >= 1 - likelihood.epsilon))
         .mean(axis=0)
         .tolist(),
@@ -92,8 +85,6 @@ def trajectory_diagnostics(true_model, trajectory, utilities, num_spce_samples):
     return diagnostics, {
         "physical_designs": np.asarray(physical),
         "basket_distances": distances,
-        "executed_physical_designs": np.asarray(executed),
-        "executed_basket_distances": executed_distances,
     }
 
 
@@ -218,7 +209,6 @@ def evaluate(
         "randomization": "shared rollout key, generating theta, base observation noise, and contrast bank across policies",
         "policy_actions": "stochastic" if stochastic else "deterministic mean",
         "policy_input": "raw observation/design histories; no deployment belief updates or access to theta",
-        "design_execution": "Policy histories retain intended designs; any configured basket quantization acts in the true response model.",
         "intervals": "paired trajectory percentile bootstrap, 95%; conditional on checkpoints and shared contrast bank",
         "selection_note": "exploratory comparisons select settings; fresh comparisons require an independently chosen seed",
         "oracle_note": "oracle denotes a policy trained on the true DGP, not a certified optimal policy",

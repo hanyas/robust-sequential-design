@@ -3,7 +3,6 @@
 import copy
 import json
 from dataclasses import asdict
-from pathlib import Path
 
 import jax.numpy as jnp
 import numpy as np
@@ -20,6 +19,7 @@ from experiments.studies.location_calibration_bias.study import configured_polic
 from experiments.studies.location_calibration_bias.study import create_model
 from experiments.studies.location_calibration_bias.study import entropy_settings
 from experiments.studies.location_calibration_bias.study import load_policy
+from experiments.studies.location_calibration_bias.study import model_settings
 from experiments.studies.location_calibration_bias.study import override_bias
 from experiments.studies.location_calibration_bias.study import objectives_compatible
 from experiments.studies.location_calibration_bias.study import read_config
@@ -34,7 +34,7 @@ def recipe():
     return config
 
 
-def test_new_training_recovers_learned_linear_entropy_recipe():
+def test_training_uses_the_learned_entropy_recipe():
     config = read_config(DEFAULT_CONFIG)
     kwargs = training_kwargs(config)
     assert kwargs["num_learning_epochs"] == 5000
@@ -47,18 +47,9 @@ def test_new_training_recovers_learned_linear_entropy_recipe():
 
 def test_planner_uses_new_campaign_directory(capsys):
     result = plan(["--study", "location_calibration_bias", "--campaign", "test_plan_only"])
-    assert len(result["tasks"]) == 7
+    # Ten training seeds, each with the nominal, four robust and the oracle policy.
+    assert len(result["tasks"]) == 10 * 6
     assert all("/location_calibration_bias/campaigns/test_plan_only/" in task["output_dir"] for task in result["tasks"])
-
-
-def test_historical_cosine_config_is_still_supported():
-    config = recipe()
-    config["entropy"] = dict(schedule="cosine", init_value=0.1, final_value=0.003, hold_epochs=100, decay_epochs=1400)
-    settings = training_kwargs(config)
-    assert settings["entropy_learning_rate"] is None
-    np.testing.assert_allclose(
-        [settings["entropy_schedule"](i) for i in (0, 100, 1500, 2000)], [0.1, 0.1, 0.003, 0.003], rtol=1e-6
-    )
 
 
 @pytest.mark.parametrize(
@@ -69,11 +60,22 @@ def test_historical_cosine_config_is_still_supported():
         {"mode": "learned", "init_value": float("nan")},
         {"mode": "learned", "hold_epochs": 10},
         {"mode": "learned", "schedule": "cosine"},
+        {"mode": "cosine", "init_value": 0.1},
+        {"mode": "constant", "init_value": 0.1},
     ],
 )
 def test_invalid_entropy_settings_fail_before_training(settings):
     with pytest.raises(ValueError):
         entropy_settings({"entropy": settings})
+
+
+def test_inactive_legacy_likelihood_settings_are_dropped():
+    recorded = {"contamination_prob": 0.0, "outlier_scale": 2.0, **read_config(DEFAULT_CONFIG)["model"]}
+    assert model_settings(recorded) == model_settings(read_config(DEFAULT_CONFIG)["model"])
+    assert "contamination_prob" not in model_settings(recorded)
+    for name, value in (("contamination_prob", 0.1), ("radial_noise_scale", 0.5), ("source_amplitudes", [1.0, 2.0])):
+        with pytest.raises(ValueError, match="not supported"):
+            model_settings({name: value})
 
 
 @pytest.mark.parametrize("bias", [-3.0, -0.75, 0.0, 1.5])

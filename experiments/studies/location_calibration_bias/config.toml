@@ -1,8 +1,10 @@
 [experiment]
+# The paper trains one campaign per objective; set "arimoto" for the Arimoto policies.
 objective = "sibson"
-seed = 51
-# Preserve the comparison grid, including supplementary alpha=0.25.
-robust_alphas = [0.8, 0.6, 0.4, 0.2, 0.25]
+seed = 101
+seeds = [101, 103, 107, 109, 113, 127, 131, 137, 139, 149]
+# Paper grid; nominal and oracle (alpha = 1) are shared by both objectives.
+robust_alphas = [0.8, 0.6, 0.4, 0.2]
 
 [model]
 smoothing = 0.0001
@@ -36,8 +38,8 @@ polyak_learning_rate = 0.005
 max_gradient_norm = 10.0
 
 [entropy]
-# Recovered linear_prior_contamination recipe: learn the multiplier while
-# decreasing target entropy by decay_rate per learning epoch.
+# Learn the multiplier while decreasing the target entropy by decay_rate per
+# learning epoch.
 mode = "learned"
 init_value = 0.2
 learning_rate = 0.0001
@@ -82,14 +84,14 @@ wandb_group = "location-calibration-rsac"
 wandb_mode = "online"
 
 [evaluation]
-# The evaluator reserves this default for exploratory comparisons.
+# The evaluator reserves this default for exploratory comparisons. The paper
+# evaluates every policy on the banks 10007, 10009, 10037, 10039, 10061, 10067,
+# 10069, 10079, 10091 and 10093 (pass each with --evaluation-seed).
 evaluation_seed = 8989
-# 20260908 was used by the archived campaign. Pass a new seed explicitly for
-# fresh evaluations; there is deliberately no automatic confirmation seed.
 enable_x64 = true
 matmul_precision = "highest"
-num_trajectories = 16384
-num_spce_samples = 32768
+num_trajectories = 4096
+num_spce_samples = 262144
 trajectory_batch_size = 32
 parameter_batch_size = 256
 bootstrap_draws = 8192
