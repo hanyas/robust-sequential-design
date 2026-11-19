@@ -6,7 +6,6 @@ from typing import Generic
 from typing import TypeVar
 
 from distrax import Bijector
-from flax import nnx
 from jax import Array
 
 from robayesed.arch import PoolingEncoder
