@@ -51,6 +51,12 @@ class ElasticityPrior(NamedTuple):
     def sample(self, rng_key: Array, sample_shape: tuple[int, ...]) -> Array:
         rho_key, alpha_key, u_key = jax.random.split(rng_key, 3)
         rho = self._rho_dist().sample(seed=rho_key, sample_shape=sample_shape)
+        # Beta draws and the affine transform can round onto a boundary in
+        # float32. Keep sampled rho inside the open support used by log_prob;
+        # an endpoint otherwise introduces -inf log-prior and NaN SMC weights.
+        lower = jnp.asarray(0.01, dtype=rho.dtype)
+        upper = jnp.asarray(1.0, dtype=rho.dtype)
+        rho = jnp.clip(rho, jnp.nextafter(lower, upper), jnp.nextafter(upper, lower))
         alpha = self._alpha_dist().sample(seed=alpha_key, sample_shape=sample_shape)
         u = self._u_dist().sample(seed=u_key, sample_shape=sample_shape)
         return jnp.concatenate([rho[..., None], alpha, u[..., None]], axis=-1)
