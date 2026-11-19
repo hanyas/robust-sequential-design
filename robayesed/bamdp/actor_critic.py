@@ -6,7 +6,7 @@ from typing import Callable
 
 from jax import Array
 
-from robayesed.bamdp import _rsac_pooling
+from robayesed.bamdp import _rsac
 from robayesed.bamdp.schedules import EntropySchedule
 from robayesed.critic.pooling import PoolingCriticEnsemble
 from robayesed.policy.pooling import GaussPoolingPolicy
@@ -123,7 +123,7 @@ def actor_critic(
         raise TypeError(f"GaussPoolingPolicy requires a PoolingCriticEnsemble; got {type(critics).__name__}.")
     if not isinstance(targets, PoolingCriticEnsemble):
         raise TypeError(f"GaussPoolingPolicy requires pooling target critics; got {type(targets).__name__}.")
-    return _rsac_pooling.train_actor_critic(
+    return _rsac.train_actor_critic(
         rng_key=rng_key,
         policy=policy,
         critics=critics,
@@ -194,7 +194,7 @@ def execute_policy(
             ``designs[:, t]`` is the design chosen at decision time
             ``t``, and ``rewards`` of shape ``(N, T)``.
     """
-    return _rsac_pooling.execute_policy(
+    return _rsac.execute_policy(
         rng_key=rng_key,
         policy=policy,
         dynamics=dynamics,

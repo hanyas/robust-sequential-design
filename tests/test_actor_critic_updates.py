@@ -8,8 +8,7 @@ from flax import nnx
 
 from robayesed.arch import MLP
 from robayesed.arch import PoolingEncoder
-from robayesed.bamdp import _rsac_core
-from robayesed.bamdp import _rsac_pooling
+from robayesed.bamdp import _rsac
 from robayesed.buffer import TransitionBatch
 from robayesed.critic import CriticHead
 from robayesed.critic import create_pooling_critic_ensemble
@@ -31,9 +30,9 @@ def make_update_case():
         lambda rngs: CriticHead(MLP(7, (4,), 1, rngs=rngs)),
         rngs=nnx.Rngs(3),
     )
-    policy_state = _rsac_core.init_policy_state(policy, learning_rate=0.01)
-    critic_state = _rsac_core.init_critic_state(critics, nnx.clone(critics), polyak_step=0.1, learning_rate=0.1)
-    entropy_state = _rsac_core.init_entropy_state(0.05, design_dim=1, learning_rate=None)
+    policy_state = _rsac.init_policy_state(policy, learning_rate=0.01)
+    critic_state = _rsac.init_critic_state(critics, nnx.clone(critics), polyak_step=0.1, learning_rate=0.1)
+    entropy_state = _rsac.init_entropy_state(0.05, design_dim=1, learning_rate=None)
     rollout = Rollout(
         observations=jnp.array([[[0.2], [0.7], [-0.4]], [[0.5], [-0.3], [0.8]]]),
         designs=jnp.array([[[0.2], [-0.4]], [[0.1], [0.5]]]),
@@ -59,11 +58,11 @@ def test_actor_uses_updated_critic_encoder_and_heads(monkeypatch):
     policy, critics = policy_state.module, critic_state.module
 
     def encode(model):
-        mask = _rsac_pooling.step_mask(batch.time_index, batch.designs.shape[-2])
+        mask = _rsac.step_mask(batch.time_index, batch.designs.shape[-2])
         return model.encode(batch.observations, batch.designs, mask)
 
     before = encode(critics)
-    original_policy_loss = _rsac_pooling.policy_loss
+    original_policy_loss = _rsac.policy_loss
 
     def observed_policy_loss(**kwargs):
         loss, _ = original_policy_loss(**kwargs)
@@ -71,8 +70,8 @@ def test_actor_uses_updated_critic_encoder_and_heads(monkeypatch):
         # Surface an observation from inside the compiled optimizer step.
         return loss, discrepancy
 
-    monkeypatch.setattr(_rsac_pooling, "policy_loss", observed_policy_loss)
-    metrics = _rsac_pooling.training_step(
+    monkeypatch.setattr(_rsac, "policy_loss", observed_policy_loss)
+    metrics = _rsac.training_step(
         jax.random.PRNGKey(5),
         batch,
         policy_state,
