@@ -30,8 +30,7 @@ from robayesed.types import Rollout
 BACKENDS = [_rsac_pooling, _rsac_recurrent, importlib.import_module("robayesed.mdp.actor_critic")]
 
 
-@pytest.mark.parametrize("backend", BACKENDS, ids=["pooling", "recurrent", "mdp"])
-def test_actor_uses_updated_critic_encoder_and_heads(backend, monkeypatch):
+def make_update_case(backend):
     pooling = backend is _rsac_pooling
     if pooling:
         encoder_factory = lambda rngs: PoolingEncoder(PairTokenizer(1, 1), (4,), 4, rngs=rngs)
@@ -82,6 +81,14 @@ def test_actor_uses_updated_critic_encoder_and_heads(backend, monkeypatch):
             jnp.zeros(2),
         )
 
+    return policy_state, critic_state, entropy_state, batch
+
+
+@pytest.mark.parametrize("backend", BACKENDS, ids=["pooling", "recurrent", "mdp"])
+def test_actor_uses_updated_critic_encoder_and_heads(backend, monkeypatch):
+    policy_state, critic_state, entropy_state, batch = make_update_case(backend)
+    policy, critics = policy_state.module, critic_state.module
+
     def encode(model):
         if isinstance(batch, TransitionBatch):
             mask = _rsac_pooling.step_mask(batch.time_index, batch.designs.shape[-2])
@@ -112,3 +119,58 @@ def test_actor_uses_updated_critic_encoder_and_heads(backend, monkeypatch):
     assert not jnp.allclose(before, encode(critics)), "the test must actually update the encoder"
     np.testing.assert_allclose(metrics["policy/log_prob"], 0.0, atol=1e-6)
     assert all(jnp.all(jnp.isfinite(x)) for x in jax.tree.leaves(nnx.state(policy, nnx.Param)))
+
+
+@pytest.mark.parametrize("backend", [_rsac_pooling, _rsac_recurrent], ids=["pooling", "recurrent"])
+def test_critic_only_step_keeps_actor_entropy_and_their_optimizers_fixed(backend):
+    policy_state, critic_state, _, batch = make_update_case(backend)
+    entropy_state = _rsac_core.init_entropy_state(0.05, design_dim=1, learning_rate=0.01)
+    assert entropy_state.optimizer is not None
+
+    def snapshot(value):
+        return [np.array(leaf, copy=True) for leaf in jax.tree.leaves(nnx.state(value))]
+
+    actor_before = snapshot(policy_state.module), snapshot(policy_state.optimizer)
+    entropy_before = snapshot(entropy_state.module), snapshot(entropy_state.optimizer)
+    critic_before = snapshot(critic_state.module)
+    target_before = snapshot(critic_state.target)
+    skipped = backend.training_step(
+        jax.random.PRNGKey(6),
+        batch,
+        policy_state,
+        critic_state,
+        entropy_state,
+        risk_param=-0.25,
+        discount=1.0,
+        num_design_samples=2,
+        update_policy=False,
+    )
+    for before, after in (
+        (actor_before[0], snapshot(policy_state.module)),
+        (actor_before[1], snapshot(policy_state.optimizer)),
+        (entropy_before[0], snapshot(entropy_state.module)),
+        (entropy_before[1], snapshot(entropy_state.optimizer)),
+    ):
+        for old, new in zip(before, after, strict=True):
+            np.testing.assert_array_equal(old, new)
+    assert any(not np.array_equal(a, b) for a, b in zip(critic_before, snapshot(critic_state.module), strict=True))
+    assert any(not np.array_equal(a, b) for a, b in zip(target_before, snapshot(critic_state.target), strict=True))
+    assert not bool(skipped["policy/updated"])
+    assert float(skipped["policy/loss"]) == float(skipped["entropy/loss"]) == 0.0
+    updated = backend.training_step(
+        jax.random.PRNGKey(7),
+        batch,
+        policy_state,
+        critic_state,
+        entropy_state,
+        risk_param=-0.25,
+        discount=1.0,
+        num_design_samples=2,
+        update_policy=True,
+    )
+    assert bool(updated["policy/updated"])
+    assert updated.keys() == skipped.keys(), "metrics must stack across both update modes"
+    assert int(policy_state.optimizer.step[...]) == 1
+    assert int(entropy_state.optimizer.step[...]) == 1
+    assert any(not np.array_equal(a, b) for a, b in zip(actor_before[0], snapshot(policy_state.module), strict=True))
+    assert all(np.isfinite(np.asarray(value)).all() for value in updated.values())

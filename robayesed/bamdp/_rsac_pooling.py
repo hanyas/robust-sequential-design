@@ -21,6 +21,7 @@ from robayesed.bamdp._rsac_core import update_proposal
 from robayesed.bamdp._rsac_core import update_target
 from robayesed.bamdp.schedules import EntropySchedule
 from robayesed.bamdp.schedules import entropy_schedule_value
+from robayesed.bamdp.schedules import validate_update_schedule
 from robayesed.bamdp.types import CriticState
 from robayesed.bamdp.types import EntropyState
 from robayesed.bamdp.types import PolicyState
@@ -396,6 +397,7 @@ def policy_loss(
         "risk_param",
         "discount",
         "num_design_samples",
+        "update_policy",
     ),
 )
 def training_step(
@@ -408,8 +410,9 @@ def training_step(
     risk_param: float,
     discount: float,
     num_design_samples: int,
+    update_policy: bool = True,
 ) -> dict[str, Array]:
-    """One fused SAC update: TD targets, critic, policy, entropy dual, Polyak.
+    """Update the critic and target, optionally updating the actor and entropy dual.
 
     Args:
         rng_key: Array
@@ -429,6 +432,9 @@ def training_step(
             Reward discount.
         num_design_samples: int
             Number of design samples per state (M).
+        update_policy: bool
+            Whether to step the actor and entropy optimizers. Skipped metrics
+            are zero and ``policy/updated`` identifies actual actor steps.
 
     Returns:
         dict[str, Array]
@@ -454,49 +460,62 @@ def training_step(
     (critic_loss_value, _), grads = nnx.value_and_grad(_critic_loss, has_aux=True)(critic_state.module)
     critic_state.optimizer.update(critic_state.module, grads)
 
-    # The encoder was updated with the critic heads; use the same parameter
-    # version for both parts of the critic during policy improvement.
-    critic_hidden = jax.lax.stop_gradient(
-        critic_state.module.encode(
-            observations=batch.observations,
-            designs=batch.designs,
-            mask=step_mask(batch.time_index, batch.designs.shape[-2]),
-        )
-    )
-
-    def _policy_loss(policy, critics):
-        return policy_loss(
-            rng_key=policy_key,
-            policy=policy,
-            critics=critics,
-            critic_hidden=critic_hidden,
-            batch=batch,
-            risk_param=risk_param,
-            entropy_value=entropy_value,
-            num_design_samples=num_design_samples,
-        )
-
-    (policy_loss_value, log_prob), grads = nnx.value_and_grad(_policy_loss, argnums=0, has_aux=True)(
-        policy_state.module, critic_state.module
-    )
-    policy_state.optimizer.update(policy_state.module, grads)
-
     metrics = {
         "critic/loss": critic_loss_value,
-        "policy/loss": policy_loss_value,
-        "policy/log_prob": log_prob,
-        "policy/action_entropy": -log_prob,
+        "policy/updated": jnp.asarray(update_policy),
+        "policy/loss": jnp.zeros_like(critic_loss_value),
+        "policy/log_prob": jnp.zeros_like(critic_loss_value),
+        "policy/action_entropy": jnp.zeros_like(critic_loss_value),
         "entropy/value": entropy_value,
+        "entropy/target": entropy_state.target,
     }
-
     if entropy_state.optimizer is not None:
+        metrics["entropy/loss"] = jnp.zeros_like(critic_loss_value)
 
-        def _entropy_loss(module):
-            return entropy_loss(module, entropy_state.target, log_prob)
+    if update_policy:
+        # The encoder was updated with the critic heads; use the same parameter
+        # version for both parts of the critic during policy improvement.
+        critic_hidden = jax.lax.stop_gradient(
+            critic_state.module.encode(
+                observations=batch.observations,
+                designs=batch.designs,
+                mask=step_mask(batch.time_index, batch.designs.shape[-2]),
+            )
+        )
 
-        entropy_loss_value, grads = nnx.value_and_grad(_entropy_loss)(entropy_state.module)
-        entropy_state.optimizer.update(entropy_state.module, grads)
-        metrics["entropy/loss"] = entropy_loss_value
+        def _policy_loss(policy, critics):
+            return policy_loss(
+                rng_key=policy_key,
+                policy=policy,
+                critics=critics,
+                critic_hidden=critic_hidden,
+                batch=batch,
+                risk_param=risk_param,
+                entropy_value=entropy_value,
+                num_design_samples=num_design_samples,
+            )
+
+        (policy_loss_value, log_prob), grads = nnx.value_and_grad(_policy_loss, argnums=0, has_aux=True)(
+            policy_state.module, critic_state.module
+        )
+        policy_state.optimizer.update(policy_state.module, grads)
+
+        metrics.update(
+            {
+                "policy/loss": policy_loss_value,
+                "policy/log_prob": log_prob,
+                "policy/action_entropy": -log_prob,
+            }
+        )
+
+        if entropy_state.optimizer is not None:
+
+            def _entropy_loss(module):
+                return entropy_loss(module, entropy_state.target, log_prob)
+
+            entropy_loss_value, grads = nnx.value_and_grad(_entropy_loss)(entropy_state.module)
+            entropy_state.optimizer.update(entropy_state.module, grads)
+            metrics["entropy/loss"] = entropy_loss_value
 
     update_target(critic_state.target, critic_state.module, critic_state.polyak_step)
     return metrics
@@ -525,6 +544,8 @@ def train_actor_critic(
     shared_batch_size: int,
     num_design_samples: int,
     policy_learning_rate: float = 3e-4,
+    num_critic_warmup_epochs: int = 0,
+    policy_update_interval: int = 1,
     critic_learning_rate: float = 3e-4,
     polyak_learning_rate: float = 0.005,
     entropy_learning_rate: float | None = 3e-4,
@@ -547,6 +568,7 @@ def train_actor_critic(
     if window_length != 0 or burn_in_length != 0:
         raise ValueError("window_length / burn_in_length are only supported by the recurrent-history variant.")
 
+    validate_update_schedule(num_learning_epochs, num_critic_warmup_epochs, policy_update_interval)
     risk_param = (alpha - 1.0) / alpha
 
     policy_state = init_policy_state(
@@ -632,7 +654,9 @@ def train_actor_critic(
             )
 
         epoch_metrics = []
-        for _ in range(num_shared_updates):
+        for update in range(num_shared_updates):
+            actor_step = (epoch - num_critic_warmup_epochs) * num_shared_updates + update + 1
+            update_policy = epoch >= num_critic_warmup_epochs and actor_step % policy_update_interval == 0
             rng_key, sample_key, step_key = random.split(rng_key, 3)
             batch = buffer.sample_transitions(buffer_state, sample_key, shared_batch_size)
             metrics = training_step(
@@ -644,6 +668,7 @@ def train_actor_critic(
                 risk_param=risk_param,
                 discount=discount,
                 num_design_samples=num_design_samples,
+                update_policy=update_policy,
             )
             if metrics_callback is not None:
                 epoch_metrics.append(metrics)
@@ -653,7 +678,7 @@ def train_actor_critic(
                 epoch + 1, jax.tree.map(lambda *xs: jnp.stack(xs), *epoch_metrics) if epoch_metrics else {}
             )
 
-        if entropy_state.optimizer is not None:
+        if entropy_state.optimizer is not None and epoch >= num_critic_warmup_epochs:
             entropy_state = entropy_state._replace(target=entropy_state.target - entropy_decay_rate)
 
     if evaluation_callback is not None:
