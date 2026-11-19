@@ -220,7 +220,7 @@ def main():
         policy=policy,
         dynamics=mdp.dynamics,
         reward_fn=mdp.reward_fn,
-        slew_rate=args.slew_rate,
+        slew_rate=0.0,
         num_time_steps=args.num_time_steps,
         num_sim_envs=args.num_eval_episodes,
         stochastic=False,

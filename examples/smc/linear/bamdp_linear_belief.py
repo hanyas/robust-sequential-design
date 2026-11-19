@@ -176,7 +176,6 @@ def main():
         encoder=encoder,
         decoder=decoder,
         bijector=Block(Tanh(), ndims=1),
-        alpha=args.alpha,
     )
 
     def evaluation_callback(epoch, diagnostics):
