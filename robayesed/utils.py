@@ -1,3 +1,5 @@
+"""Pytree helpers, index batching, and the JAX compilation cache switch."""
+
 from __future__ import annotations
 
 import math

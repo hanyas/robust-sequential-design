@@ -21,6 +21,11 @@ _DESIGN_SCALE = 5.0
 
 
 class CartpoleLikelihood(NamedTuple):
+    """Euler-discretised cartpole with Gaussian noise on the velocity updates.
+
+    Observations are ``(s, q, ds, dq)``; parameters are pole length, pole mass, and cart mass.
+    """
+
     obs_dim: int = 4
     param_dim: int = 3
     design_dim: int = 1
@@ -29,9 +34,11 @@ class CartpoleLikelihood(NamedTuple):
     jitter_scale: float = 1e-4
 
     def _bijector(self):
+        """Affine map from normalised designs to the cart force."""
         return Block(ScalarAffine(shift=_DESIGN_SHIFT, scale=_DESIGN_SCALE), ndims=1)
 
     def _drift(self, theta: Array, obs: Array, design: Array) -> Array:
+        """Euler increment of the state."""
         s, q, ds, dq = obs
         l, mp, mc = theta
         u = self._bijector().forward(design)[0]
@@ -60,10 +67,12 @@ class CartpoleLikelihood(NamedTuple):
         return self.step_size * jnp.array([ds, dq, dds, ddq])
 
     def _noise_std(self) -> Array:
+        """Per-dimension noise standard deviation, including the jitter offset."""
         base = jnp.array([0.0, 0.0, self.noise_scale, self.noise_scale])
         return jnp.sqrt(self.step_size) * base + self.jitter_scale
 
     def _dist(self, theta: Array, obs: Array, design: Array) -> MultivariateNormalDiag:
+        """Gaussian distribution of the next observation."""
         loc = obs + self._drift(theta, obs, design)
         return MultivariateNormalDiag(loc=loc, scale_diag=self._noise_std())
 
@@ -160,14 +169,56 @@ class CartpoleLikelihood(NamedTuple):
     #     )
 
     def init(self, rng_key: Array) -> Array:
+        """Return the initial observation.
+
+        Args:
+            rng_key: Array
+                Unused random key.
+
+        Returns:
+            Array
+                Zero observation, shape (4,).
+        """
         return jnp.zeros(4)
 
     @partial(jnp.vectorize, signature="(k),(p),(o),(d)->(o)", excluded={0})
     def sample(self, rng_key: Array, theta: Array, obs: Array, design: Array) -> Array:
+        """Sample the next observation, broadcasting over leading axes.
+
+        Args:
+            rng_key: Array
+                Random key, broadcast against the other inputs.
+            theta: Array
+                Parameters, shape (..., param_dim).
+            obs: Array
+                Current observation, shape (..., obs_dim).
+            design: Array
+                Normalised design, shape (..., design_dim).
+
+        Returns:
+            Array
+                Next observation, shape (..., obs_dim).
+        """
         return self._dist(theta, obs, design).sample(seed=rng_key)
 
     @partial(jnp.vectorize, signature="(o),(p),(o),(d)->()", excluded={0})
     def log_prob(self, next_obs: Array, theta: Array, obs: Array, design: Array) -> Array:
+        """Log density of the next observation, broadcasting over leading axes.
+
+        Args:
+            next_obs: Array
+                Next observation, shape (..., obs_dim).
+            theta: Array
+                Parameters, shape (..., param_dim).
+            obs: Array
+                Current observation, shape (..., obs_dim).
+            design: Array
+                Normalised design, shape (..., design_dim).
+
+        Returns:
+            Array
+                Log density, shape (...).
+        """
         return self._dist(theta, obs, design).log_prob(next_obs)
 
 

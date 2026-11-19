@@ -1,3 +1,5 @@
+"""Metropolis-adjusted Langevin (MALA) rejuvenation kernel."""
+
 from __future__ import annotations
 
 import jax
@@ -21,6 +23,14 @@ class MALAKernel:
     name = "mala"
 
     def __init__(self, step_size: float, num_moves: int):
+        """Store the Langevin step size and the move count.
+
+        Args:
+            step_size: float
+                Langevin step size.
+            num_moves: int
+                MH moves per rejuvenation call.
+        """
         self.step_size = float(step_size)
         self.num_moves = int(num_moves)
 
@@ -37,6 +47,32 @@ class MALAKernel:
         *,
         objective: Objective = "sibson",
     ) -> tuple[SMCBelief, Array]:
+        """Run ``num_moves`` MALA moves against the alpha-tilted target.
+
+        Args:
+            rng_key: Array
+                Random key.
+            alpha: float
+                Robustness parameter.
+            prior: Prior
+                Prior distribution over theta.
+            likelihood: Likelihood
+                Observation model.
+            belief: SMCBelief
+                Belief whose particles are moved; its weights are kept.
+            observations: Array
+                Observation trajectory, shape (T + 1, obs_dim).
+            designs: Array
+                Design trajectory, shape (T, design_dim).
+            time_index: int
+                Number of completed transitions included in the target.
+            objective: Objective
+                Sibson tempers only the likelihood; Arimoto tempers prior and likelihood.
+
+        Returns:
+            tuple[SMCBelief, Array]
+                Moved belief and the mean per-move acceptance rate.
+        """
         step_size = self.step_size
         num_moves = self.num_moves
         num_particles = belief.particles.shape[0]
@@ -135,10 +171,12 @@ def create_mala_kernel(
 
 
 def _mala_flatten(kernel: MALAKernel):
+    """Flatten the kernel into no children and its static configuration."""
     return (), (kernel.step_size, kernel.num_moves)
 
 
 def _mala_unflatten(aux, children):
+    """Rebuild the kernel from its static configuration."""
     step_size, num_moves = aux
     return MALAKernel(step_size=step_size, num_moves=num_moves)
 

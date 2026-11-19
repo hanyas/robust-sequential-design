@@ -8,6 +8,14 @@ from .model import calculate
 
 
 def run(output, recompute=False):
+    """Compute missing figure data, then render the figure.
+
+    Args:
+        output
+            Figure directory.
+        recompute
+            Recompute the CSV data even when present.
+    """
     if recompute or not all(
         (output / f"{name}_{kind}.csv").exists()
         for name in ("location",)

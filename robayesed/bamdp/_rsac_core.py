@@ -1,4 +1,4 @@
-"""Shared core of risk-sensitive SAC on the BA-MDP: learner states, risk transforms, the entropy dual, the Polyak update, and the proposal M-step."""
+"""Shared RSAC core: optimizers, learner-state builders, the entropy dual, Polyak update, and proposal M-step."""
 
 from __future__ import annotations
 
@@ -74,7 +74,7 @@ def make_warmup_policy(policy: Policy, design_dim: int) -> UniformPoolingPolicy:
             The learnable online policy; must be a ``GaussPoolingPolicy``.
         design_dim: int
             Design dimensionality; samples are uniform on
-            ``[-1, 1]^design_dim`` in normalized action coordinates.
+            ``[-1, 1]^design_dim`` in normalized design coordinates.
 
     Returns:
         UniformPoolingPolicy
@@ -127,10 +127,10 @@ def init_critic_state(
         targets: Critic
             Target ensemble of the same concrete type, Polyak-averaged
             from ``critics``.
-        learning_rate: float | optax.Schedule
-            Adam learning rate.
         polyak_step: float
             The target ensemble's soft-update step.
+        learning_rate: float | optax.Schedule
+            Adam learning rate.
         max_gradient_norm: float | None
             Global-norm clip shared with the other optimizers.
 
@@ -275,9 +275,7 @@ def update_target(
 def flatten_belief_rows(rollout: Rollout) -> tuple[Array, Array, Array, Array, Array]:
     """Pair each rollout step's belief cloud with its history prefix.
 
-    Rows repeat every env's full observation / design cache once per step,
-    with a per-step mask selecting the valid prefix -- the RSAC analogue of
-    the SMC path's ``flatten_kernel_rows`` (no history resampling here).
+    Rows repeat each env's full caches once per step, with a mask selecting the valid prefix.
 
     Args:
         rollout: Rollout

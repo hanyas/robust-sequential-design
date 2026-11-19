@@ -87,6 +87,7 @@ class GaussProposalHead(nnx.Module):
 
     @property
     def dim(self) -> int:
+        """Parameter dimension of the proposal."""
         return self.param_dim
 
     def dist(self, pooled: Array):
@@ -178,6 +179,7 @@ class _CouplingConditioner(nnx.Module):
         log_scale_clip: float,
         rngs: nnx.Rngs,
     ):
+        """Build the conditioner MLP and its shift and log-scale output layer."""
         layers = []
         d = param_dim + context_dim
         for h in hidden_dim:
@@ -195,6 +197,7 @@ class _CouplingConditioner(nnx.Module):
         self.log_scale_clip = float(log_scale_clip)
 
     def __call__(self, masked_x: Array, context: Array) -> tuple[Array, Array]:
+        """Return the shift and soft-clipped log-scale for the masked input and context."""
         context = jnp.broadcast_to(context, masked_x.shape[:-1] + (self.context_dim,))
         x = jnp.concatenate([masked_x, context], axis=-1)
         for layer in self.layers:
@@ -208,16 +211,19 @@ class _ConditionalCoupling(nnx.Module):
     """One context-conditioned masked affine-coupling layer."""
 
     def __init__(self, mask: Array, conditioner: _CouplingConditioner):
+        """Store the coupling mask and its conditioner."""
         self.mask = nnx.data(jnp.asarray(mask, dtype=bool))
         self.conditioner = conditioner
 
     def forward_and_log_det(self, x: Array, context: Array) -> tuple[Array, Array]:
+        """Affinely transform the unmasked coordinates and return the log-determinant."""
         shift, log_scale = self.conditioner(jnp.where(self.mask, x, 0.0), context)
         y = jnp.where(self.mask, x, x * jnp.exp(log_scale) + shift)
         log_det = jnp.sum(jnp.where(self.mask, 0.0, log_scale), axis=-1)
         return y, log_det
 
     def inverse_and_log_det(self, y: Array, context: Array) -> tuple[Array, Array]:
+        """Invert the coupling and return the log-determinant of the inverse."""
         shift, log_scale = self.conditioner(jnp.where(self.mask, y, 0.0), context)
         x = jnp.where(self.mask, y, (y - shift) * jnp.exp(-log_scale))
         log_det = jnp.sum(jnp.where(self.mask, 0.0, -log_scale), axis=-1)
@@ -302,21 +308,25 @@ class FlowProposalHead(nnx.Module):
 
     @property
     def dim(self) -> int:
+        """Parameter dimension of the proposal."""
         return self.param_dim
 
     def _features(self, pooled: Array) -> Array:
+        """Feature-trunk encoding of the pooled history features."""
         x = pooled
         for layer in self.hidden:
             x = jax.nn.silu(layer(x))
         return x
 
     def _base(self) -> MultivariateNormalDiag:
+        """Standard-normal base distribution of the flow."""
         return MultivariateNormalDiag(
             loc=jnp.zeros(self.param_dim),
             scale_diag=jnp.ones(self.param_dim),
         )
 
     def _forward_and_log_det(self, z: Array, context: Array) -> tuple[Array, Array]:
+        """Push base samples through every coupling layer, with the log-determinant."""
         x = z
         log_det = jnp.zeros(z.shape[:-1])
         for layer in self.layers:
@@ -325,6 +335,7 @@ class FlowProposalHead(nnx.Module):
         return x, log_det
 
     def _inverse_and_log_det(self, x: Array, context: Array) -> tuple[Array, Array]:
+        """Pull standardised flow coordinates back to the base through every coupling layer."""
         z = x
         log_det = jnp.zeros(x.shape[:-1])
         for layer in reversed(self.layers):
@@ -333,6 +344,7 @@ class FlowProposalHead(nnx.Module):
         return z, log_det
 
     def _standardize(self, theta: Array) -> tuple[Array, Array]:
+        """Map theta to standardised flow coordinates, with the log-determinant."""
         if self.bijector is None:
             unconstrained = theta
             bijector_log_det = jnp.zeros(theta.shape[:-1])
@@ -344,6 +356,7 @@ class FlowProposalHead(nnx.Module):
         return x, bijector_log_det + scale_log_det
 
     def _unstandardize(self, x: Array) -> tuple[Array, Array]:
+        """Map standardised flow coordinates to theta, with the log-determinant."""
         unconstrained = self.loc + self.scale * x
         scale_log_det = jnp.sum(jnp.log(jnp.abs(self.scale)))
         if self.bijector is None:

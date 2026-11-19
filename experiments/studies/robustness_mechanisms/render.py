@@ -1,4 +1,4 @@
-"""Shared rendering for the two accepted TikZ figures; build files stay temporary."""
+"""Shared TikZ rendering for the mechanistic figures; build files stay temporary."""
 
 import shutil
 import subprocess
@@ -9,6 +9,18 @@ ARTIFACT_ROOT = Path(__file__).resolve().parents[2] / "artifacts" / "robustness_
 
 
 def render_tikz(output, stem, source, panels):
+    """Export TikZ panels next to their CSV data and compile a PDF and PNG preview.
+
+    Args:
+        output
+            Figure directory holding the CSV data.
+        stem
+            File name stem of the preview.
+        source
+            Directory with the ``<panel>.tex`` style sources.
+        panels
+            Panel names, stacked vertically.
+    """
     output.mkdir(parents=True, exist_ok=True)
     for panel in panels:
         shutil.copy2(source / f"{panel}.tex", output / f"{panel}.tikz")

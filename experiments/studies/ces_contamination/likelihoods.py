@@ -1,9 +1,4 @@
-"""CES ratings with continuous (assumed) or rounded extreme (true) responses.
-
-Unrounded responses use censoring atoms and a continuous reference measure.
-Rounded responses use categorical bin probabilities, including both tails;
-``rating_num_levels=2`` gives the extreme response style used as the truth.
-"""
+"""CES ratings with continuous (assumed) or rounded extreme (true) responses."""
 
 from functools import partial
 from typing import NamedTuple
@@ -17,6 +12,23 @@ from robayesed.envs.models.elasticity import ElasticityLikelihood
 
 
 class CESLikelihood(NamedTuple):
+    """CES rating likelihood with continuous censored or rounded responses.
+
+    Attributes:
+        tau: float
+            Logit noise scale of the base elasticity model.
+        rating_num_levels: int
+            Zero for continuous ratings, otherwise the number of rounded rating levels.
+        epsilon: float
+            Censoring margin at both rating bounds.
+        obs_dim: int
+            Observation dimension.
+        param_dim: int
+            Parameter dimension.
+        design_dim: int
+            Design dimension, a pair of three-good baskets.
+    """
+
     tau: float = 0.005
     rating_num_levels: int = 0
     epsilon: float = 2.0**-22
@@ -25,12 +37,15 @@ class CESLikelihood(NamedTuple):
     design_dim: int = 6
 
     def _base(self):
+        """Base elasticity likelihood with the same ``tau`` and ``epsilon``."""
         return ElasticityLikelihood(tau=self.tau, epsilon=self.epsilon)
 
     def _eta_params(self, theta, design):
+        """Logit-scale rating mean and standard deviation from the base model."""
         return self._base()._eta_params(theta, design)
 
     def _rounded_rating(self, y):
+        """Representative value of the rounded rating level containing ``y``."""
         intervals = self.rating_num_levels - 1
         # A constant lookup table gives identical categorical representatives
         # under eager evaluation and XLA reciprocal/fusion transformations.
@@ -40,6 +55,7 @@ class CESLikelihood(NamedTuple):
         return grid[index]
 
     def _rounded_log_prob(self, y, mu, sigma):
+        """Log probability of a rounded rating; the extreme levels absorb both tails."""
         intervals = self.rating_num_levels - 1
         index = jnp.clip(jnp.round(y * intervals), 0, intervals)
         low = jnp.clip((index - .5) / intervals, self.epsilon, 1 - self.epsilon)
@@ -67,6 +83,7 @@ class CESLikelihood(NamedTuple):
         return jnp.where(y == self._rounded_rating(y), value, -jnp.inf)
 
     def _rating_log_prob(self, y, mu, sigma):
+        """Rating log density, censored continuous or rounded categorical."""
         if self.rating_num_levels:
             return self._rounded_log_prob(y, mu, sigma)
         # Preserve the base model's finite-tail convention for comparison.
@@ -79,10 +96,36 @@ class CESLikelihood(NamedTuple):
         return jnp.where(y <= self.epsilon, lower, jnp.where(y >= 1 - self.epsilon, upper, continuous))
 
     def init(self, rng_key):
+        """Initial observation, a zero rating.
+
+        Args:
+            rng_key
+                Unused random key.
+
+        Returns:
+            Array
+                Zero vector of shape (1,).
+        """
         return jnp.zeros(1)
 
     @partial(jnp.vectorize, signature="(k),(p),(o),(d)->(o)", excluded={0})
     def sample(self, rng_key, theta, obs, design):
+        """Sample a rating, rounded when ``rating_num_levels`` is nonzero.
+
+        Args:
+            rng_key
+                Random key.
+            theta
+                CES parameters.
+            obs
+                Current observation.
+            design
+                Pair of baskets.
+
+        Returns:
+            Array
+                Rating in [epsilon, 1 - epsilon].
+        """
         # The three-way split keeps the observation noise of the saved campaigns.
         noise_key, _, _ = jax.random.split(rng_key, 3)
         mu, sigma = self._eta_params(theta, design)
@@ -94,5 +137,21 @@ class CESLikelihood(NamedTuple):
 
     @partial(jnp.vectorize, signature="(o),(p),(o),(d)->()", excluded={0})
     def log_prob(self, next_obs, theta, obs, design):
+        """Log density of a rating.
+
+        Args:
+            next_obs
+                Rating.
+            theta
+                CES parameters.
+            obs
+                Current observation.
+            design
+                Pair of baskets.
+
+        Returns:
+            Array
+                Log density, or log probability for rounded ratings.
+        """
         mu, sigma = self._eta_params(theta, design)
         return self._rating_log_prob(next_obs[0], mu, sigma)

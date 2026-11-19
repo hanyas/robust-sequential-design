@@ -71,9 +71,7 @@ def actor_critic(
             Penalty on squared changes between consecutive designs. The
             initial previous design is zero.
         entropy_init_mult: float
-            Initial value of the SAC entropy multiplier. With
-            ``entropy_learning_rate=None`` this is also the fixed value used
-            throughout training unless ``entropy_schedule`` is provided.
+            Initial SAC entropy multiplier; kept fixed when ``entropy_learning_rate=None`` and no schedule is given.
         num_time_steps: int
             Episode horizon ``T``.
         num_sim_envs: int
@@ -81,9 +79,7 @@ def actor_critic(
         max_buffer_size: int
             Replay-buffer capacity in episodes.
         min_buffer_size: int
-            Buffer fill in episodes at which the warm-up phase ends and
-            gradient updates begin. Warm-up always uses a uniform policy on
-            ``[-1, 1]^design_dim``, constructed by ``make_warmup_policy``.
+            Episodes collected with a uniform warm-up policy before gradient updates begin.
         num_learning_epochs: int
             Number of training epochs.
         num_shared_updates: int
@@ -101,28 +97,16 @@ def actor_critic(
         polyak_learning_rate: float
             Target-network soft-update step.
         entropy_learning_rate: float | None
-            Adam learning rate for the SAC v2 dual update on
-            ``log entropy_init_mult``. ``None`` keeps the multiplier fixed at
-            ``entropy_init_mult`` unless ``entropy_schedule`` is provided.
+            Adam learning rate for the dual update on the log multiplier; ``None`` keeps it fixed.
         entropy_decay_rate: float
-            Per-epoch decrement applied to ``entropy_target``. Only takes
-            effect when ``entropy_learning_rate`` is set.
+            Per-epoch decrement of the entropy target; only used with ``entropy_learning_rate``.
         entropy_schedule: EntropySchedule | None
-            Optional callable from zero-based learning epoch to a finite,
-            positive scalar multiplier. Evaluated before each epoch's updates;
-            its epoch-zero value overrides ``entropy_init_mult``. Requires
-            ``entropy_learning_rate=None`` and ``entropy_decay_rate=0``.
-            The actor and critic targets use the same scheduled coefficient.
+            Optional map from zero-based learning epoch to a positive multiplier, applied before each epoch.
+            Requires ``entropy_learning_rate=None`` and ``entropy_decay_rate=0``.
         max_gradient_norm: float | None
-            If set, clip the global gradient norm to this value before every
-            Adam step, applied identically to the policy, critic, entropy,
-            and proposal optimizers. ``None`` disables clipping.
+            Global-norm gradient clip shared by all optimizers; ``None`` disables clipping.
         proposal_learning_rate: float
-            Adam learning rate for the belief kernel's proposal M-step. Only
-            takes effect when ``dynamics.kernel`` is a ``TrainableKernel``
-            (a learned RWMH / IMH proposal); fixed kernels ignore it. The
-            proposal is fitted each epoch to the rollout's (belief, history)
-            pairs.
+            Adam learning rate for the proposal M-step; used only when ``dynamics.kernel`` is a ``TrainableKernel``.
         proposal_batch_size: int | None
             Mini-batch size for the proposal M-step; defaults to
             ``shared_batch_size`` when ``None``.
@@ -130,13 +114,8 @@ def actor_critic(
             ``fn(epoch)`` called at the start of every training epoch and
             once more after the final epoch.
         metrics_callback: Callable | None
-            Optional ``fn(completed_epoch, metrics)`` called after each
-            epoch's gradient updates. Epochs are numbered from one; each
-            metric is an array with one entry per shared update. Receives
-            an empty dict when there are no updates. ``entropy/value`` is
-            the applied multiplier; ``policy/action_entropy`` is the sampled
-            conditional action entropy on replay histories; ``entropy/target``
-            is the current (decaying) target entropy.
+            Optional ``fn(completed_epoch, metrics)`` called after each epoch's updates; epochs count from one
+            and each metric holds one entry per shared update.
 
     Returns:
         GaussPoolingPolicy

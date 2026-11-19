@@ -1,4 +1,4 @@
-"""The shared ensemble Q-head consumed by all three critic variants."""
+"""Scalar Q-head shared by the critic ensemble."""
 
 from __future__ import annotations
 

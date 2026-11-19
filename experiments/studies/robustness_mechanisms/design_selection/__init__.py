@@ -1,1 +1,1 @@
-"""Accepted mechanistic figure."""
+"""Design-selection figure."""

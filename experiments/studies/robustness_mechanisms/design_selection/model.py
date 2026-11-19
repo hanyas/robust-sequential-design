@@ -17,6 +17,20 @@ PAPER_DESIGNS = CONFIG["paper_designs"]
 
 
 def information(prior, channel, alpha):
+    """Log, Sibson and Arimoto values of one design, checked against a posterior-gain form.
+
+    Args:
+        prior
+            Prior over states.
+        channel
+            Outcome probabilities per state, shape (states, outcomes).
+        alpha
+            Robustness parameter in (0, 1].
+
+    Returns:
+        tuple[np.ndarray, dict]
+            The three values, and the predictive, per-outcome gains and cross-check error.
+    """
     p, c = np.asarray(prior), np.asarray(channel)
     np.testing.assert_allclose(p.sum(), 1, atol=1e-14)
     np.testing.assert_allclose(c.sum(axis=1), 1, atol=1e-14)
@@ -50,6 +64,20 @@ def information(prior, channel, alpha):
 
 
 def exact(prior, channels, alpha):
+    """Exact Log, Sibson and Arimoto values of every design.
+
+    Args:
+        prior
+            Prior over states.
+        channels
+            Outcome probabilities per design, shape (designs, states, outcomes).
+        alpha
+            Robustness parameter in (0, 1].
+
+    Returns:
+        tuple[np.ndarray, float]
+            Values of shape (3, designs), and the largest cross-check error.
+    """
     # Outcomes with identically zero probability at boundary designs are omitted
     # only when evaluating Bayes posteriors; full matrices remain in the artifacts.
     results = [information(prior, c[:, c.sum(axis=0) > 0], alpha) for c in channels]
@@ -57,6 +85,23 @@ def exact(prior, channels, alpha):
 
 
 def build(success=SUCCESS, rare_mass=RARE_MASS, rare_states=RARE_STATES, noise=0):
+    """Prior and per-design channels of the two-group example.
+
+    Args:
+        success
+            Common and rare success rates per design, shape (2, designs).
+        rare_mass
+            Total prior mass of the rare states.
+        rare_states
+            Number of rare states.
+        noise
+            Weight of uniform outcome noise.
+
+    Returns:
+        tuple[np.ndarray, np.ndarray]
+            Prior over the two common and the rare states, and channels of shape
+            (designs, states, states + 1).
+    """
     success = np.asarray(success)
     if success.ndim != 2 or success.shape[0] != 2 or not np.all((success > 0) & (success < 1)):
         raise ValueError("Expected two groups of strictly interior success rates, one column per design.")
@@ -74,7 +119,19 @@ def build(success=SUCCESS, rare_mass=RARE_MASS, rare_states=RARE_STATES, noise=0
 def group_values(success=SUCCESS, rare_mass=RARE_MASS, rare_states=RARE_STATES, alpha=0.5):
     """Independent two-group reduction, vectorized over parameter batches.
 
-    Returns (..., criterion, design), ordered Log, Sibson, Arimoto.
+    Args:
+        success
+            Common and rare success rates per design, shape (2, designs).
+        rare_mass
+            Total prior mass of the rare states.
+        rare_states
+            Number of rare states.
+        alpha
+            Robustness parameter; a batch is either all one or all in (0, 1).
+
+    Returns:
+        np.ndarray
+            Values of shape (..., criterion, design), ordered Log, Sibson, Arimoto.
     """
     rates = np.asarray(success)
     w, k, a = np.asarray(rare_mass), np.asarray(rare_states), np.asarray(alpha)
@@ -103,6 +160,24 @@ def group_values(success=SUCCESS, rare_mass=RARE_MASS, rare_states=RARE_STATES, 
 
 
 def evaluate(success=SUCCESS, rare_mass=RARE_MASS, rare_states=RARE_STATES, alphas=SPECTRUM_ALPHAS, noise=0):
+    """Exact values over an alpha grid, cross-checked against the two-group reduction without noise.
+
+    Args:
+        success
+            Common and rare success rates per design, shape (2, designs).
+        rare_mass
+            Total prior mass of the rare states.
+        rare_states
+            Number of rare states.
+        alphas
+            Robustness parameters in (0, 1].
+        noise
+            Weight of uniform outcome noise.
+
+    Returns:
+        tuple[np.ndarray, float]
+            Values of shape (alphas, 3, designs), and the largest cross-check error.
+    """
     prior, channels = build(success, rare_mass, rare_states, noise)
     values, errors = [], []
     for alpha in alphas:
@@ -117,12 +192,28 @@ def evaluate(success=SUCCESS, rare_mass=RARE_MASS, rare_states=RARE_STATES, alph
 
 
 def paper_success():
-    """Success rates of the paper's five designs, shape (2, 5)."""
+    """Success rates of the paper's five designs.
+
+    Returns:
+        np.ndarray
+            Common and rare success rates, shape (2, 5).
+    """
     return SUCCESS[:, np.asarray(PAPER_DESIGNS) - 1]
 
 
 def selections(success, alphas):
-    """Selected (1-based) design per alpha, ordered Log, Sibson, Arimoto."""
+    """Selected (1-based) design per alpha, ordered Log, Sibson, Arimoto.
+
+    Args:
+        success
+            Common and rare success rates per design, shape (2, designs).
+        alphas
+            Robustness parameters in (0, 1].
+
+    Returns:
+        np.ndarray
+            Selected designs, shape (alphas, 3).
+    """
     values, _ = evaluate(success, alphas=alphas)
     return values.argmax(axis=-1) + 1
 
@@ -130,8 +221,19 @@ def selections(success, alphas):
 def switch_points(success, criterion, alphas):
     """Exact alphas where the selected design changes along a grid, with the new design.
 
-    Each switch is bracketed by consecutive grid points and located by root finding
-    on the analytic two-group values of the outgoing and incoming designs.
+    Each switch is located by root finding between consecutive grid points.
+
+    Args:
+        success
+            Common and rare success rates per design, shape (2, designs).
+        criterion
+            Criterion index: 0 Log, 1 Sibson, 2 Arimoto.
+        alphas
+            Increasing alpha grid in (0, 1].
+
+    Returns:
+        tuple[int, list[tuple[float, int]]]
+            Initial design and the (alpha, new design) of each switch, both 1-based.
     """
     path = selections(success, alphas)[:, criterion]
     switches = []
@@ -150,9 +252,19 @@ def switch_points(success, criterion, alphas):
 def paper_table(success=None, step=0.01):
     """Rows of the paper's design-selection table on alpha = 0, 0.1, ..., 1.
 
-    Raw columns give the selected design at each interior tenth (NaN at the
-    endpoints for the robust objectives); display columns place each switch at
+    Raw columns give the selected design at each interior tenth; display columns place each switch at
     its exact crossing rounded to the nearest tenth, as drawn in the paper.
+
+    Args:
+        success
+            Success rates per design, defaulting to the paper's five designs.
+        step
+            Grid spacing for locating the switches.
+
+    Returns:
+        list[tuple]
+            Alpha, Log design, raw Sibson and Arimoto designs (None at the endpoints), and their display
+            designs.
     """
     success = paper_success() if success is None else np.asarray(success)
     tenths = np.round(np.arange(11) / 10, 1)

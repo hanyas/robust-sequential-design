@@ -1,4 +1,4 @@
-"""The alpha-tilting machinery: the tempered posterior target and the de-tilting identity that recovers nominal quantities from a single alpha-tilted particle cloud."""
+"""Alpha-tilted posterior target and recovery of nominal weights from a tilted particle cloud."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ def log_path_likelihood(
     designs: Array,
     time_index: int,
 ) -> Array:
-    """Accumulate log p(x_1:t | xi_1:t, theta) up to time_index.
+    """Sum the transition log-likelihoods of the first ``time_index`` steps at ``theta``.
 
     Args:
         likelihood: Likelihood
@@ -30,9 +30,9 @@ def log_path_likelihood(
         theta: Array
             Parameter vector.
         observations: Array
-            (T+1, obs_dim) with observations[0] = x_0.
+            Observation trajectory, shape (T + 1, obs_dim), starting at the initial observation.
         designs: Array
-            (T, design_dim) with designs[t-1] = xi_t.
+            Design trajectory, shape (T, design_dim); ``designs[t]`` drives the transition out of ``observations[t]``.
         time_index: int
             Number of transitions to include (1-indexed).
 
@@ -69,7 +69,7 @@ def log_alpha_target(
     *,
     objective: Objective = "sibson",
 ) -> tuple[Array, Array, Array]:
-    r"""Unnormalised log-density of the alpha-tilted posterior at ``theta``.
+    """Unnormalised log-density of the alpha-tilted posterior at ``theta``.
 
     Args:
         alpha: float
@@ -81,18 +81,18 @@ def log_alpha_target(
         theta: Array
             Parameter vector at which to evaluate.
         observations: Array
-            (T+1, obs_dim) with observations[0] = x_0.
+            Observation trajectory, shape (T + 1, obs_dim).
         designs: Array
-            (T, design_dim) with designs[t-1] = xi_t.
+            Design trajectory, shape (T, design_dim).
         time_index: int
             Number of transitions to include (1-indexed).
         objective: Objective
-            Sibson uses p * L**alpha; Arimoto uses (p * L)**alpha.
+            Sibson tempers only the likelihood; Arimoto tempers prior and likelihood.
 
     Returns:
         tuple[Array, Array, Array]
-            ``(log_target, log_lik, log_prior)`` — the tilted log-target
-            and its two components, so callers can cache them.
+            ``(log_target, log_lik, log_prior)``, the tilted log-target and
+            its two components, so callers can cache them.
     """
     log_prior = prior.log_prob(theta)
     log_lik = log_path_likelihood(
@@ -110,7 +110,7 @@ def nominal_log_weights_from_alpha(
     alpha: float,
     objective: Objective = "sibson",
 ) -> tuple[Array, Array]:
-    r"""Recover nominal posterior weights from an alpha-tilted cloud.
+    """Recover nominal posterior weights from an alpha-tilted cloud.
 
     Args:
         belief: SMCBelief

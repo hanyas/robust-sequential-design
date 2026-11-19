@@ -36,6 +36,7 @@ class PoolingProposal(ParameterProposal, Generic[ProposalHeadT]):
 
     @property
     def dim(self) -> int:
+        """Parameter dimension of the proposal."""
         return self.head.dim
 
     @property

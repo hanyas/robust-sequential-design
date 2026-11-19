@@ -44,7 +44,32 @@ def evaluate_policy(
     parameter_batch_size=256,
     stochastic=False,
 ):
-    """Generate and score using only the supplied true model; no policy-role branch."""
+    """Roll out a policy under the true model and score each trajectory by true-model sPCE.
+
+    Args:
+        true_model
+            Deployment model providing the prior and likelihood.
+        policy
+            Policy to deploy.
+        rollout_key
+            Random key shared by all policies.
+        contrasts
+            Contrast parameters drawn from the true prior, shared by all policies.
+        num_trajectories
+            Number of trajectories.
+        horizon
+            Number of designs per trajectory.
+        trajectory_batch_size
+            Trajectories per sPCE batch.
+        parameter_batch_size
+            Contrast parameters per sPCE batch.
+        stochastic
+            Sample designs instead of using the policy mean.
+
+    Returns:
+        tuple[Trajectories, Array]
+            Simulated trajectories and their per-trajectory sPCE.
+    """
     trajectory = simulate_trajectories(
         rollout_key,
         true_model.prior,
@@ -69,6 +94,22 @@ def evaluate_policy(
 
 
 def trajectory_diagnostics(true_model, trajectory, utilities, num_spce_samples):
+    """Summarize basket distances, censored ratings and sPCE saturation.
+
+    Args:
+        true_model
+            Deployment model.
+        trajectory
+            Simulated trajectories.
+        utilities
+            Per-trajectory sPCE.
+        num_spce_samples
+            Number of sPCE terms, whose logarithm bounds the score.
+
+    Returns:
+        tuple[dict, dict]
+            Summary statistics, and per-trajectory diagnostic arrays.
+    """
     likelihood = true_model.likelihood
     physical = likelihood._base()._bijector().forward(trajectory.designs)
     ratings = np.asarray(trajectory.observations[:, 1:, 0])
@@ -89,6 +130,7 @@ def trajectory_diagnostics(true_model, trajectory, utilities, num_spce_samples):
 
 
 def _sha256(path: Path) -> str:
+    """Hash a file in 1 MiB blocks."""
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
@@ -106,11 +148,29 @@ def evaluate(
     policy_ids: list[str] | tuple[str, ...] | None = None,
     checkpoint_dirs: dict[str, Path] | None = None,
 ) -> Path:
-    """Evaluate selected saved policies, including complete intermediate snapshots.
+    """Evaluate selected saved full-budget policies on one evaluation bank.
 
-    ``split='fresh'`` labels evaluation after fixing the comparison. It requires
-    an explicit seed distinct from the configured exploratory seed; no automatic
-    label can prove that a human did not already inspect that seed's results.
+    A ``fresh`` split requires an explicit seed distinct from the configured exploratory seed.
+
+    Args:
+        config: dict
+            Study configuration with an ``evaluation`` section.
+        checkpoint_root: Path
+            Campaign root holding the checkpoints.
+        output_dir: Path
+            New evaluation directory.
+        evaluation_seed: int | None
+            Evaluation bank seed, defaulting to the configured one.
+        split: str
+            ``exploratory`` or ``fresh``.
+        policy_ids: list[str] | tuple[str, ...] | None
+            Policies to evaluate, including ``nominal``; all configured policies by default.
+        checkpoint_dirs: dict[str, Path] | None
+            Checkpoint directory overrides keyed by policy identifier.
+
+    Returns:
+        Path
+            The completed evaluation directory.
     """
     from experiments.studies.ces_contamination.study import configured_policy_specs
     from experiments.studies.ces_contamination.study import create_model
@@ -305,6 +365,7 @@ def evaluate(
 
 
 def main(argv: list[str] | None = None) -> Path:
+    """Evaluate the saved policies of one training seed on one evaluation bank."""
     from experiments.studies.ces_contamination.study import DEFAULT_CONFIG
     from experiments.studies.ces_contamination.study import configured_policy_specs
     from experiments.studies.ces_contamination.study import read_config

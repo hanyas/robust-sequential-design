@@ -28,7 +28,10 @@ _OBSERVATION_HIGH = 1.0
 
 
 class ElasticityPrior(NamedTuple):
-    r"""Prior over the CES latent variables $\theta = (\rho, \alpha, u)$."""
+    """Prior over the CES parameters ``(rho, alpha_1, alpha_2, alpha_3, u)``.
+
+    ``rho`` is Beta-distributed on ``(0.01, 1)``, the utility weights are Dirichlet, and ``u`` is log-normal.
+    """
 
     rho_concentration: tuple[float, float] = (1.0, 1.0)
     alpha_concentration: Array = jnp.ones(3)
@@ -36,19 +39,34 @@ class ElasticityPrior(NamedTuple):
     u_log_scale: float = 3.0
 
     def _rho_dist(self) -> Transformed:
+        """Beta distribution shifted and scaled onto ``(0.01, 1)``."""
         return Transformed(
             distribution=distrax.Beta(self.rho_concentration[0], self.rho_concentration[1]),
             bijector=ScalarAffine(shift=0.01, scale=0.99),
         )
 
     def _alpha_dist(self) -> distrax.Dirichlet:
+        """Dirichlet distribution over the utility weights."""
         return distrax.Dirichlet(self.alpha_concentration)
 
     def _u_dist(self) -> Transformed:
+        """Log-normal distribution over the utility scale ``u``."""
         base = distrax.Normal(self.u_log_loc, self.u_log_scale)
         return Transformed(distribution=base, bijector=Lambda(jnp.exp))
 
     def sample(self, rng_key: Array, sample_shape: tuple[int, ...]) -> Array:
+        """Draw parameters from the prior.
+
+        Args:
+            rng_key: Array
+                Random key.
+            sample_shape: tuple[int, ...]
+                Leading shape of the draw.
+
+        Returns:
+            Array
+                Parameters, shape (*sample_shape, 5), with ``rho`` strictly inside its support.
+        """
         rho_key, alpha_key, u_key = jax.random.split(rng_key, 3)
         rho = self._rho_dist().sample(seed=rho_key, sample_shape=sample_shape)
         # Beta draws and the affine transform can round onto a boundary in
@@ -62,6 +80,16 @@ class ElasticityPrior(NamedTuple):
         return jnp.concatenate([rho[..., None], alpha, u[..., None]], axis=-1)
 
     def log_prob(self, theta: Array) -> Array:
+        """Evaluate the prior log density.
+
+        Args:
+            theta: Array
+                Parameters, shape (..., 5).
+
+        Returns:
+            Array
+                Log density, shape (...); ``-inf`` off the support, including weights off the simplex.
+        """
         rho = theta[..., 0]
         alpha = theta[..., 1:4]
         u = theta[..., 4]
@@ -83,12 +111,18 @@ class ElasticityPrior(NamedTuple):
 
 
 def make_elasticity_proposal(scale: float = 1.0) -> Callable:
-    """Use the existing Gaussian random walk in the four independent coordinates.
+    """Build a covariance-preconditioned random walk on the four free CES coordinates.
 
-    The third utility weight is determined by the other two. Reconstructing it
-    preserves the simplex plane; the prior rejects negative weights and values
-    outside rho/u support. This is an affine coordinate map, so the proposal is
-    symmetric and needs no extra Hastings correction.
+    The third utility weight is reconstructed from the other two, keeping proposals on the simplex plane.
+    The map is affine, so the proposal stays symmetric.
+
+    Args:
+        scale: float
+            Multiplier on the covariance square root.
+
+    Returns:
+        Callable
+            ``proposal(rng_key, particles, weights) -> proposals``.
     """
     from robayesed.proposal.custom import make_cov_proposal
 
@@ -103,7 +137,10 @@ def make_elasticity_proposal(scale: float = 1.0) -> Callable:
 
 
 class ElasticityLikelihood(NamedTuple):
-    r"""Censored logistic-normal rating model for a pair of baskets."""
+    """Censored logistic-normal rating model for a pair of baskets.
+
+    The design holds two three-good baskets; ratings within ``epsilon`` of 0 or 1 take the censored boundary mass.
+    """
 
     obs_dim: int = 1
     param_dim: int = 5
@@ -114,18 +151,20 @@ class ElasticityLikelihood(NamedTuple):
 
     @property
     def _logit_lower(self) -> float:
-        """Logit of the lower censoring bound $\\epsilon$."""
+        """Logit of the lower censoring bound ``epsilon``."""
         return math.log(self.epsilon) - math.log1p(-self.epsilon)
 
     @property
     def _logit_upper(self) -> float:
-        """Logit of the upper censoring bound $1 - \\epsilon$."""
+        """Logit of the upper censoring bound ``1 - epsilon``."""
         return -self._logit_lower
 
     def _bijector(self):
+        """Affine map from normalised designs to basket quantities in ``[0.01, 100]``."""
         return Block(ScalarAffine(shift=_DESIGN_SHIFT, scale=_DESIGN_SCALE), ndims=1)
 
     def _eta_params(self, theta: Array, design: Array) -> tuple[Array, Array]:
+        """Mean and standard deviation of the latent logit rating."""
         rho = theta[0]
         alpha = theta[1:4]
         u = theta[4]
@@ -143,6 +182,7 @@ class ElasticityLikelihood(NamedTuple):
         return mu, sigma
 
     def _log_prob(self, y: Array, theta: Array, design: Array) -> Array:
+        """Censored logistic-normal log density of a scalar rating."""
         mu, sigma = self._eta_params(theta, design)
 
         # Continuous branch: y = sigmoid(eta), so p(y) = N(logit(y); mu, sigma^2) / (y (1 - y)).
@@ -166,10 +206,36 @@ class ElasticityLikelihood(NamedTuple):
         return jax.lax.select(lower, log_lower, jax.lax.select(upper, log_upper, log_cont))
 
     def init(self, rng_key: Array) -> Array:
+        """Return the initial observation.
+
+        Args:
+            rng_key: Array
+                Unused random key.
+
+        Returns:
+            Array
+                Zero observation, shape (1,).
+        """
         return jnp.zeros(1)
 
     @partial(jnp.vectorize, signature="(k),(p),(o),(d)->(o)", excluded={0})
     def sample(self, rng_key: Array, theta: Array, obs: Array, design: Array) -> Array:
+        """Sample the next observation, broadcasting over leading axes.
+
+        Args:
+            rng_key: Array
+                Random key, broadcast against the other inputs.
+            theta: Array
+                Parameters, shape (..., param_dim).
+            obs: Array
+                Unused current observation, shape (..., obs_dim).
+            design: Array
+                Normalised design, shape (..., design_dim).
+
+        Returns:
+            Array
+                Next observation, shape (..., obs_dim), clipped to ``[epsilon, 1 - epsilon]``.
+        """
         mu, sigma = self._eta_params(theta, design)
         eta = mu + sigma * jax.random.normal(rng_key)
         y = jax.nn.sigmoid(eta)
@@ -177,6 +243,22 @@ class ElasticityLikelihood(NamedTuple):
 
     @partial(jnp.vectorize, signature="(o),(p),(o),(d)->()", excluded={0})
     def log_prob(self, next_obs: Array, theta: Array, obs: Array, design: Array) -> Array:
+        """Log density of the next observation, broadcasting over leading axes.
+
+        Args:
+            next_obs: Array
+                Next observation, shape (..., obs_dim).
+            theta: Array
+                Parameters, shape (..., param_dim).
+            obs: Array
+                Unused current observation, shape (..., obs_dim).
+            design: Array
+                Normalised design, shape (..., design_dim).
+
+        Returns:
+            Array
+                Log density, shape (...).
+        """
         return self._log_prob(next_obs[0], theta, design)
 
 

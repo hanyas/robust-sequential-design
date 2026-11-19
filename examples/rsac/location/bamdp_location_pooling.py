@@ -34,6 +34,7 @@ from robayesed.utils import save_module_state
 
 
 def main():
+    """Train RSAC on the location-finding BA-MDP, logging SMC evaluations to CSV and saving the policy."""
     p = argparse.ArgumentParser()
     p.add_argument("--seed", type=int, default=42)
 

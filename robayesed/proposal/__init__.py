@@ -1,3 +1,5 @@
+"""Public API of the proposal package."""
+
 from .custom import make_cov_proposal
 from .custom import make_iso_proposal
 from .head import FlowProposalHead

@@ -1,3 +1,5 @@
+"""Public API of the environment package."""
+
 from robayesed.envs.dynamics import KalmanBeliefDynamics
 from robayesed.envs.dynamics import SMCBeliefDynamics
 from robayesed.envs.factories import create_kalman_bamdp

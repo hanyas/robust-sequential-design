@@ -30,6 +30,12 @@ REMOTE_PYTHON = "/home/habduls/.miniconda3/envs/rsed-cuda12/bin/python"
 
 
 def validate_campaign(config):
+    """Check the campaign section and its consistency with the study configuration.
+
+    Args:
+        config
+            Study configuration with a ``campaign`` section.
+    """
     settings = config["campaign"]
     for name, values in (
         ("training seeds", config["experiment"]["seeds"]),
@@ -67,6 +73,17 @@ def validate_campaign(config):
 
 
 def baseline_recipe(config):
+    """Settings that must match for an alpha-one baseline to be reused.
+
+    Args:
+        config
+            Study configuration.
+
+    Returns:
+        dict
+            Training, inference, network, entropy, callback and checkpoint sections with the canonical
+            model and truth settings.
+    """
     return {
         **{
             name: config[name]
@@ -78,7 +95,18 @@ def baseline_recipe(config):
 
 
 def reused_baselines(config, campaigns):
-    """Bind to existing baseline tasks, including ones still queued for training."""
+    """Bind to existing baseline tasks, including ones still queued for training.
+
+    Args:
+        config
+            Study configuration.
+        campaigns
+            Prepared campaign directories to reuse from.
+
+    Returns:
+        dict
+            Nominal and oracle tasks keyed by (seed, role).
+    """
     selected = {}
     for root in campaigns:
         _, manifest = read_campaign(root)
@@ -100,6 +128,20 @@ def reused_baselines(config, campaigns):
 
 
 def prepare(output: Path, config_path: Path, reuse_baselines_from=()):
+    """Freeze the source, configurations, task manifest and Slurm scripts of a new campaign.
+
+    Args:
+        output: Path
+            New campaign directory.
+        config_path: Path
+            Study configuration with a ``campaign`` section.
+        reuse_baselines_from
+            Prepared campaigns whose nominal and oracle tasks are reused.
+
+    Returns:
+        dict
+            Campaign path and the numbers of training runs and evaluation tasks.
+    """
     config = read_config(config_path)
     validate_campaign(config)
     reuse_baselines_from = [Path(path).resolve() for path in reuse_baselines_from]
@@ -238,6 +280,18 @@ def prepare(output: Path, config_path: Path, reuse_baselines_from=()):
 
 
 def scripts(root, plan):
+    """Slurm batch scripts of the train, evaluate and report stages.
+
+    Args:
+        root
+            Campaign directory.
+        plan
+            Evaluation plan.
+
+    Returns:
+        dict
+            Script text keyed by stage.
+    """
     common = f"""set -euo pipefail
 campaign={str(root)!r}
 cd "$campaign/source"
@@ -272,6 +326,16 @@ test "$SLURM_JOB_PARTITION" = delta
 
 
 def read_campaign(root):
+    """Verify a prepared campaign's checksums and load its plan and manifest.
+
+    Args:
+        root
+            Campaign directory.
+
+    Returns:
+        tuple[dict, dict]
+            Evaluation plan and validated launch manifest.
+    """
     root = root.resolve()
     for name, expected in json.loads((root / "campaign_checksums.json").read_text()).items():
         if file_hash(root / name) != expected:
@@ -312,6 +376,7 @@ def read_campaign(root):
 
 
 def require_gpu():
+    """Fail unless the process sees exactly one GPU of a Slurm ``delta`` allocation."""
     import jax
 
     devices = jax.devices()
@@ -320,6 +385,16 @@ def require_gpu():
 
 
 def completed_checkpoint(task):
+    """Check whether a planned training task already has its final checkpoint.
+
+    Args:
+        task
+            Task record from the launch manifest.
+
+    Returns:
+        bool
+            False when the output directory is absent; incomplete or mismatched checkpoints raise.
+    """
     directory = Path(task["output_dir"])
     if not directory.exists():
         return False
@@ -342,6 +417,16 @@ def completed_checkpoint(task):
 
 
 def train_worker(root, index, dry_run=False):
+    """Run one GPU worker's share of the training tasks.
+
+    Args:
+        root
+            Campaign directory.
+        index
+            Worker index.
+        dry_run
+            Print the commands instead of running them.
+    """
     plan, manifest = read_campaign(root)
     workers = json.loads((root / "training_workers.json").read_text())
     if not 0 <= index < len(workers):
@@ -376,6 +461,20 @@ def train_worker(root, index, dry_run=False):
 
 
 def evaluation_commands(root, seed, plan):
+    """Evaluation commands of one training seed over conditions, banks and objectives.
+
+    Args:
+        root
+            Campaign directory.
+        seed
+            Training seed.
+        plan
+            Evaluation plan.
+
+    Returns:
+        Iterator[tuple]
+            Command, output directory, objective, condition, bank, selected policies and checkpoint paths.
+    """
     paths = json.loads((root / "evaluation_checkpoints.json").read_text())[str(seed)]
     for condition in plan["conditions"]:
         for bank in plan["evaluation_seeds"]:
@@ -415,6 +514,16 @@ def evaluation_commands(root, seed, plan):
 
 
 def evaluate_seed(root, index, dry_run=False):
+    """Run, or verify when complete, every evaluation of one training seed.
+
+    Args:
+        root
+            Campaign directory.
+        index
+            Index into the training seeds.
+        dry_run
+            Print the commands instead of running them.
+    """
     plan, manifest = read_campaign(root)
     if not 0 <= index < len(plan["training_seeds"]):
         raise ValueError("evaluation index outside training seed list")
@@ -464,6 +573,12 @@ def evaluate_seed(root, index, dry_run=False):
 
 
 def report(root):
+    """Aggregate each objective's evaluations and write the campaign comparison.
+
+    Args:
+        root
+            Campaign directory.
+    """
     from experiments.studies.ces_contamination.report import aggregate
     from experiments.studies.ces_contamination.report import write_report
 
@@ -565,7 +680,16 @@ def report(root):
 
 
 def gpu_dependencies(queue_text):
-    """Wait for every existing GPU job, including pending array tasks."""
+    """Wait for every existing GPU job, including pending array tasks.
+
+    Args:
+        queue_text
+            ``squeue`` output with one ``job_id|gres`` line per job.
+
+    Returns:
+        list[str]
+            Sorted IDs of the jobs that request a GPU.
+    """
     ids = set()
     for line in queue_text.splitlines():
         job_id, gres = line.split("|", 1)
@@ -577,7 +701,16 @@ def gpu_dependencies(queue_text):
 
 
 def reserved_gpu_count(queue_text):
-    """Count all running and pending GPU requests; squeue -r expands arrays."""
+    """Count all running and pending GPU requests; squeue -r expands arrays.
+
+    Args:
+        queue_text
+            ``squeue -r`` output with one ``job_id|gres`` line per job.
+
+    Returns:
+        int
+            Total number of requested GPUs.
+    """
     total = 0
     for line in queue_text.splitlines():
         _, gres = line.split("|", 1)
@@ -589,6 +722,20 @@ def reserved_gpu_count(queue_text):
 
 
 def submit(root, dry_run=False, after_jobs=()):
+    """Submit the campaign's training, evaluation and report jobs to Slurm.
+
+    Args:
+        root
+            Campaign directory.
+        dry_run
+            Return the ``sbatch`` commands without submitting them.
+        after_jobs
+            Slurm job IDs that must succeed before training starts.
+
+    Returns:
+        dict
+            Submission record, or the planned commands for a dry run.
+    """
     plan, _ = read_campaign(root)
     after_jobs = list(dict.fromkeys(str(job) for job in after_jobs))
     if any(not job.isdigit() for job in after_jobs):
@@ -668,6 +815,7 @@ def submit(root, dry_run=False, after_jobs=()):
 
 
 def main(argv=None):
+    """Run one campaign action."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("prepare", "train_worker", "evaluate_seed", "report", "submit", "check"))
     parser.add_argument("--campaign", type=Path, default=CAMPAIGN_ROOT / "binary_response")

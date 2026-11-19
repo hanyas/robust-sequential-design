@@ -43,6 +43,7 @@ def weighted_variance(values: Array, weights: Array) -> Array:
 
 
 def _weighted_quantiles_1d(values: Array, weights: Array, probs: Array) -> Array:
+    """Weighted quantiles of a single dimension, ignoring zero-weight entries."""
     # Zero-weight entries must not become interpolation endpoints. Move them to
     # the end, then repeat the last supported value across that CDF plateau.
     order = jnp.argsort(jnp.where(weights > 0.0, values, jnp.inf))

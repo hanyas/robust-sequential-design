@@ -65,9 +65,23 @@ def create_smc_bamdp(
 ) -> BAMDP[SMCBelief]:
     """Wrap an SSM in particle belief dynamics and information-gain rewards.
 
-    The SSM owns the likelihood, prior, and observation normalizer. The
-    remaining arguments configure resample-move inference and select the
-    information objective. Alpha remains a rollout/training argument.
+    Args:
+        ssm: SSM
+            Likelihood, prior, and observation normalizer.
+        kernel: Kernel
+            Rejuvenation move kernel for the SMC belief.
+        num_particles: int
+            Number of belief particles.
+        ess_threshold: float
+            ESS fraction triggering the resample-move step.
+        resample_fn: Callable[[Array, Array], Array]
+            Resampling function for the belief particles.
+        objective: Objective
+            Information objective shared by inference and reward.
+
+    Returns:
+        BAMDP[SMCBelief]
+            SMC belief dynamics, robust info-gain reward, and the SSM's normalizer.
     """
     dynamics = SMCBeliefDynamics(
         prior=ssm.prior,
@@ -87,9 +101,15 @@ def create_kalman_bamdp(
 ) -> BAMDP[KalmanBelief]:
     """Wrap a linear-Gaussian SSM in Kalman dynamics and analytic rewards.
 
-    The likelihood must provide ``statistics(observation, design)``. The
-    Gaussian prior must expose ``mean``, ``cov``, and ``to_belief()``.
-    Alpha remains a rollout/training argument.
+    Args:
+        ssm: SSM[LikelihoodT, PriorT]
+            SSM whose likelihood provides ``statistics()`` and whose prior exposes ``mean``, ``cov``, ``to_belief()``.
+        objective: Objective
+            Information objective shared by inference and reward.
+
+    Returns:
+        BAMDP[KalmanBelief]
+            Kalman belief dynamics, closed-form robust info-gain reward, and the SSM's normalizer.
     """
     if not isinstance(ssm.likelihood, GaussianLikelihood):
         raise TypeError("Kalman inference requires a linear-Gaussian likelihood with statistics()")

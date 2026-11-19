@@ -8,7 +8,23 @@ import numpy as np
 def bootstrap_indices(
     num_samples: int, num_draws: int, seed: int, *, compact: bool = False
 ) -> Iterator[tuple[int, int, np.ndarray]]:
-    """Yield paired bootstrap indices in bounded chunks."""
+    """Yield paired bootstrap indices in bounded chunks.
+
+    Args:
+        num_samples: int
+            Number of samples to resample, at least two.
+        num_draws: int
+            Number of bootstrap replicates.
+        seed: int
+            Random seed.
+        compact: bool
+            Use the smallest sufficient unsigned integer dtype for the indices.
+
+    Returns:
+        Iterator[tuple[int, int, np.ndarray]]
+            Chunks ``(start, stop, indices)`` of at most 128 replicates, indices of shape
+            (stop - start, num_samples).
+    """
     if num_samples < 2 or num_draws < 1:
         raise ValueError("bootstrap requires at least two samples and one draw")
     rng = np.random.default_rng(seed)
@@ -21,7 +37,22 @@ def bootstrap_indices(
 def paired_mean_summary(
     values: np.ndarray, *, num_draws: int, seed: int, compact: bool = False
 ) -> list[dict[str, float]]:
-    """Summarize each row with the same trajectory-resampling convention."""
+    """Summarize each row with the same trajectory-resampling convention.
+
+    Args:
+        values: np.ndarray
+            Finite matrix, shape (rows, samples).
+        num_draws: int
+            Number of bootstrap replicates.
+        seed: int
+            Random seed; all rows share the resampled indices.
+        compact: bool
+            Use the smallest sufficient unsigned integer dtype for the indices.
+
+    Returns:
+        list[dict[str, float]]
+            Per row, the sample ``mean`` and the 95% percentile interval ``lower`` and ``upper``.
+    """
     values = np.asarray(values, dtype=np.float64)
     if values.ndim != 2 or not np.all(np.isfinite(values)):
         raise ValueError("values must be a finite two-dimensional sample matrix")
@@ -81,10 +112,19 @@ def pooled_lower_tail_mean(
 ) -> np.ndarray:
     """Exact empirical lower-tail CVaR after pooling equally sized banks.
 
-    ``bank_counts[d, b]`` repeats bank b in resample d. Sorting is done once;
-    cumulative bank counts and sums permit exact weighted quantile searches.
-    Fractional mass at the boundary handles ties and noninteger tail sizes.
-    Returns shape (resamples, tail fractions), including one resample by default.
+    Ties and noninteger tail sizes take fractional mass at the tail boundary.
+
+    Args:
+        values: np.ndarray
+            Finite scores, shape (banks, trajectories).
+        tail_fractions: np.ndarray
+            Tail fractions in (0, 1].
+        bank_counts: np.ndarray | None
+            Bank multiplicities per resample, shape (resamples, banks); one copy of each bank by default.
+
+    Returns:
+        np.ndarray
+            Mean of the pooled lowest scores, shape (resamples, tail fractions).
     """
     values = np.asarray(values, dtype=np.float64)
     fractions = np.asarray(tail_fractions, dtype=np.float64)
@@ -123,10 +163,23 @@ def crossed_bootstrap_lower_tail(
 ) -> dict[str, np.ndarray]:
     """Mean of per-trained-policy CVaRs, recomputed under crossed resampling.
 
-    Input axes are training seed, evaluation bank, trajectory. Evaluation banks
-    are pooled within each trained policy before selecting its lower tail.
-    Matching shape, seed and draw count preserve paired comparisons across
-    policies and use the same resampling plan as ``crossed_bootstrap_means``.
+    Banks are pooled within each trained policy before selecting its lower tail. The resampling
+    plan matches ``crossed_bootstrap_means`` for the same shape, seed and draw count.
+
+    Args:
+        values: np.ndarray
+            Finite scores, shape (training seeds, evaluation banks, trajectories).
+        tail_fractions: np.ndarray
+            Tail fractions in (0, 1].
+        num_draws: int
+            Number of bootstrap replicates.
+        seed: int
+            Random seed for the resampling plan.
+
+    Returns:
+        dict[str, np.ndarray]
+            The ``estimate`` per tail fraction, its ``per_training_seed`` values and the ``joint``
+            bootstrap draws of shape (draws, tail fractions).
     """
     values = np.asarray(values, dtype=np.float64)
     if values.ndim != 3 or min(values.shape[:2]) < 2 or values.shape[2] < 1 or not np.isfinite(values).all():

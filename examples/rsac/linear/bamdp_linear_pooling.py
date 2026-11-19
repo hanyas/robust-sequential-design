@@ -29,6 +29,7 @@ from robayesed.utils import format_metrics
 
 
 def main():
+    """Train RSAC on the linear BA-MDP, printing periodic SMC evaluations of the policy."""
     p = argparse.ArgumentParser()
     p.add_argument("--seed", type=int, default=42)
 

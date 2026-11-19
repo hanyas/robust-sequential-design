@@ -34,6 +34,7 @@ _NAN = jnp.array(jnp.nan)
 
 
 def _smc_flatten(x):
+    """Split SMC dynamics into pytree children (prior, kernel) and static aux data."""
     return (x.prior, x.kernel), (
         x.likelihood,
         x.ess_threshold,
@@ -44,6 +45,7 @@ def _smc_flatten(x):
 
 
 def _smc_unflatten(aux, children):
+    """Rebuild SMC dynamics from pytree aux data and children."""
     likelihood, ess_threshold, resample_fn, num_particles, objective = aux
     prior, kernel = children
     return SMCBeliefDynamics(
@@ -58,7 +60,24 @@ def _smc_unflatten(aux, children):
 
 
 class SMCBeliefDynamics(NamedTuple):
-    r"""Belief-conditioned transition with $\alpha$-tilted posterior sampling."""
+    """Belief-conditioned transition with an alpha-tilted SMC posterior and resample-move updates.
+
+    Attributes:
+        prior: Prior
+            Prior over the model parameters.
+        likelihood: Likelihood
+            Observation likelihood.
+        kernel: Kernel
+            MCMC move kernel applied after resampling.
+        ess_threshold: float
+            ESS fraction of the particle count below which the belief is resampled and moved.
+        resample_fn: Callable
+            Resampling function for the belief particles.
+        num_particles: int
+            Number of belief particles.
+        objective: Objective
+            Information objective defining the tilted target.
+    """
 
     prior: Prior
     likelihood: Likelihood
@@ -70,14 +89,17 @@ class SMCBeliefDynamics(NamedTuple):
 
     @property
     def obs_dim(self) -> int:
+        """Observation dimension."""
         return self.likelihood.obs_dim
 
     @property
     def design_dim(self) -> int:
+        """Design dimension."""
         return self.likelihood.design_dim
 
     @property
     def param_dim(self) -> int:
+        """Parameter dimension."""
         return self.likelihood.param_dim
 
     def sample(
@@ -88,6 +110,24 @@ class SMCBeliefDynamics(NamedTuple):
         observation: Array,
         design: Array,
     ) -> Array:
+        """Sample next observations from each belief's nominal posterior predictive.
+
+        Args:
+            rng_key: Array
+                Random keys, one per batch element.
+            alpha: float
+                Robustness parameter of the tilted beliefs.
+            belief: SMCBelief
+                Alpha-tilted beliefs, batched over the leading axis.
+            observation: Array
+                Current observations, shape (N, obs_dim).
+            design: Array
+                Designs, shape (N, design_dim).
+
+        Returns:
+            Array
+                Next observations, shape (N, obs_dim).
+        """
         return self._sample_vmapped(rng_key, alpha, belief, observation, design)
 
     @partial(jax.vmap, in_axes=(None, 0, None, 0, 0, 0))
@@ -99,6 +139,7 @@ class SMCBeliefDynamics(NamedTuple):
         observation: Array,
         design: Array,
     ) -> Array:
+        """Draw a particle by nominal weight and sample its next observation."""
         num_particles = belief.particles.shape[0]
         theta_key, obs_key = random.split(rng_key)
         _, nominal_weights = nominal_log_weights_from_alpha(belief, alpha, self.objective)
@@ -113,6 +154,24 @@ class SMCBeliefDynamics(NamedTuple):
         observation: Array,
         design: Array,
     ) -> Array:
+        """Log density of next observations under each belief's nominal posterior predictive.
+
+        Args:
+            next_observation: Array
+                Next observations, shape (N, obs_dim).
+            alpha: float
+                Robustness parameter of the tilted beliefs.
+            belief: SMCBelief
+                Alpha-tilted beliefs, batched over the leading axis.
+            observation: Array
+                Current observations, shape (N, obs_dim).
+            design: Array
+                Designs, shape (N, design_dim).
+
+        Returns:
+            Array
+                Log predictive densities, shape (N,).
+        """
         return self._log_prob_vmapped(next_observation, alpha, belief, observation, design)
 
     @partial(jax.vmap, in_axes=(None, 0, None, 0, 0, 0))
@@ -124,6 +183,7 @@ class SMCBeliefDynamics(NamedTuple):
         observation: Array,
         design: Array,
     ) -> Array:
+        """Nominal-weighted particle-mixture log density for one belief."""
         nominal_log_weights, _ = nominal_log_weights_from_alpha(belief, alpha, self.objective)
         log_liks = jax.vmap(self.likelihood.log_prob, in_axes=(None, 0, None, None))(
             next_observation, belief.particles, observation, design
@@ -131,6 +191,18 @@ class SMCBeliefDynamics(NamedTuple):
         return jax.nn.logsumexp(nominal_log_weights + log_liks)
 
     def init_belief(self, rng_key: Array, alpha: float = 1.0) -> SMCBelief:
+        """Sample the initial particle belief from the prior.
+
+        Args:
+            rng_key: Array
+                Random key.
+            alpha: float
+                Robustness parameter of the initial tilted belief.
+
+        Returns:
+            SMCBelief
+                Unbatched belief with ``num_particles`` particles.
+        """
         return initialize_smc_belief(rng_key, self.prior, self.num_particles, alpha=alpha, objective=self.objective)
 
     def update_belief(
@@ -142,6 +214,28 @@ class SMCBeliefDynamics(NamedTuple):
         designs: Array,
         time_index: int,
     ) -> tuple[SMCBelief, BeliefInfo]:
+        """Condition each belief on the transition into ``observations[:, time_index]``.
+
+        Reweights by the new likelihood, then resamples and moves when the ESS drops below threshold.
+
+        Args:
+            rng_key: Array
+                Random keys, one per batch element.
+            alpha: float
+                Robustness parameter of the tilted beliefs.
+            belief: SMCBelief
+                Alpha-tilted beliefs, batched over the leading axis.
+            observations: Array
+                Observation histories, shape (N, T + 1, obs_dim).
+            designs: Array
+                Design histories, shape (N, T, design_dim).
+            time_index: int
+                Index of the newest observation, at least one.
+
+        Returns:
+            tuple[SMCBelief, BeliefInfo]
+                Updated beliefs and per-step diagnostics.
+        """
         return self._update_belief_vmapped(rng_key, alpha, belief, observations, designs, time_index)
 
     @partial(jax.vmap, in_axes=(None, 0, None, 0, 0, 0, None))
@@ -154,6 +248,7 @@ class SMCBeliefDynamics(NamedTuple):
         designs: Array,
         time_index: int,
     ) -> tuple[SMCBelief, BeliefInfo]:
+        """Reweight one belief and resample-move it when the ESS drops below threshold."""
         next_obs = observations[time_index]
         obs = observations[time_index - 1]
         design = designs[time_index - 1]
@@ -210,16 +305,27 @@ jax.tree_util.register_pytree_node(SMCBeliefDynamics, _smc_flatten, _smc_unflatt
 
 
 def _kalman_flatten(x):
+    """Split Kalman dynamics into the pytree child (prior) and static aux data."""
     return (x.prior,), (x.likelihood, x.objective)
 
 
 def _kalman_unflatten(aux, children):
+    """Rebuild Kalman dynamics from pytree aux data and children."""
     likelihood, objective = aux
     return KalmanBeliefDynamics(prior=children[0], likelihood=likelihood, objective=objective)
 
 
 class KalmanBeliefDynamics(NamedTuple):
-    r"""Closed-form belief-conditioned transition for the linear-Gaussian case."""
+    """Closed-form belief-conditioned transition for the linear-Gaussian case.
+
+    Attributes:
+        prior: Prior
+            Gaussian prior with ``mean``, ``cov``, and ``to_belief()``.
+        likelihood: GaussianLikelihood
+            Linear-Gaussian observation likelihood.
+        objective: Objective
+            Information objective defining the tilted target.
+    """
 
     prior: Prior
     likelihood: GaussianLikelihood
@@ -227,17 +333,32 @@ class KalmanBeliefDynamics(NamedTuple):
 
     @property
     def obs_dim(self) -> int:
+        """Observation dimension."""
         return self.likelihood.obs_dim
 
     @property
     def design_dim(self) -> int:
+        """Design dimension."""
         return self.likelihood.design_dim
 
     @property
     def param_dim(self) -> int:
+        """Parameter dimension."""
         return self.likelihood.param_dim
 
     def init_belief(self, rng_key: Array, alpha: float = 1.0) -> KalmanBelief:
+        """Build the initial Gaussian belief from the prior.
+
+        Args:
+            rng_key: Array
+                Unused random key.
+            alpha: float
+                Robustness parameter of the initial tilted belief.
+
+        Returns:
+            KalmanBelief
+                Unbatched Gaussian belief.
+        """
         return initialize_kalman_belief(self.prior, alpha=alpha, objective=self.objective)
 
     def update_belief(
@@ -249,6 +370,26 @@ class KalmanBeliefDynamics(NamedTuple):
         designs: Array,
         time_index: int,
     ) -> tuple[KalmanBelief, BeliefInfo]:
+        """Kalman-update each belief on the transition into ``observations[:, time_index]``.
+
+        Args:
+            rng_key: Array
+                Random keys, one per batch element.
+            alpha: float
+                Robustness parameter of the tilted beliefs.
+            belief: KalmanBelief
+                Alpha-tilted beliefs, batched over the leading axis.
+            observations: Array
+                Observation histories, shape (N, T + 1, obs_dim).
+            designs: Array
+                Design histories, shape (N, T, design_dim).
+            time_index: int
+                Index of the newest observation, at least one.
+
+        Returns:
+            tuple[KalmanBelief, BeliefInfo]
+                Updated beliefs and per-step diagnostics.
+        """
         return self._update_belief_vmapped(rng_key, alpha, belief, observations, designs, time_index)
 
     @partial(jax.vmap, in_axes=(None, 0, None, 0, 0, 0, None))
@@ -261,6 +402,7 @@ class KalmanBeliefDynamics(NamedTuple):
         designs: Array,
         time_index: int,
     ) -> tuple[KalmanBelief, BeliefInfo]:
+        """Kalman-update one belief; ESS and move acceptance are reported as NaN."""
         next_obs = observations[time_index]
         obs = observations[time_index - 1]
         design = designs[time_index - 1]
@@ -287,6 +429,24 @@ class KalmanBeliefDynamics(NamedTuple):
         observation: Array,
         design: Array,
     ) -> Array:
+        """Sample next observations from each belief's nominal posterior predictive.
+
+        Args:
+            rng_key: Array
+                Random keys, one per batch element.
+            alpha: float
+                Robustness parameter of the tilted beliefs.
+            belief: KalmanBelief
+                Alpha-tilted beliefs, batched over the leading axis.
+            observation: Array
+                Current observations, shape (N, obs_dim).
+            design: Array
+                Designs, shape (N, design_dim).
+
+        Returns:
+            Array
+                Next observations, shape (N, obs_dim).
+        """
         return self._sample_vmapped(rng_key, alpha, belief, observation, design)
 
     @partial(jax.vmap, in_axes=(None, 0, None, 0, 0, 0))
@@ -298,6 +458,7 @@ class KalmanBeliefDynamics(NamedTuple):
         observation: Array,
         design: Array,
     ) -> Array:
+        """Draw parameters from the nominal Gaussian posterior and sample the next observation."""
         theta_key, obs_key = random.split(rng_key)
         nominal = nominal_kalman_belief(belief, self.prior, alpha, self.objective)
         theta = random.multivariate_normal(theta_key, nominal.mean, nominal.cov)
@@ -311,6 +472,24 @@ class KalmanBeliefDynamics(NamedTuple):
         observation: Array,
         design: Array,
     ) -> Array:
+        """Log density of next observations under each belief's nominal posterior predictive.
+
+        Args:
+            next_observation: Array
+                Next observations, shape (N, obs_dim).
+            alpha: float
+                Robustness parameter of the tilted beliefs.
+            belief: KalmanBelief
+                Alpha-tilted beliefs, batched over the leading axis.
+            observation: Array
+                Current observations, shape (N, obs_dim).
+            design: Array
+                Designs, shape (N, design_dim).
+
+        Returns:
+            Array
+                Log predictive densities, shape (N,).
+        """
         return self._log_prob_vmapped(next_observation, alpha, belief, observation, design)
 
     @partial(jax.vmap, in_axes=(None, 0, None, 0, 0, 0))
@@ -322,6 +501,7 @@ class KalmanBeliefDynamics(NamedTuple):
         observation: Array,
         design: Array,
     ) -> Array:
+        """Closed-form Gaussian predictive log density for one belief."""
         nominal = nominal_kalman_belief(belief, self.prior, alpha, self.objective)
         H, h, R = self.likelihood.statistics(observation, design)
         pred_mean = H @ nominal.mean + h

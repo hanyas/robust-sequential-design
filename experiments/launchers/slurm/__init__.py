@@ -1,1 +1,1 @@
-"""Experiment launchers slurm utilities."""
+"""Slurm launcher utilities."""

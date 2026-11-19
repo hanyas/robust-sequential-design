@@ -1,12 +1,5 @@
-"""
-Shared function-approximation blocks used by the policy, critic, and
-inference packages: generic trunks and the pooled history encoder.
-
-This module must not import from other ``robayesed`` packages at runtime:
-``robayesed.inference`` (via the learned-proposal blocks) and ``robayesed.envs``
-both import from here, so a top-level import in either direction is
-circular.
-"""
+"""Shared network blocks for the policy, critic, and inference packages: MLP trunks and the pooled history encoder."""
+# Import robayesed packages only under TYPE_CHECKING: robayesed.inference and robayesed.proposal import this module.
 
 from __future__ import annotations
 
@@ -149,4 +142,5 @@ class PoolingEncoder(nnx.Module):
 
     @property
     def dim(self) -> int:
+        """Width of the pooled encoding."""
         return self.tokenizer.num_weights * self.pooling_dim

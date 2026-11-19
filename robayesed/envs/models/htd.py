@@ -1,12 +1,4 @@
-"""Hyperbolic temporal discounting from Foster et al. (2021).
-
-Adapted from PR #4 and the original DAD implementation:
-https://github.com/ae-foster/dad/blob/main/hyperbolic_temporal_discount.py
-https://arxiv.org/abs/2103.02438
-
-This follows the code's erf choice rule, delay centering, and 0.001 noise
-offset, rather than the slightly different normal-CDF equation in the paper.
-"""
+"""Hyperbolic temporal discounting model following the DAD implementation of Foster et al. (2021)."""
 
 from __future__ import annotations
 
@@ -27,12 +19,12 @@ from robayesed.inference.weights import systematic_resampling
 
 DELAYED_REWARD = 100.0
 _CHOICE_NOISE_OFFSET = 1e-3
-# Normalized actions in [-1, 1] map to the original DAD coordinates [-6, 6].
+# Normalized designs in [-1, 1] map to the original DAD coordinates [-6, 6].
 _DESIGN_SCALE = 6.0
 
 
 def _resolve_lapse_prob(epsilon: float | None, lapse_prob: float | None) -> float:
-    """Resolve the legacy epsilon spelling without applying contamination twice."""
+    """Merge the ``epsilon`` alias into ``lapse_prob``, defaulting to 0.01 and checking it lies in [0, 0.5]."""
     if epsilon is not None and lapse_prob is not None and epsilon != lapse_prob:
         raise ValueError("epsilon and lapse_prob must agree when both are supplied")
     value = lapse_prob if lapse_prob is not None else (0.01 if epsilon is None else epsilon)
@@ -42,13 +34,10 @@ def _resolve_lapse_prob(epsilon: float | None, lapse_prob: float | None) -> floa
 
 
 class HTDPrior(NamedTuple):
-    r"""Independent prior over positive ``theta = (k, eta)``.
+    """Independent prior over positive ``theta = (k, eta)``.
 
-    ``log k ~ Normal(k_loc, k_scale)`` and
-    ``eta ~ HalfNormal(choice_noise_scale)``. Scales are the standard
-    deviations of the underlying normals. Folding the DAD code's signed
-    noise latent preserves its observation distribution while removing an
-    unidentifiable sign. ``eta`` is distinct from the robustness ``alpha``.
+    ``log k`` is normal with mean ``k_loc`` and standard deviation ``k_scale``; the choice noise ``eta`` is
+    half-normal with scale ``choice_noise_scale``.
     """
 
     k_loc: float = -4.25
@@ -61,6 +50,18 @@ class HTDPrior(NamedTuple):
         return self.k_loc + 0.5 * self.k_scale**2
 
     def sample(self, rng_key: Array, sample_shape: tuple[int, ...]) -> Array:
+        """Draw parameters from the prior.
+
+        Args:
+            rng_key: Array
+                Random key.
+            sample_shape: tuple[int, ...]
+                Leading shape of the draw.
+
+        Returns:
+            Array
+                Parameters ``(k, eta)``, shape (*sample_shape, 2), both strictly positive.
+        """
         k_key, eta_key = random.split(rng_key)
         log_k = distrax.Normal(self.k_loc, self.k_scale).sample(seed=k_key, sample_shape=sample_shape)
         eta = jnp.abs(distrax.Normal(0.0, self.choice_noise_scale).sample(seed=eta_key, sample_shape=sample_shape))
@@ -70,6 +71,16 @@ class HTDPrior(NamedTuple):
         return jnp.stack([jnp.exp(log_k), eta], axis=-1)
 
     def log_prob(self, theta: Array) -> Array:
+        """Evaluate the prior log density.
+
+        Args:
+            theta: Array
+                Parameters ``(k, eta)``, shape (..., 2).
+
+        Returns:
+            Array
+                Log density, shape (...); ``-inf`` off the support.
+        """
         k, eta = theta[..., 0], theta[..., 1]
         # Keep rejected, out-of-support proposals evaluable without log(0).
         log_k = jnp.log(jnp.where(k > 0.0, k, 1.0))
@@ -79,21 +90,10 @@ class HTDPrior(NamedTuple):
 
 
 class HTDLikelihood(NamedTuple):
-    r"""Hard binary choices: ``y=1`` immediate, ``y=0`` delayed.
+    """Binary choice between an immediate reward and a delayed reward of 100; ``y = 1`` is immediate.
 
-    Parameters are ``(k, eta)`` and designs are normalized to ``[-1, 1]^2``.
-    The environment maps designs via ``z = _DESIGN_SCALE * design``.
-    The delayed reward is 100, the immediate delay is zero, and
-
-    .. math::
-        V_D = 100 / [1 + (kD)^s]^b, \qquad
-        P(y=1) = \epsilon + (1-2\epsilon)
-        [1 + \operatorname{erf}((R - V_D)/(\eta+0.001))]/2.
-
-    ``inner_exponent`` is ``s`` and ``outer_exponent`` is ``b``. Both must
-    be finite and positive; both default to one for standard hyperbolic
-    discounting. They are fixed model settings, not inferred parameters.
-    Observations have shape ``(..., 1)``; the previous observation is unused.
+    Designs in ``[-1, 1]^2`` are scaled by 6 into a log delay, shifted by ``log_k_mean``, and an immediate-reward logit.
+    ``inner_exponent`` and ``outer_exponent`` are fixed discount-curve powers; unit powers give hyperbolic discounting.
     """
 
     obs_dim: int = 1
@@ -106,15 +106,22 @@ class HTDLikelihood(NamedTuple):
 
     @property
     def lapse_prob(self) -> float:
-        """Fixed symmetric lapse floor; epsilon retains its legacy tuple field.
-
-        This is not a latent parameter or the total uniform-contamination
-        probability. The inferred parameter vector remains (k, eta).
-        """
+        """Fixed symmetric lapse probability, stored in the ``epsilon`` field."""
         return self.epsilon
 
     def make_prob(self, theta: Array, design: Array) -> Array:
-        """Immediate-choice probability, broadcasting over leading axes."""
+        """Immediate-choice probability, broadcasting over leading axes.
+
+        Args:
+            theta: Array
+                Parameters ``(k, eta)``, shape (..., 2).
+            design: Array
+                Normalised design, shape (..., 2).
+
+        Returns:
+            Array
+                Probability of choosing the immediate reward, shape (...).
+        """
         raw_design = _DESIGN_SCALE * design
         k = theta[..., 0]
         eta = jnp.maximum(theta[..., 1], 0.0) + _CHOICE_NOISE_OFFSET
@@ -129,16 +136,58 @@ class HTDLikelihood(NamedTuple):
         return self.lapse_prob + (1.0 - 2.0 * self.lapse_prob) * cdf
 
     def init(self, rng_key: Array) -> Array:
+        """Return the initial observation.
+
+        Args:
+            rng_key: Array
+                Unused random key.
+
+        Returns:
+            Array
+                Zero observation, shape (1,).
+        """
         return jnp.zeros(1)
 
     @partial(jnp.vectorize, signature="(k),(p),(o),(d)->(o)", excluded={0})
     def sample(self, rng_key: Array, theta: Array, obs: Array, design: Array) -> Array:
+        """Sample the next observation, broadcasting over leading axes.
+
+        Args:
+            rng_key: Array
+                Random key, broadcast against the other inputs.
+            theta: Array
+                Parameters, shape (..., param_dim).
+            obs: Array
+                Unused current observation, shape (..., obs_dim).
+            design: Array
+                Normalised design, shape (..., design_dim).
+
+        Returns:
+            Array
+                Next observation, shape (..., obs_dim), with values 0 or 1.
+        """
         prob = self.make_prob(theta, design)
         # Float outcomes match the initial observation and replay/scan carries.
         return jnp.atleast_1d(random.bernoulli(rng_key, prob).astype(prob.dtype))
 
     @partial(jnp.vectorize, signature="(o),(p),(o),(d)->()", excluded={0})
     def log_prob(self, next_obs: Array, theta: Array, obs: Array, design: Array) -> Array:
+        """Log density of the next observation, broadcasting over leading axes.
+
+        Args:
+            next_obs: Array
+                Next observation, shape (..., obs_dim).
+            theta: Array
+                Parameters, shape (..., param_dim).
+            obs: Array
+                Unused current observation, shape (..., obs_dim).
+            design: Array
+                Normalised design, shape (..., design_dim).
+
+        Returns:
+            Array
+                Log density, shape (...); ``-inf`` for non-binary outcomes.
+        """
         prob = self.make_prob(theta, design)
         y = next_obs[0]
         return jnp.where(y == 1.0, jnp.log(prob), jnp.where(y == 0.0, jnp.log1p(-prob), -jnp.inf))
@@ -155,17 +204,25 @@ def create_htd_ssm(
 ):
     """HTD state-space model, centered at log E[k] unless overridden.
 
-    ``lapse_prob`` is the fixed symmetric lapse floor, defaulting to 0.01;
-    ``epsilon`` is its backwards-compatible alias. Supplying both requires
-    equal values. Valid lapse floors lie in [0, 0.5]. The
-    default prior learns both discount rate and choice noise. Designs are
-    normalized to ``[-1, 1]^2``; the likelihood owns the physical mapping.
+    Keep ``log_k_mean`` equal across models compared on the same designs so they describe the same offers.
 
-    Positive finite ``inner_exponent`` and ``outer_exponent`` set the fixed
-    discount curve powers. For misspecification evaluation, use this SSM's
-    likelihood to generate observations and a separate nominal likelihood
-    for inference. Keep ``log_k_mean`` equal across both models so actions
-    represent the same physical offers, even if their priors differ.
+    Args:
+        prior: HTDPrior | None
+            Parameter prior; ``None`` uses ``HTDPrior()``.
+        epsilon: float | None
+            Alias of ``lapse_prob``; both must agree when given.
+        lapse_prob: float | None
+            Fixed symmetric lapse probability in [0, 0.5], defaulting to 0.01.
+        log_k_mean: float | None
+            Delay-centring offset; ``None`` uses the prior's ``log_k_mean``.
+        inner_exponent: float
+            Positive inner discount-curve power.
+        outer_exponent: float
+            Positive outer discount-curve power.
+
+    Returns:
+        SSM
+            Likelihood, prior, and observation normalizer.
     """
     from robayesed.envs.types import SSM
     from robayesed.envs.types import Normalizer
@@ -201,13 +258,29 @@ def create_htd_bamdp(
     lapse_prob: float | None = None,
     log_k_mean: float | None = None,
 ):
-    """Standard HTD BA-MDP with IBIS beliefs and robust info-gain reward.
+    """Standard HTD BA-MDP with unit discount-curve powers, SMC beliefs, and robust info-gain reward.
 
-    SMC arguments follow the other BA-MDP factories; model arguments follow
-    :func:`create_htd_ssm`. A log-space random-walk kernel is suitable for
-    positive ``(k, eta)``. Pass normalized designs in ``[-1, 1]^2``, not
-    pre-transformed offers. Both discount curve powers are fixed at one;
-    use :func:`create_htd_exponent_bamdp` to configure them.
+    Args:
+        kernel: Kernel
+            Rejuvenation move kernel for the inner SMC belief.
+        num_particles: int
+            Inner belief particles ``M``.
+        ess_threshold: float
+            ESS fraction triggering the inner resample-move step.
+        resample_fn: Callable
+            Resampling function for the belief particles.
+        prior: HTDPrior | None
+            Parameter prior; ``None`` uses ``HTDPrior()``.
+        epsilon: float | None
+            Alias of ``lapse_prob``; both must agree when given.
+        lapse_prob: float | None
+            Fixed symmetric lapse probability in [0, 0.5], defaulting to 0.01.
+        log_k_mean: float | None
+            Delay-centring offset; ``None`` uses the prior's ``log_k_mean``.
+
+    Returns:
+        BAMDP
+            Belief dynamics, robust info-gain reward, and observation normalizer.
     """
     return create_htd_exponent_bamdp(
         kernel=kernel,
@@ -236,14 +309,31 @@ def create_htd_exponent_bamdp(
 ):
     """HTD BA-MDP with configurable inner and outer discount curve powers.
 
-    Arguments follow :func:`create_htd_bamdp`, with positive finite powers
-    as in :func:`create_htd_ssm`. Unit powers recover the standard model.
-    The inferred parameters remain ``(k, eta)``.
+    Args:
+        kernel: Kernel
+            Rejuvenation move kernel for the inner SMC belief.
+        num_particles: int
+            Inner belief particles ``M``.
+        ess_threshold: float
+            ESS fraction triggering the inner resample-move step.
+        resample_fn: Callable
+            Resampling function for the belief particles.
+        prior: HTDPrior | None
+            Parameter prior; ``None`` uses ``HTDPrior()``.
+        epsilon: float | None
+            Alias of ``lapse_prob``; both must agree when given.
+        lapse_prob: float | None
+            Fixed symmetric lapse probability in [0, 0.5], defaulting to 0.01.
+        log_k_mean: float | None
+            Delay-centring offset; ``None`` uses the prior's ``log_k_mean``.
+        inner_exponent: float
+            Positive inner discount-curve power.
+        outer_exponent: float
+            Positive outer discount-curve power.
 
-    Simulation, belief updates, and rewards all use the configured powers.
-    For later misspecification evaluation, sample observations from this
-    model's ``dynamics.likelihood`` at a fixed theta per trajectory, while
-    updating a separate nominal model's belief on those observations.
+    Returns:
+        BAMDP
+            Belief dynamics, robust info-gain reward, and observation normalizer.
     """
     from robayesed.envs.factories import create_smc_bamdp
 

@@ -1,3 +1,5 @@
+"""Public API of the robayesed package."""
+
 from robayesed.arch import PoolingEncoder
 from robayesed.buffer import ReplayBuffer
 from robayesed.buffer import TransitionBatch

@@ -41,10 +41,12 @@ RUNTIME_ENVIRONMENT_VARIABLES = (
 def capture_source_manifest() -> dict:
     """Record loaded project-module paths and their source bytes at run startup.
 
-    The file hashes describe source on disk at capture time. They cannot recover
-    an earlier source file changed after Python imported it; confirmation runs
-    should launch from a frozen source snapshot. Dependency versions and device
-    configuration describe the current process, not the checkpoint loader.
+    Hashes describe the source files on disk at capture time, not necessarily the imported code.
+
+    Returns:
+        dict
+            Hashes of the loaded ``robayesed`` and ``experiments`` modules, dependency versions,
+            devices and thread-related environment variables.
     """
     versions = {"python": platform.python_version()}
     for name in ("jax", "jaxlib", "flax", "optax", "distrax", "numpy"):

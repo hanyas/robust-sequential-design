@@ -1,3 +1,5 @@
+"""Random-walk Metropolis-Hastings rejuvenation kernels in theta-space, log-space, and with learned steps."""
+
 from __future__ import annotations
 
 from typing import Callable
@@ -24,6 +26,14 @@ class RandomWalkKernel:
     name = "random_walk_mh"
 
     def __init__(self, proposal_fn: Callable, num_moves: int):
+        """Store the proposal and the move count.
+
+        Args:
+            proposal_fn: Callable
+                Symmetric proposal ``(rng_key, particles, weights) -> proposals``.
+            num_moves: int
+                MH moves per rejuvenation call.
+        """
         self.proposal_fn = proposal_fn
         self.num_moves = int(num_moves)
 
@@ -40,6 +50,32 @@ class RandomWalkKernel:
         *,
         objective: Objective = "sibson",
     ) -> tuple[SMCBelief, Array]:
+        """Run ``num_moves`` random-walk MH moves against the alpha-tilted target.
+
+        Args:
+            rng_key: Array
+                Random key.
+            alpha: float
+                Robustness parameter.
+            prior: Prior
+                Prior distribution over theta.
+            likelihood: Likelihood
+                Observation model.
+            belief: SMCBelief
+                Belief whose particles are moved; its weights are kept.
+            observations: Array
+                Observation trajectory, shape (T + 1, obs_dim).
+            designs: Array
+                Design trajectory, shape (T, design_dim).
+            time_index: int
+                Number of completed transitions included in the target.
+            objective: Objective
+                Sibson tempers only the likelihood; Arimoto tempers prior and likelihood.
+
+        Returns:
+            tuple[SMCBelief, Array]
+                Moved belief and the mean per-move acceptance rate.
+        """
         proposal_fn = self.proposal_fn
         num_moves = self.num_moves
         num_particles = belief.particles.shape[0]
@@ -102,6 +138,14 @@ class LogRandomWalkKernel:
     name = "log_random_walk_mh"
 
     def __init__(self, proposal_fn: Callable, num_moves: int):
+        """Store the proposal and the move count.
+
+        Args:
+            proposal_fn: Callable
+                Symmetric proposal applied to the log-particles.
+            num_moves: int
+                MH moves per rejuvenation call.
+        """
         self.proposal_fn = proposal_fn
         self.num_moves = int(num_moves)
 
@@ -118,6 +162,32 @@ class LogRandomWalkKernel:
         *,
         objective: Objective = "sibson",
     ) -> tuple[SMCBelief, Array]:
+        """Run ``num_moves`` log-space random-walk MH moves against the alpha-tilted target.
+
+        Args:
+            rng_key: Array
+                Random key.
+            alpha: float
+                Robustness parameter.
+            prior: Prior
+                Prior distribution over theta.
+            likelihood: Likelihood
+                Observation model.
+            belief: SMCBelief
+                Belief whose particles are moved; its weights are kept.
+            observations: Array
+                Observation trajectory, shape (T + 1, obs_dim).
+            designs: Array
+                Design trajectory, shape (T, design_dim).
+            time_index: int
+                Number of completed transitions included in the target.
+            objective: Objective
+                Sibson tempers only the likelihood; Arimoto tempers prior and likelihood.
+
+        Returns:
+            tuple[SMCBelief, Array]
+                Moved belief and the mean per-move acceptance rate.
+        """
         proposal_fn = self.proposal_fn
         num_moves = self.num_moves
         num_particles = belief.particles.shape[0]
@@ -217,19 +287,23 @@ def create_log_random_walk_kernel(
 
 
 def _random_walk_flatten(kernel: RandomWalkKernel):
+    """Flatten the kernel into no children and its static configuration."""
     return (), (kernel.proposal_fn, kernel.num_moves)
 
 
 def _random_walk_unflatten(aux, children):
+    """Rebuild the kernel from its static configuration."""
     proposal_fn, num_moves = aux
     return RandomWalkKernel(proposal_fn=proposal_fn, num_moves=num_moves)
 
 
 def _log_random_walk_flatten(kernel: LogRandomWalkKernel):
+    """Flatten the kernel into no children and its static configuration."""
     return (), (kernel.proposal_fn, kernel.num_moves)
 
 
 def _log_random_walk_unflatten(aux, children):
+    """Rebuild the kernel from its static configuration."""
     proposal_fn, num_moves = aux
     return LogRandomWalkKernel(proposal_fn=proposal_fn, num_moves=num_moves)
 
@@ -251,6 +325,18 @@ class LearnedRandomWalkKernel:
         graphdef=None,
         state=None,
     ):
+        """Store the proposal, or its graph definition and state when rebuilt from a pytree.
+
+        Args:
+            proposal: ParameterProposal | None
+                Live proposal module, or None inside a transformed kernel.
+            num_moves: int
+                MH moves per rejuvenation call.
+            graphdef:
+                Proposal graph definition; derived from ``proposal`` when one is given.
+            state:
+                Proposal state used when ``proposal`` is None.
+        """
         if proposal is not None:
             graphdef, _ = nnx.split(proposal)
         self.proposal = proposal
@@ -260,11 +346,13 @@ class LearnedRandomWalkKernel:
 
     @property
     def module(self) -> ParameterProposal:
+        """Live proposal module; raises inside a transformed kernel."""
         if self.proposal is None:
             raise RuntimeError("the live proposal module is unavailable inside a transformed kernel")
         return self.proposal
 
     def _current_state(self):
+        """Live proposal state, or the stored state inside a transformed kernel."""
         if self.proposal is None:
             return self.state
         return nnx.state(self.proposal)
@@ -282,6 +370,32 @@ class LearnedRandomWalkKernel:
         *,
         objective: Objective = "sibson",
     ) -> tuple[SMCBelief, Array]:
+        """Run ``num_moves`` MH moves with learned random-walk steps against the alpha-tilted target.
+
+        Args:
+            rng_key: Array
+                Random key.
+            alpha: float
+                Robustness parameter.
+            prior: Prior
+                Prior distribution over theta.
+            likelihood: Likelihood
+                Observation model.
+            belief: SMCBelief
+                Belief whose particles are moved; its weights are kept.
+            observations: Array
+                Observation trajectory, shape (T + 1, obs_dim).
+            designs: Array
+                Design trajectory, shape (T, design_dim).
+            time_index: int
+                Number of completed transitions included in the target.
+            objective: Objective
+                Sibson tempers only the likelihood; Arimoto tempers prior and likelihood.
+
+        Returns:
+            tuple[SMCBelief, Array]
+                Moved belief and the mean per-move acceptance rate.
+        """
         num_moves = self.num_moves
         num_particles = belief.particles.shape[0]
 
@@ -363,7 +477,7 @@ def create_learned_random_walk_kernel(
             MH moves per rejuvenation call.
 
     Returns:
-        Kernel
+        LearnedRandomWalkKernel
             Trainable SMC rejuvenation kernel.
     """
     if proposal.bijector is not None:
@@ -376,10 +490,12 @@ def create_learned_random_walk_kernel(
 
 
 def _learned_random_walk_flatten(kernel: LearnedRandomWalkKernel):
+    """Flatten the kernel into its proposal state and its static graph definition."""
     return (kernel._current_state(),), (kernel.graphdef, kernel.num_moves)
 
 
 def _learned_random_walk_unflatten(aux, children):
+    """Rebuild a transformed kernel from its proposal state."""
     graphdef, num_moves = aux
     (state,) = children
     return LearnedRandomWalkKernel(

@@ -125,13 +125,13 @@ def update_smc_belief(
         likelihood: Likelihood
             Observation model.
         next_observation: Array
-            New observation $x_{t+1}$.
+            New observation.
         belief: SMCBelief
             Current belief before incorporating the new observation.
         observation: Array
-            Previous observation $x_t$.
+            Previous observation.
         design: Array
-            Design $\\xi_t$ applied at the current step.
+            Design applied at the current step.
 
     Returns:
         SMCBelief

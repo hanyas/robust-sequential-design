@@ -1,4 +1,4 @@
-"""Gaussian-mixture score and report sensitivity on the accepted theta grid."""
+"""Gaussian-mixture score and report sensitivity on the configured theta grid."""
 
 import json
 from pathlib import Path
@@ -10,10 +10,40 @@ CONFIG = json.loads(Path(__file__).with_name("config.json").read_text())
 
 
 def normal_logpdf(theta, mean=0.0, std=1.0):
+    """Normal log density.
+
+    Args:
+        theta
+            Evaluation points.
+        mean
+            Mean.
+        std
+            Standard deviation.
+
+    Returns:
+        np.ndarray
+            Log density at ``theta``.
+    """
     return -0.5 * ((theta - mean) / std) ** 2 - np.log(std) - 0.5 * np.log(2 * np.pi)
 
 
 def mixture_logpdf(theta, weight, mean, std):
+    """Log density of a standard normal contaminated by a normal component.
+
+    Args:
+        theta
+            Evaluation points.
+        weight
+            Contamination weight.
+        mean
+            Contaminant mean.
+        std
+            Contaminant standard deviation.
+
+    Returns:
+        np.ndarray
+            Mixture log density at ``theta``.
+    """
     baseline = normal_logpdf(theta)
     if weight == 0:
         return baseline
@@ -21,6 +51,25 @@ def mixture_logpdf(theta, weight, mean, std):
 
 
 def evaluate(theta, weight, mean, std, alphas):
+    """Optimal score values and report displacements for one contaminated belief.
+
+    Args:
+        theta
+            Integration grid.
+        weight
+            Contamination weight.
+        mean
+            Contaminant mean.
+        std
+            Contaminant standard deviation.
+        alphas
+            Robustness parameters in (0, 1).
+
+    Returns:
+        tuple[np.ndarray, np.ndarray, float]
+            Score values and total-variation distances of the optimal reports from the nominal belief,
+            logarithmic first and then one per alpha, and the largest density-mass error.
+    """
     log_b = normal_logpdf(theta)
     log_q = mixture_logpdf(theta, weight, mean, std)
     b, q = np.exp(log_b), np.exp(log_q)
@@ -44,6 +93,18 @@ def evaluate(theta, weight, mean, std, alphas):
 
 
 def calculate(output, config=CONFIG):
+    """Write the location sweep, density snapshots and numerical checks.
+
+    Args:
+        output
+            Output directory.
+        config
+            Contamination weight, alphas, theta grid and location sweep.
+
+    Returns:
+        dict
+            Numerical checks, also written to ``validation.json``.
+    """
     output.mkdir(parents=True, exist_ok=True)
     grid = config["theta_grid"]
     theta = np.linspace(grid["lower"], grid["upper"], grid["points"])

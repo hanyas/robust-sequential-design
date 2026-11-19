@@ -1,1 +1,1 @@
-"""Experiment studies utilities."""
+"""Experiment studies."""

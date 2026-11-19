@@ -1,8 +1,4 @@
-"""Report matched location policies at configurable biases and evaluation banks.
-
-Only saved trajectories are read. The frozen historical report and its exact
-reproduction commands live in artifacts/location_calibration_bias/archive/.
-"""
+"""Report matched location policies at configurable biases and evaluation banks."""
 
 from __future__ import annotations
 
@@ -23,11 +19,13 @@ from experiments.studies.location_calibration_bias.study import model_settings
 
 
 def _require(condition, message):
+    """Raise ``ValueError`` with ``message`` unless ``condition`` holds."""
     if not condition:
         raise ValueError(message)
 
 
 def _signature(config, *, alpha=None):
+    """Training recipe that evaluations and checkpoints must share; alpha-one policies use ``shannon``."""
     return {
         **{key: config[key] for key in ("training", "inference", "policy", "critic", "entropy")},
         "model": model_settings(config["model"]),
@@ -36,6 +34,7 @@ def _signature(config, *, alpha=None):
 
 
 def _array_hash(value):
+    """Dtype, shape and SHA-256 digest of an array."""
     import hashlib
 
     value = np.ascontiguousarray(value)
@@ -49,7 +48,19 @@ def _same_saved_scores(first, second):
 
 
 def collect_evaluations(directories, *, biases=None):
-    """Validate and merge cohorts, keeping each bias/seed/bank cell separate."""
+    """Validate and merge cohorts, keeping each bias/seed/bank cell separate.
+
+    Args:
+        directories
+            Completed evaluation directories.
+        biases
+            Truth observation biases to keep; all by default.
+
+    Returns:
+        tuple[dict, dict, list[dict]]
+            Policy scores keyed by (bias, training seed, bank), the shared evaluation signature, and
+            one record per input directory.
+    """
     cells, inputs, actor_hashes, banks = {}, [], {}, {}
     reference = None
     for directory in directories:
@@ -220,7 +231,7 @@ def collect_evaluations(directories, *, biases=None):
 
 
 def _interval(samples, *, draws, seed):
-    """Samples have axes (training seed, bank, paired trajectory)."""
+    """95% bootstrap interval and its scope for samples with axes (training seed, bank, trajectory)."""
     means = samples.mean(axis=-1)
     if min(means.shape) >= 2:
         values = crossed_bootstrap_means(means, num_draws=draws, seed=seed)["joint"]
@@ -239,6 +250,30 @@ def aggregate(
     directories, *, expected_seeds, expected_banks, draws=8192, bootstrap_seed=90871, biases=None, require_oracle=False,
     policy_ids=None,
 ):
+    """Summarize sPCE, gain over nominal and regret to the oracle on a complete bias/seed/bank grid.
+
+    Args:
+        directories
+            Completed evaluation directories.
+        expected_seeds
+            Training seeds that must all be present.
+        expected_banks
+            Evaluation banks that must all be present.
+        draws
+            Number of bootstrap replicates.
+        bootstrap_seed
+            Random seed for the bootstrap.
+        biases
+            Truth observation biases to report; all by default.
+        require_oracle
+            Require an oracle at every non-control bias.
+        policy_ids
+            Policies to report, including ``nominal``; all by default.
+
+    Returns:
+        dict
+            Per-policy rows with 95% intervals, per-cell means, inputs and bootstrap settings.
+    """
     for label, values in (("training seeds", expected_seeds), ("evaluation banks", expected_banks)):
         _require(values and len(set(values)) == len(values), f"{label} must be nonempty and unique")
     _require(type(draws) is int and draws > 0, "bootstrap draws must be positive")
@@ -354,6 +389,18 @@ def aggregate(
 
 
 def write_report(result, output):
+    """Write the summary as JSON, CSV and Markdown, then mark the report complete.
+
+    Args:
+        result
+            Output of ``aggregate``.
+        output
+            New report directory.
+
+    Returns:
+        Path
+            The report directory.
+    """
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
     write_json(output / "summary.json", result)
@@ -398,6 +445,7 @@ def write_report(result, output):
 
 
 def main(argv=None):
+    """Aggregate saved evaluations into a report."""
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--evaluation-dir", nargs="+", type=Path)

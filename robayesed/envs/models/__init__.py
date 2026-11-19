@@ -1,3 +1,5 @@
+"""Public API of the built-in experiment models."""
+
 from robayesed.envs.models.cartpole import CartpoleLikelihood
 from robayesed.envs.models.cartpole import create_cartpole_bamdp
 from robayesed.envs.models.cartpole import create_cartpole_ssm

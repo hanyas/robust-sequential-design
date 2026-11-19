@@ -1,3 +1,5 @@
+"""Public API of the inference package."""
+
 from robayesed.arch import PoolingEncoder
 from robayesed.proposal.custom import make_cov_proposal
 from robayesed.proposal.custom import make_iso_proposal

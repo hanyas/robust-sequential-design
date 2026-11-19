@@ -34,7 +34,16 @@ CAMPAIGN_ROOT = ARTIFACT_ROOT / "ces_contamination" / "campaigns"
 
 
 def entropy_settings(config: dict) -> dict:
-    """Resolve the learned entropy multiplier and its decaying target entropy."""
+    """Resolve the learned entropy multiplier and its decaying target entropy.
+
+    Args:
+        config: dict
+            Study configuration with an ``entropy`` section.
+
+    Returns:
+        dict
+            The ``entropy_init_mult``, ``entropy_learning_rate`` and ``entropy_decay_rate`` training arguments.
+    """
     settings = dict(config["entropy"])
     if settings.pop("mode", "learned") != "learned":
         raise ValueError("entropy.mode must be learned")
@@ -54,7 +63,22 @@ def entropy_settings(config: dict) -> dict:
 
 
 def objectives_compatible(recorded: str, requested: str, alpha: float) -> bool:
-    """Sibson and Arimoto share their exact alpha=1 training objective."""
+    """Check whether a checkpoint's training objective matches the requested one.
+
+    Sibson and Arimoto share their exact alpha=1 training objective.
+
+    Args:
+        recorded: str
+            Objective recorded with the checkpoint.
+        requested: str
+            Objective of the current configuration.
+        alpha: float
+            Robustness parameter of the policy.
+
+    Returns:
+        bool
+            True when both objectives are Sibson or Arimoto and either agree or ``alpha == 1``.
+    """
     return (
         recorded in ("sibson", "arimoto")
         and requested in ("sibson", "arimoto")
@@ -64,6 +88,19 @@ def objectives_compatible(recorded: str, requested: str, alpha: float) -> bool:
 
 @dataclass(frozen=True)
 class PolicySpec:
+    """Identity and training model of one configured policy.
+
+    Attributes:
+        policy_id: str
+            Policy identifier: ``nominal``, ``robust_<alpha>`` or ``oracle``.
+        role: str
+            ``nominal``, ``robust`` or ``oracle``.
+        alpha: float
+            Robustness parameter; 1 for the nominal and oracle policies.
+        train_model: dict
+            Canonical settings of the model the policy is trained on.
+    """
+
     policy_id: str
     role: str
     alpha: float
@@ -87,7 +124,16 @@ INACTIVE_SETTINGS = {
 
 
 def model_settings(settings: dict) -> dict:
-    """Canonical JSON-compatible CES likelihood and prior settings."""
+    """Canonical JSON-compatible CES likelihood and prior settings.
+
+    Args:
+        settings: dict
+            Model or truth configuration section.
+
+    Returns:
+        dict
+            Validated settings with defaults; continuous ratings omit ``rating_num_levels``.
+    """
     settings = dict(settings)
     for name, inactive in INACTIVE_SETTINGS.items():
         if name in settings and float(settings.pop(name)) != inactive:
@@ -126,6 +172,17 @@ def model_settings(settings: dict) -> dict:
 
 
 def configured_policy_specs(config: dict) -> tuple[PolicySpec, ...]:
+    """Enumerate the nominal, robust and oracle policies of a configuration.
+
+    Args:
+        config: dict
+            Study configuration.
+
+    Returns:
+        tuple[PolicySpec, ...]
+            The nominal policy, one robust policy per ``robust_alphas`` entry, then the oracle trained on
+            the truth.
+    """
     nominal = model_settings(config["model"])
     truth = model_settings(config["truth"])
     alphas = config["experiment"].get("robust_alphas", [0.8, 0.6])
@@ -143,6 +200,16 @@ def configured_policy_specs(config: dict) -> tuple[PolicySpec, ...]:
 
 
 def read_config(path: Path | str) -> dict:
+    """Load and validate a study configuration.
+
+    Args:
+        path: Path | str
+            TOML configuration file.
+
+    Returns:
+        dict
+            The parsed configuration.
+    """
     with Path(path).open("rb") as stream:
         config = tomllib.load(stream)
     configured_policy_specs(config)
@@ -177,10 +244,17 @@ def read_config(path: Path | str) -> dict:
 
 
 def monitoring_settings(config: dict) -> tuple[dict, dict]:
-    """Monitoring is separate from the scientific training/checkpoint settings.
+    """Resolve the evaluation-callback and logging settings, separate from the training settings.
 
-    Older configs without these sections retain their original file-only,
-    final-evaluation behavior. The current TOML explicitly enables monitoring.
+    Missing sections give no periodic evaluation and no W&B logging.
+
+    Args:
+        config: dict
+            Study configuration with optional ``callback`` and ``logging`` sections.
+
+    Returns:
+        tuple[dict, dict]
+            Validated callback and logging settings.
     """
     callback = {"eval_every": 0, "num_eval_history_particles": 256}
     logging = {
@@ -210,6 +284,16 @@ def monitoring_settings(config: dict) -> tuple[dict, dict]:
 
 
 def create_model(settings: dict):
+    """Build the CES model from its prior and rating-likelihood settings.
+
+    Args:
+        settings: dict
+            Model or truth settings.
+
+    Returns:
+        SSM
+            Prior, likelihood and observation normalizer.
+    """
     settings = model_settings(settings)
     prior = ElasticityPrior(
         rho_concentration=tuple(settings["rho_concentration"]),
@@ -225,7 +309,20 @@ def create_model(settings: dict):
 
 
 def create_env(config: dict, spec: PolicySpec):
-    """Nominal/robust never receive truth settings; oracle uses truth throughout."""
+    """Build the SMC-belief BA-MDP that trains one policy.
+
+    Nominal and robust policies never receive the truth settings; the oracle uses the truth throughout.
+
+    Args:
+        config: dict
+            Study configuration.
+        spec: PolicySpec
+            Configured policy.
+
+    Returns:
+        BAMDP[SMCBelief]
+            Training environment.
+    """
     if spec not in configured_policy_specs(config):
         raise ValueError("policy specification disagrees with experiment configuration")
     inference = config["inference"]
@@ -245,7 +342,20 @@ SOURCE_MANIFEST = "source_manifest.json"
 
 
 def build_policy(config: dict, model, *, rngs=None):
-    """Build a policy from its architecture and seed, without training state."""
+    """Build a policy from its architecture and seed, without training state.
+
+    Args:
+        config: dict
+            Study configuration with ``policy`` and ``experiment`` sections.
+        model
+            Model providing the observation and design dimensions.
+        rngs
+            Parameter RNG keys, seeded from the training seed by default.
+
+    Returns:
+        GaussPoolingPolicy
+            Untrained policy.
+    """
     if rngs is None:
         rngs = nnx.Rngs(config["experiment"]["seed"])
     return pooling_policy(policy_settings(config["policy"]), model, rngs=rngs)
@@ -254,8 +364,19 @@ def build_policy(config: dict, model, *, rngs=None):
 def load_policy(config: dict, spec: PolicySpec, run_dir: Path | str):
     """Load a completed final or intermediate snapshot with training provenance.
 
-    Changing deployment truth is allowed for nominal/robust sensitivity sweeps;
-    changing any setting used to train this policy is rejected.
+    The deployment truth may differ; any setting used to train the policy must match.
+
+    Args:
+        config: dict
+            Study configuration.
+        spec: PolicySpec
+            Configured policy.
+        run_dir: Path | str
+            Checkpoint directory.
+
+    Returns:
+        GaussPoolingPolicy
+            Policy with the saved weights.
     """
     run_dir = Path(run_dir)
     if spec not in configured_policy_specs(config):
@@ -302,7 +423,20 @@ def load_policy(config: dict, spec: PolicySpec, run_dir: Path | str):
 
 
 def planned_tasks(*, config_path: Path | None, campaign: Path, kind: str):
-    """Enumerate the configured alpha policies and CES oracle."""
+    """Enumerate the configured alpha policies and CES oracle.
+
+    Args:
+        config_path: Path | None
+            Configuration file, defaulting to the study's ``config.toml``.
+        campaign: Path
+            Campaign root.
+        kind: str
+            ``all``, ``policies`` (all but the oracle) or ``oracles``.
+
+    Returns:
+        tuple[Task, ...]
+            One training task per seed and selected policy.
+    """
     from experiments.shared.tasks import training_task
 
     path = config_path or DEFAULT_CONFIG

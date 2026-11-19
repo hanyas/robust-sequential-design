@@ -1,1 +1,1 @@
-"""The three retained mechanistic figures and their numerical models."""
+"""Mechanistic diagnostic figures and their numerical models."""

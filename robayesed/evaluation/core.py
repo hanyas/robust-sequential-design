@@ -20,7 +20,16 @@ from robayesed.types import Prior
 
 
 class Trajectories(NamedTuple):
-    """Parameters and batch-major trajectories used for policy evaluation."""
+    """Parameters and batch-major trajectories used for policy evaluation.
+
+    Attributes:
+        parameters: Array
+            Generating parameter of each trajectory, shape (N, param_dim).
+        observations: Array
+            Observation paths, shape (N, T + 1, obs_dim).
+        designs: Array
+            Design paths, shape (N, T, design_dim).
+    """
 
     parameters: Array
     observations: Array
@@ -37,7 +46,28 @@ def simulate_trajectories(
     num_time_steps: int,
     stochastic: bool,
 ) -> Trajectories:
-    """Generate parameters and pooling-policy-controlled trajectories."""
+    """Generate parameters and pooling-policy-controlled trajectories.
+
+    Args:
+        rng_key: Array
+            Random key.
+        prior: Prior
+            Prior the generating parameters are drawn from.
+        likelihood: Likelihood
+            Observation model.
+        policy: PoolingPolicy | UniformPoolingPolicy
+            Policy choosing each design from the history so far.
+        num_trajectories: int
+            Number of trajectories N.
+        num_time_steps: int
+            Horizon T.
+        stochastic: bool
+            Sample designs from the policy if True, otherwise use its mean.
+
+    Returns:
+        Trajectories
+            Generating parameters with their observation and design paths.
+    """
     rng_key = random.key_data(keys=rng_key)
     parameter_key, initial_key, rollout_key = random.split(key=rng_key, num=3)
     parameters = prior.sample(
@@ -97,7 +127,22 @@ def path_log_likelihoods(
     designs: Array,
     parameters: Array,
 ) -> Array:
-    """Evaluate every parameter sample against its associated trajectory."""
+    """Evaluate every parameter sample against its associated trajectory.
+
+    Args:
+        likelihood: Likelihood
+            Observation model.
+        observations: Array
+            Observation paths, shape (N, T + 1, obs_dim).
+        designs: Array
+            Design paths, shape (N, T, design_dim).
+        parameters: Array
+            Parameter samples per trajectory, shape (N, K, param_dim).
+
+    Returns:
+        Array
+            Path log-likelihoods, shape (N, K).
+    """
     num_trajectories, num_parameter_samples = parameters.shape[:2]
 
     def evaluate_trajectory(next_observation, trajectory_parameters, observation, design):
@@ -136,8 +181,14 @@ def path_log_likelihoods(
 def spce_from_log_likelihoods(log_likelihoods: Array) -> Array:
     """Return one corrected sPCE value per row of path log likelihoods.
 
-    The first column must correspond to each trajectory's generating
-    parameter. Remaining columns contain contrast-parameter likelihoods.
+    Args:
+        log_likelihoods: Array
+            Path log-likelihoods, shape (N, K); the first column belongs to the generating
+            parameter and the rest to contrast parameters.
+
+    Returns:
+        Array
+            Pointwise sPCE values, shape (N,).
     """
     log_likelihoods = jnp.asarray(log_likelihoods)
     if log_likelihoods.ndim != 2:
@@ -164,8 +215,27 @@ def estimate_pointwise_spce(
 ) -> Array:
     """Estimate the pointwise sPCE integrand for every sampled trajectory.
 
-    The returned array has shape (num_trajectories,). Its mean estimates the
-    policy's expected sPCE under the supplied prior and likelihood.
+    Args:
+        rng_key: Array
+            Random key.
+        prior: Prior
+            Prior for the generating and contrast parameters.
+        likelihood: Likelihood
+            Observation model.
+        policy: PoolingPolicy
+            Policy under evaluation.
+        num_trajectories: int
+            Number of simulated trajectories N.
+        num_parameter_samples: int
+            Number of sPCE terms K, including the generating parameter.
+        num_time_steps: int
+            Horizon T.
+        stochastic: bool
+            Sample designs from the policy if True, otherwise use its mean.
+
+    Returns:
+        Array
+            Pointwise sPCE values, shape (N,); their mean estimates the policy's sPCE.
     """
     if num_parameter_samples < 1:
         raise ValueError("num_parameter_samples must be positive")
@@ -209,10 +279,25 @@ def estimate_pointwise_spce_from_trajectories(
 ) -> Array:
     """Estimate pointwise sPCE for fixed paths using shared contrasts.
 
-    This model-independent implementation batches both trajectories and a
-    shared ``(K - 1, P)`` contrast bank. Each trajectory's generating
-    parameter supplies the remaining term in its corrected K-term sPCE
-    denominator.
+    Args:
+        likelihood: Likelihood
+            Observation model.
+        true_parameters: Array
+            Generating parameters, shape (N, P).
+        observations: Array
+            Observation paths, shape (N, T + 1, obs_dim).
+        designs: Array
+            Design paths, shape (N, T, design_dim).
+        contrast_parameters: Array
+            Shared contrast bank, shape (K - 1, P); each generating parameter supplies the K-th term.
+        trajectory_batch_size: int
+            Trajectories per evaluation batch.
+        parameter_batch_size: int
+            Contrast parameters per accumulation batch.
+
+    Returns:
+        Array
+            Pointwise sPCE values, shape (N,).
     """
     true_parameters = jnp.asarray(true_parameters)
     observations = jnp.asarray(observations)
@@ -322,23 +407,35 @@ def estimate_log_report_gains_from_trajectories(
     trajectory_batch_size: int = 64,
     parameter_batch_size: int = 256,
 ) -> Array:
-    r"""Estimate log r_alpha(theta*) - log r_1(theta*) on fixed paths.
+    """Estimate the alpha-tilted minus nominal posterior log-density at the generating parameter on fixed paths.
 
-    Sibson tempers the likelihood; Arimoto tempers both prior and likelihood.
-    Arimoto also requires ``prior`` to evaluate its density. ``prior_samples``
-    must be an independent, equally weighted bank
-    sampled from that prior, shared across reporting alphas and trajectories.
-    The prior density cancels only for Sibson. The result has
-    shape ``(len(alphas), N)``; alpha one returns exact zeros.
+    The posterior normalizers are Monte Carlo averages over ``prior_samples``, which exclude the generating parameter.
 
-    With L the nominal path log likelihood, the gain is
-    ``(alpha - 1) L(theta*) - log E_prior[exp(alpha L)] + log E_prior[exp(L)]``.
-    For Arimoto, add log prior density to L inside the alpha correction,
-    and weight each tempered normalizer sample by prior_density**(alpha - 1).
-    Unlike the corrected sPCE denominator, these Monte Carlo normalizers do
-    not insert the generating parameter into the bank. Finite-bank estimates
-    are approximate; trajectory bootstraps conditional on this bank do not
-    account for normalizer Monte Carlo uncertainty.
+    Args:
+        likelihood: Likelihood
+            Observation model.
+        true_parameters: Array
+            Generating parameters, shape (N, param_dim).
+        observations: Array
+            Observation paths, shape (N, T + 1, obs_dim).
+        designs: Array
+            Design paths, shape (N, T, design_dim).
+        prior_samples: Array
+            Independent prior draws shared across alphas and trajectories, shape (K, param_dim).
+        alphas: Sequence[float]
+            Positive reporting robustness parameters.
+        objective: Objective
+            Sibson tempers only the likelihood; Arimoto tempers prior and likelihood.
+        prior: Prior | None
+            Prior whose density Arimoto requires; unused for Sibson.
+        trajectory_batch_size: int
+            Trajectories per evaluation batch.
+        parameter_batch_size: int
+            Prior samples per accumulation batch.
+
+    Returns:
+        Array
+            Log gains, shape (len(alphas), N); exact zeros where alpha is one.
     """
     validate_objective(objective)
     prior_log_prob = None
@@ -416,7 +513,18 @@ def estimate_log_report_gains_from_trajectories(
 
 
 def log_report_gain(candidate_log_scores: Array, baseline_log_scores: Array) -> Array:
-    """Return matched candidate-minus-baseline posterior log scores."""
+    """Return matched candidate-minus-baseline posterior log scores.
+
+    Args:
+        candidate_log_scores: Array
+            Candidate posterior log scores.
+        baseline_log_scores: Array
+            Baseline posterior log scores of the same shape.
+
+    Returns:
+        Array
+            Elementwise difference of the two scores.
+    """
     candidate_log_scores = jnp.asarray(candidate_log_scores)
     baseline_log_scores = jnp.asarray(baseline_log_scores)
     if candidate_log_scores.shape != baseline_log_scores.shape:
@@ -431,14 +539,23 @@ def regret_gap_fraction(
     *,
     minimum_oracle_gap: float = 0.0,
 ) -> Array:
-    r"""Return the fraction of the oracle--nominal regret gap recovered.
+    """Return the fraction of the oracle-nominal regret gap recovered.
 
-    This computes a ratio of matched sample means,
+    Computes the ratio of matched means ``mean(policy - nominal) / mean(oracle - nominal)``.
 
-    mean(policy - nominal) / mean(oracle - nominal),
+    Args:
+        policy_values: Array
+            Per-trajectory policy metric, shape (N,).
+        nominal_values: Array
+            Matched nominal-policy metric, shape (N,).
+        oracle_values: Array
+            Matched oracle-policy metric, shape (N,).
+        minimum_oracle_gap: float
+            Oracle advantage that must be exceeded; otherwise the result is NaN.
 
-    rather than a mean of trajectory-wise ratios. It returns NaN unless the
-    estimated oracle advantage is greater than minimum_oracle_gap.
+    Returns:
+        Array
+            Scalar recovered fraction, or NaN.
     """
     policy_values = jnp.asarray(policy_values)
     nominal_values = jnp.asarray(nominal_values)

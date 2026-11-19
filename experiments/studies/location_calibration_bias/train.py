@@ -39,6 +39,16 @@ from robayesed.utils import save_module_state
 
 
 def training_kwargs(config: dict) -> dict:
+    """Training arguments of ``actor_critic``, including the entropy settings.
+
+    Args:
+        config: dict
+            Study configuration.
+
+    Returns:
+        dict
+            The ``training`` section merged with ``entropy_settings``.
+    """
     kwargs = dict(config["training"])
     if any(name.startswith("entropy_") for name in kwargs):
         raise ValueError("configure entropy only in the [entropy] section")
@@ -49,6 +59,7 @@ def training_kwargs(config: dict) -> dict:
 def _save_checkpoint(
     directory: Path, policy, metadata: dict, *, source_manifest: dict | None = None, mark_success: bool = True
 ):
+    """Write a policy snapshot and its metadata, optionally marking it complete."""
     directory.mkdir(parents=True, exist_ok=True)
     if source_manifest is not None:
         write_json(directory / SOURCE_MANIFEST, source_manifest)
@@ -60,10 +71,25 @@ def _save_checkpoint(
 
 
 def evaluate_learning_progress(config: dict, spec: PolicySpec, policy, env, evaluation_key) -> dict:
-    """The linear runner's entropy-free, undiscounted training-model J_alpha.
+    """Estimate the entropy-free, undiscounted training-model objective for monitoring.
 
-    Outer resampling is disabled so return summaries refer to the same history
-    samples. This monitoring estimator is distinct from deployment true-sPCE.
+    Outer resampling is disabled so the return summaries refer to the same history samples.
+
+    Args:
+        config: dict
+            Study configuration.
+        spec: PolicySpec
+            Policy being trained.
+        policy
+            Current policy.
+        env
+            Training-model environment.
+        evaluation_key
+            Random key, reused at every evaluation.
+
+    Returns:
+        dict
+            Objective, return summaries, policy entropy and, after resampling, move acceptance.
     """
     callback, _ = monitoring_settings(config)
     history, _, log_evidence, _, belief_info = smc_for_bamdp(
@@ -97,6 +123,20 @@ def evaluate_learning_progress(config: dict, spec: PolicySpec, policy, env, eval
 
 
 def train_policy(config: dict, spec: PolicySpec, output_dir: Path | str) -> Path:
+    """Train one policy and write its checkpoints, learning curve and provenance.
+
+    Args:
+        config: dict
+            Study configuration.
+        spec: PolicySpec
+            Policy to train.
+        output_dir: Path | str
+            New run directory.
+
+    Returns:
+        Path
+            The completed run directory.
+    """
     output_dir = Path(output_dir)
     callback, logging = monitoring_settings(config)
     env = create_env(config, spec)
@@ -279,6 +319,7 @@ def train_policy(config: dict, spec: PolicySpec, output_dir: Path | str) -> Path
 
 
 def main(argv: list[str] | None = None) -> Path:
+    """Train the selected location policies."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--policy-id", default="all")

@@ -1,3 +1,5 @@
+"""Public API of the policy package."""
+
 from robayesed.arch import MLP
 from robayesed.arch import PoolingEncoder
 from robayesed.policy.bijector import Tanh

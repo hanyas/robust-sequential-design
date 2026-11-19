@@ -20,6 +20,18 @@ FRACTIONS = [.05,.10,.20]
 
 
 def input_directories(campaigns, objective="sibson"):
+    """Saved evaluation directories of the paper's training-seed by evaluation-bank grid.
+
+    Args:
+        campaigns
+            Campaign root.
+        objective
+            ``sibson`` or ``arimoto``.
+
+    Returns:
+        Iterator[Path]
+            One directory per training seed, bank and contributing campaign.
+    """
     if objective not in ("sibson", "arimoto"):
         raise ValueError("objective must be sibson or arimoto")
     for seed in SEEDS:
@@ -31,14 +43,56 @@ def input_directories(campaigns, objective="sibson"):
 
 
 def interval(values):
+    """Pointwise 95% percentile interval along the first axis.
+
+    Args:
+        values
+            Bootstrap draws.
+
+    Returns:
+        list
+            The 2.5% and 97.5% quantiles.
+    """
     return np.quantile(values,[.025,.975],axis=0).tolist()
 
 
 def label(policy, objective="sibson"):
+    """Display label of a policy.
+
+    Args:
+        policy
+            Policy identifier.
+        objective
+            Objective named in robust-policy labels.
+
+    Returns:
+        str
+            ``Nominal``, ``Oracle``, or the objective and alpha.
+    """
     return policy.capitalize() if policy in ("nominal","oracle") else f"{objective.capitalize()}, alpha={policy.removeprefix('robust_').replace('p','.')}"
 
 
 def analyze(campaigns, output, *, objective="sibson", mean_reference=None, draws=8192, bootstrap_seed=90871):
+    """Compute lower-tail CVaR and mean sPCE with crossed-bootstrap intervals, and write the report.
+
+    Args:
+        campaigns
+            Campaign root with the saved evaluations.
+        output
+            New report directory.
+        objective
+            ``sibson`` or ``arimoto``.
+        mean_reference
+            Optional table statistics whose mean sPCE the saved scores must reproduce.
+        draws
+            Number of bootstrap replicates.
+        bootstrap_seed
+            Random seed for the bootstrap.
+
+    Returns:
+        list[dict]
+            Per-policy summary rows.
+    """
     if output.exists():
         raise FileExistsError(output)
     directories=list(input_directories(campaigns,objective))
@@ -155,6 +209,7 @@ def analyze(campaigns, output, *, objective="sibson", mean_reference=None, draws
 
 
 def main():
+    """Write the CES lower-tail report for one objective."""
     root=Path(__file__).resolve().parents[3]
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--objective",choices=("sibson","arimoto"),default="sibson")

@@ -14,7 +14,7 @@ from robayesed.types import Rollout
 class TransitionBatch(NamedTuple):
     """A flat batch of transitions, each viewed against its episode caches.
 
-    Fields:
+    Attributes:
         observations: Array
             Per-row observation trajectory, shape (B, T + 1, obs_dim).
         designs: Array
@@ -42,7 +42,7 @@ class TransitionBatch(NamedTuple):
 class ReplayBufferState(NamedTuple):
     """Device-resident ring state of a ``ReplayBuffer``.
 
-    Fields:
+    Attributes:
         observations: Array
             Ring storage, shape (capacity, T + 1, obs_dim).
         designs: Array

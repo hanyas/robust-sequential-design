@@ -24,7 +24,10 @@ _OBSERVATION_HIGH = 10.0
 
 
 class LocationLikelihood(NamedTuple):
-    r"""Foster-style location-finding likelihood."""
+    """Location finding: noisy log intensity of ``num_sources`` inverse-power point sources.
+
+    Parameters are the flattened source coordinates; designs scale by 4 to the measurement location.
+    """
 
     obs_dim: int = 1
     param_dim: int = 4
@@ -37,9 +40,11 @@ class LocationLikelihood(NamedTuple):
     exponent: float = 2.0
 
     def _bijector(self):
+        """Affine map from normalised designs to the measurement location."""
         return Block(ScalarAffine(shift=_DESIGN_SHIFT, scale=_DESIGN_SCALE), ndims=1)
 
     def _intensity(self, theta: Array, design: Array) -> Array:
+        """Total signal intensity at the measurement location."""
         u = self._bijector().forward(design)
         sources = theta.reshape(self.num_sources, self.design_dim)
         sq_dist = jnp.sum((sources - u) ** 2, axis=-1)
@@ -47,19 +52,62 @@ class LocationLikelihood(NamedTuple):
         return self.base + jnp.sum(self.amplitude / (self.smoothing + distance_power))
 
     def _dist(self, theta: Array, obs: Array, design: Array) -> distrax.Normal:
+        """Gaussian distribution of the log-intensity observation."""
         log_mu = jnp.log(self._intensity(theta, design))
         return distrax.Normal(loc=log_mu, scale=self.noise_scale)
 
     def init(self, rng_key: Array) -> Array:
+        """Return the initial observation.
+
+        Args:
+            rng_key: Array
+                Unused random key.
+
+        Returns:
+            Array
+                Zero observation, shape (1,).
+        """
         return jnp.zeros(1)
 
     @partial(jnp.vectorize, signature="(k),(p),(o),(d)->(o)", excluded={0})
     def sample(self, rng_key: Array, theta: Array, obs: Array, design: Array) -> Array:
+        """Sample the next observation, broadcasting over leading axes.
+
+        Args:
+            rng_key: Array
+                Random key, broadcast against the other inputs.
+            theta: Array
+                Parameters, shape (..., param_dim).
+            obs: Array
+                Unused current observation, shape (..., obs_dim).
+            design: Array
+                Normalised design, shape (..., design_dim).
+
+        Returns:
+            Array
+                Next observation, shape (..., obs_dim).
+        """
         y = self._dist(theta, obs, design).sample(seed=rng_key)
         return jnp.atleast_1d(y)
 
     @partial(jnp.vectorize, signature="(o),(p),(o),(d)->()", excluded={0})
     def log_prob(self, next_obs: Array, theta: Array, obs: Array, design: Array) -> Array:
+        """Log density of the next observation, broadcasting over leading axes.
+
+        Args:
+            next_obs: Array
+                Next observation, shape (..., obs_dim).
+            theta: Array
+                Parameters, shape (..., param_dim).
+            obs: Array
+                Unused current observation, shape (..., obs_dim).
+            design: Array
+                Normalised design, shape (..., design_dim).
+
+        Returns:
+            Array
+                Log density, shape (...).
+        """
         return self._dist(theta, obs, design).log_prob(next_obs[0])
 
 
@@ -74,14 +122,16 @@ def create_location_ssm(exponent: float = 2.0, noise_scale: float = 0.5, *, prio
     """Location-finding state-space model with the default Gaussian prior.
 
     Args:
-        exponent: Power applied to the Euclidean source distance in the
-            likelihood. ``2.0`` reproduces the original task.
-        noise_scale: Observation noise standard deviation in the likelihood.
-        prior: Optional source-coordinate prior; defaults to the original
-            four-dimensional standard Gaussian.
+        exponent: float
+            Power of the source distance; ``2.0`` reproduces the original task.
+        noise_scale: float
+            Observation noise standard deviation.
+        prior: Prior | None
+            Source-coordinate prior; ``None`` uses the four-dimensional standard Gaussian.
 
     Returns:
-        SSM: Likelihood and prior bundled for inference-only use.
+        SSM
+            Likelihood, prior, and observation normalizer.
     """
     from robayesed.envs.types import SSM
     from robayesed.envs.types import Normalizer
@@ -114,16 +164,17 @@ def create_location_bamdp(
             ESS fraction triggering the inner resample-move step.
         resample_fn: Callable
             Resampling function for the belief particles.
-        exponent: Power applied to the Euclidean source distance in the
-            likelihood. ``2.0`` reproduces the original task.
-        noise_scale: Observation noise standard deviation in the likelihood.
-        prior: Optional source-coordinate prior shared by training simulation
-            and inference; defaults to the original standard Gaussian.
+        exponent: float
+            Power of the source distance; ``2.0`` reproduces the original task.
+        noise_scale: float
+            Observation noise standard deviation.
+        prior: Prior | None
+            Source-coordinate prior; ``None`` uses the four-dimensional standard Gaussian.
 
     Returns:
         BAMDP
-            Belief dynamics and robust info-gain reward bundled
-            for training.
+            Belief dynamics, robust info-gain reward, and observation
+            normalizer bundled for training.
     """
     from robayesed.envs.factories import create_smc_bamdp
 

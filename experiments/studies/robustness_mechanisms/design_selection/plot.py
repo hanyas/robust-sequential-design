@@ -12,11 +12,27 @@ HEADER = "alpha,log,sibson,arimoto,sibson_display,arimoto_display"
 
 
 def format_row(row):
+    """Format one table row as CSV, with ``NaN`` for missing selections.
+
+    Args:
+        row
+            Row from ``model.paper_table``.
+
+    Returns:
+        str
+            CSV line.
+    """
     return ",".join(f"{value:.1f}" if index == 0 else ("NaN" if value is None else str(int(value)))
                     for index, value in enumerate(row))
 
 
 def calculate(output):
+    """Write the design-selection table and its validation record.
+
+    Args:
+        output
+            Figure directory.
+    """
     output.mkdir(parents=True, exist_ok=True)
     rows = model.paper_table()
     (output / "design_selection.csv").write_text("\n".join([HEADER, *map(format_row, rows)]) + "\n")
@@ -35,6 +51,14 @@ def calculate(output):
 
 
 def run(output, recompute=False):
+    """Compute missing figure data, then render the figure.
+
+    Args:
+        output
+            Figure directory.
+        recompute
+            Recompute the CSV data even when present.
+    """
     if recompute or not (output / "design_selection.csv").exists():
         calculate(output)
     render_tikz(output, "design_selection", Path(__file__).parent, ["design_selection"])

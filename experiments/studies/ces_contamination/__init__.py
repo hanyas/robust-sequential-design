@@ -1,1 +1,1 @@
-"""CES misspecification discovery and independent confirmation."""
+"""CES response-misspecification study."""

@@ -22,17 +22,24 @@ class EntropyMult(nnx.Module):
     """Learnable scalar SAC entropy multiplier, log-parameterised."""
 
     def __init__(self, init_value: float | Array = 1.0):
+        """Store the log of the initial multiplier.
+
+        Args:
+            init_value: float | Array
+                Positive initial multiplier.
+        """
         self.log_value = nnx.Param(jnp.asarray(jnp.log(init_value), dtype=jnp.float32))
 
     @property
     def value(self) -> Array:
+        """Current multiplier, the exponential of ``log_value``."""
         return jnp.exp(self.log_value[...])
 
 
 class PolicyState(NamedTuple, Generic[PolicyT]):
     """Policy learner state.
 
-    Fields:
+    Attributes:
         module: Policy
             Online policy, mutated in place.
         optimizer: nnx.Optimizer
@@ -46,7 +53,7 @@ class PolicyState(NamedTuple, Generic[PolicyT]):
 class CriticState(NamedTuple, Generic[CriticT]):
     """Critic learner state.
 
-    Fields:
+    Attributes:
         module: Critic
             Online critic ensemble, mutated in place.
         target: Critic
@@ -66,7 +73,7 @@ class CriticState(NamedTuple, Generic[CriticT]):
 class EntropyState(NamedTuple):
     """Entropy-multiplier learner state (SAC v2 dual).
 
-    Fields:
+    Attributes:
         module: EntropyMult
             Log-parameterised multiplier, mutated in place.
         optimizer: nnx.Optimizer | None
@@ -83,7 +90,7 @@ class EntropyState(NamedTuple):
 class ProposalState(NamedTuple):
     """Trainable belief-kernel proposal learner state.
 
-    Fields:
+    Attributes:
         kernel: TrainableKernel
             The trainable belief kernel; its ``module`` (the learned
             proposal) is fitted in place, and its concrete type selects

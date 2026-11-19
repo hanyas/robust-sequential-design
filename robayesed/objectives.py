@@ -61,7 +61,8 @@ def tilted_log_density(
         alpha: float
             Information-objective robustness parameter.
         objective: Objective
-            Sibson uses ``p * L**alpha``; Arimoto uses ``(p * L)**alpha``.
+            Sibson tempers only the likelihood; Arimoto tempers both the
+            prior and the likelihood.
 
     Returns:
         Array

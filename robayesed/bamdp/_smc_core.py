@@ -100,28 +100,23 @@ def smc_step(
             Random key.
         history: History
             Current history particle cloud.
-        belief: SMCBelief
+        belief: BeliefT
             Per-history-particle beliefs.
         cache: Cache
             Accumulated observation/design history buffers.
         alpha: float
-            Robustness parameter in (0, 1). The per-step log-potential is
-            ``risk_param * (g_t^alpha - slew_rate * slew)`` with
-            ``risk_param = (alpha - 1) / alpha``.
+            Robustness parameter in (0, 1); log-weights are scaled by ``risk_param = (alpha - 1) / alpha``.
         policy: GaussPoolingPolicy
             Pooled-history design policy.
         dynamics: BeliefDynamics
             Belief-conditioned transition; ``dynamics.sample`` advances the
             state and ``dynamics.update_belief`` performs the IBIS step.
         reward_fn: BAMDPReward
-            ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t^alpha``.
+            Per-step reward ``reward_fn(alpha, next_obs, belief, obs, design)``.
         slew_rate: float
             Penalty on design changes inside the risk-sensitive utility.
         entropy_mult: float
-            Per-step entropy coefficient, in the same utility units as RSAC. Adds
-            ``-risk_param * entropy_mult * log_prob`` to log weights when
-            ``stochastic=True``; ignored
-            otherwise.
+            Per-step entropy coefficient in RSAC utility units; ignored unless ``stochastic=True``.
         ess_threshold: float
             ESS threshold for history resampling. ``0.0`` disables resampling.
         resample_fn: Callable
@@ -133,7 +128,7 @@ def smc_step(
             Current time step (1-indexed for the kernel).
 
     Returns:
-        tuple[History, Cache, SMCBelief, Array, HistoryInfo, BeliefInfo]
+        tuple[History, Cache, BeliefT, Array, HistoryInfo, BeliefInfo]
             Updated history, cache, belief, the scalar log-evidence
             increment for this step, and the per-step outer/inner SMC
             diagnostics.
@@ -252,16 +247,14 @@ def smc_for_bamdp(
             Belief-conditioned transition object (``sample`` /
             ``init_belief`` / ``update_belief``).
         reward_fn: BAMDPReward
-            ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t^alpha``.
+            Per-step reward ``reward_fn(alpha, next_obs, belief, obs, design)``.
         alpha: float
             Robustness parameter in (0, 1).
         slew_rate: float
             Penalty on design changes inside the risk-sensitive utility.
         entropy_mult: float
-            Per-step entropy coefficient, in the same utility units as RSAC. Adds
-            ``-risk_param * entropy_mult * log_prob`` to log weights when
-            ``stochastic=True``; ignored
-            otherwise. Pass ``0.0`` for unbiased evaluation.
+            Per-step entropy coefficient in RSAC utility units; ignored unless ``stochastic=True``.
+            Pass ``0.0`` for unbiased evaluation.
         num_time_steps: int
             Number of experimental steps T.
         num_particles: int
@@ -275,7 +268,7 @@ def smc_for_bamdp(
             deterministic mean.
 
     Returns:
-        tuple[History, SMCBelief, Array, HistoryInfo, BeliefInfo]
+        tuple[History, BeliefT, Array, HistoryInfo, BeliefInfo]
             Time-major history ``(T+1, N, ...)``; beliefs
             ``(T+1, N, ...)`` holding every step's decision-time belief
             with the final post-update belief appended; a scalar

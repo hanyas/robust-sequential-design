@@ -31,6 +31,27 @@ def generate_trajectory(
     init_obs: Array,
     num_time_steps: int,
 ) -> tuple[Array, Array, Array]:
+    """Simulate one trajectory from a prior draw under uniformly random designs.
+
+    Args:
+        rng_key: Array
+            Random key.
+        prior: Prior
+            Prior from which the true parameter is drawn.
+        likelihood: Likelihood
+            Observation model.
+        policy: UniformPolicyHead
+            Uniform design sampler.
+        init_obs: Array
+            Initial observation, shape (obs_dim,).
+        num_time_steps: int
+            Number of steps T.
+
+    Returns:
+        tuple[Array, Array, Array]
+            ``(theta_true, observations, designs)``; observations have shape (T, obs_dim), excluding
+            ``init_obs``, and designs shape (T, design_dim).
+    """
     rng_key, theta_key, scan_key = random.split(rng_key, 3)
     theta_true = prior.sample(theta_key, sample_shape=())
 
@@ -66,7 +87,36 @@ def run_ibis(
     num_particles: int = 256,
     ess_threshold: float = 0.75,
 ) -> tuple[SMCBelief, BeliefInfo]:
-    """Run IBIS. Returns stacked (beliefs, infos) over all num_time_steps steps."""
+    """Run IBIS along one trajectory, resampling and moving particles when the ESS drops.
+
+    Args:
+        rng_key: Array
+            Random key.
+        alpha: float
+            Robustness parameter passed to the belief update and the move kernel.
+        prior: Prior
+            Parameter prior.
+        likelihood: Likelihood
+            Observation model.
+        kernel: Kernel
+            MCMC move kernel applied after resampling.
+        observations: Array
+            Observations, shape (T, obs_dim), excluding ``init_obs``.
+        designs: Array
+            Designs, shape (T, design_dim).
+        init_obs: Array
+            Initial observation, shape (obs_dim,).
+        num_time_steps: int
+            Number of steps T.
+        num_particles: int
+            Number of belief particles.
+        ess_threshold: float
+            ESS fraction below which particles are resampled and moved.
+
+    Returns:
+        tuple[SMCBelief, BeliefInfo]
+            Beliefs stacked over T + 1 steps (prior first) and per-step diagnostics stacked over T steps.
+    """
 
     all_observations = jnp.vstack([init_obs[None], observations])
 

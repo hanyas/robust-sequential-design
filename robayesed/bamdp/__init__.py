@@ -1,3 +1,5 @@
+"""Public API of the bamdp package."""
+
 from ._smc_core import resample_history
 from ._smc_core import smc_for_bamdp
 from ._smc_core import smc_step

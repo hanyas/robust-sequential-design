@@ -39,6 +39,7 @@ class GaussPoolingPolicy(nnx.Module):
 
     @property
     def dim(self) -> int:
+        """Design dimensionality."""
         return self.head.dim
 
     def reset(self, batch_size: int) -> None:
@@ -217,6 +218,7 @@ class UniformPoolingPolicy(nnx.Module):
 
     @property
     def dim(self) -> int:
+        """Design dimensionality."""
         return self.head.dim
 
     def reset(self, batch_size: int) -> None:
@@ -268,7 +270,20 @@ class UniformPoolingPolicy(nnx.Module):
         designs: Array,
         mask: Array,
     ) -> tuple[None, Array]:
-        """Return the midpoint of the uniform design range."""
+        """Return the midpoint of the uniform design range.
+
+        Args:
+            observations: Array
+                Full observation cache; only its leading shape is used.
+            designs: Array
+                Full design cache. Ignored.
+            mask: Array
+                Per-pair validity mask. Ignored.
+
+        Returns:
+            tuple[None, Array]
+                ``(None, midpoint)`` broadcast to shape ``(..., design_dim)``.
+        """
         del designs, mask
         midpoint = 0.5 * (self.head.low + self.head.high)
         mean = jnp.broadcast_to(midpoint, observations.shape[:-2] + (self.dim,))

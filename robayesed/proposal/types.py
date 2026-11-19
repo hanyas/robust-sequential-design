@@ -15,7 +15,9 @@ class ParameterProposal(nnx.Module, ABC):
 
     @property
     @abstractmethod
-    def bijector(self) -> Bijector | None: ...
+    def bijector(self) -> Bijector | None:
+        """Optional map from unconstrained parameters to theta."""
+        ...
 
     @abstractmethod
     def log_prob(
@@ -24,7 +26,9 @@ class ParameterProposal(nnx.Module, ABC):
         observations: Array,
         designs: Array,
         mask: Array,
-    ) -> Array: ...
+    ) -> Array:
+        """Score theta under the proposal conditioned on one masked history."""
+        ...
 
     @abstractmethod
     def sample_and_log_prob(
@@ -34,7 +38,9 @@ class ParameterProposal(nnx.Module, ABC):
         observations: Array,
         designs: Array,
         mask: Array,
-    ) -> tuple[Array, Array]: ...
+    ) -> tuple[Array, Array]:
+        """Sample theta from the proposal conditioned on one masked history, with log-probabilities."""
+        ...
 
     @abstractmethod
     def prefix_log_prob(
@@ -42,4 +48,6 @@ class ParameterProposal(nnx.Module, ABC):
         theta: Array,
         observations: Array,
         designs: Array,
-    ) -> Array: ...
+    ) -> Array:
+        """Score theta under the proposal conditioned on every history prefix."""
+        ...

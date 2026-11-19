@@ -1,3 +1,5 @@
+"""Independent Metropolis-Hastings rejuvenation kernels: moment-matched, log-space, and learned."""
+
 from __future__ import annotations
 
 import jax
@@ -24,6 +26,16 @@ class IndependentKernel:
     name = "independent_mh"
 
     def __init__(self, scale: float, jitter: float, num_moves: int):
+        """Store the moment-matching settings and the move count.
+
+        Args:
+            scale: float
+                Multiplier on the matched standard deviations.
+            jitter: float
+                Diagonal regulariser on the matched covariance.
+            num_moves: int
+                MH moves per rejuvenation call.
+        """
         self.scale = float(scale)
         self.jitter = float(jitter)
         self.num_moves = int(num_moves)
@@ -41,6 +53,32 @@ class IndependentKernel:
         *,
         objective: Objective = "sibson",
     ) -> tuple[SMCBelief, Array]:
+        """Run ``num_moves`` independent MH moves from the moment-matched Gaussian.
+
+        Args:
+            rng_key: Array
+                Random key.
+            alpha: float
+                Robustness parameter.
+            prior: Prior
+                Prior distribution over theta.
+            likelihood: Likelihood
+                Observation model.
+            belief: SMCBelief
+                Belief whose particles are moved; its weights are kept.
+            observations: Array
+                Observation trajectory, shape (T + 1, obs_dim).
+            designs: Array
+                Design trajectory, shape (T, design_dim).
+            time_index: int
+                Number of completed transitions included in the target.
+            objective: Objective
+                Sibson tempers only the likelihood; Arimoto tempers prior and likelihood.
+
+        Returns:
+            tuple[SMCBelief, Array]
+                Moved belief and the mean per-move acceptance rate.
+        """
         num_moves = self.num_moves
         num_particles = belief.particles.shape[0]
 
@@ -113,6 +151,16 @@ class LogIndependentKernel:
     name = "log_independent_mh"
 
     def __init__(self, scale: float, jitter: float, num_moves: int):
+        """Store the log-space moment-matching settings and the move count.
+
+        Args:
+            scale: float
+                Multiplier on the matched log-space standard deviations.
+            jitter: float
+                Diagonal regulariser on the matched covariance.
+            num_moves: int
+                MH moves per rejuvenation call.
+        """
         self.scale = float(scale)
         self.jitter = float(jitter)
         self.num_moves = int(num_moves)
@@ -130,6 +178,32 @@ class LogIndependentKernel:
         *,
         objective: Objective = "sibson",
     ) -> tuple[SMCBelief, Array]:
+        """Run ``num_moves`` independent MH moves from a Gaussian moment-matched in log-space.
+
+        Args:
+            rng_key: Array
+                Random key.
+            alpha: float
+                Robustness parameter.
+            prior: Prior
+                Prior distribution over theta.
+            likelihood: Likelihood
+                Observation model.
+            belief: SMCBelief
+                Belief whose particles are moved; its weights are kept.
+            observations: Array
+                Observation trajectory, shape (T + 1, obs_dim).
+            designs: Array
+                Design trajectory, shape (T, design_dim).
+            time_index: int
+                Number of completed transitions included in the target.
+            objective: Objective
+                Sibson tempers only the likelihood; Arimoto tempers prior and likelihood.
+
+        Returns:
+            tuple[SMCBelief, Array]
+                Moved belief and the mean per-move acceptance rate.
+        """
         num_moves = self.num_moves
         num_particles = belief.particles.shape[0]
 
@@ -246,19 +320,23 @@ def create_log_independent_kernel(
 
 
 def _independent_flatten(kernel: IndependentKernel):
+    """Flatten the kernel into no children and its static configuration."""
     return (), (kernel.scale, kernel.jitter, kernel.num_moves)
 
 
 def _independent_unflatten(aux, children):
+    """Rebuild the kernel from its static configuration."""
     scale, jitter, num_moves = aux
     return IndependentKernel(scale=scale, jitter=jitter, num_moves=num_moves)
 
 
 def _log_independent_flatten(kernel: LogIndependentKernel):
+    """Flatten the kernel into no children and its static configuration."""
     return (), (kernel.scale, kernel.jitter, kernel.num_moves)
 
 
 def _log_independent_unflatten(aux, children):
+    """Rebuild the kernel from its static configuration."""
     scale, jitter, num_moves = aux
     return LogIndependentKernel(scale=scale, jitter=jitter, num_moves=num_moves)
 
@@ -280,6 +358,18 @@ class LearnedIndependentKernel:
         graphdef=None,
         state=None,
     ):
+        """Store the proposal, or its graph definition and state when rebuilt from a pytree.
+
+        Args:
+            proposal: ParameterProposal | None
+                Live proposal module, or None inside a transformed kernel.
+            num_moves: int
+                MH moves per rejuvenation call.
+            graphdef:
+                Proposal graph definition; derived from ``proposal`` when one is given.
+            state:
+                Proposal state used when ``proposal`` is None.
+        """
         if proposal is not None:
             graphdef, _ = nnx.split(proposal)
         self.proposal = proposal
@@ -289,11 +379,13 @@ class LearnedIndependentKernel:
 
     @property
     def module(self) -> ParameterProposal:
+        """Live proposal module; raises inside a transformed kernel."""
         if self.proposal is None:
             raise RuntimeError("the live proposal module is unavailable inside a transformed kernel")
         return self.proposal
 
     def _current_state(self):
+        """Live proposal state, or the stored state inside a transformed kernel."""
         if self.proposal is None:
             return self.state
         return nnx.state(self.proposal)
@@ -311,6 +403,32 @@ class LearnedIndependentKernel:
         *,
         objective: Objective = "sibson",
     ) -> tuple[SMCBelief, Array]:
+        """Run ``num_moves`` independent MH moves from the history-conditioned proposal.
+
+        Args:
+            rng_key: Array
+                Random key.
+            alpha: float
+                Robustness parameter.
+            prior: Prior
+                Prior distribution over theta.
+            likelihood: Likelihood
+                Observation model.
+            belief: SMCBelief
+                Belief whose particles are moved; its weights are kept.
+            observations: Array
+                Observation trajectory, shape (T + 1, obs_dim).
+            designs: Array
+                Design trajectory, shape (T, design_dim).
+            time_index: int
+                Number of completed transitions included in the target.
+            objective: Objective
+                Sibson tempers only the likelihood; Arimoto tempers prior and likelihood.
+
+        Returns:
+            tuple[SMCBelief, Array]
+                Moved belief and the mean per-move acceptance rate.
+        """
         num_moves = self.num_moves
         num_particles = belief.particles.shape[0]
 
@@ -393,17 +511,19 @@ def create_learned_independent_kernel(
             MH moves per rejuvenation call.
 
     Returns:
-        Kernel
+        LearnedIndependentKernel
             Trainable SMC rejuvenation kernel.
     """
     return LearnedIndependentKernel(proposal=proposal, num_moves=num_moves)
 
 
 def _learned_independent_flatten(kernel: LearnedIndependentKernel):
+    """Flatten the kernel into its proposal state and its static graph definition."""
     return (kernel._current_state(),), (kernel.graphdef, kernel.num_moves)
 
 
 def _learned_independent_unflatten(aux, children):
+    """Rebuild a transformed kernel from its proposal state."""
     graphdef, num_moves = aux
     (state,) = children
     return LearnedIndependentKernel(

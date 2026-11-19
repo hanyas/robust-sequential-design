@@ -1,1 +1,1 @@
-"""Accepted mechanistic figure."""
+"""Contamination-sensitivity figure."""

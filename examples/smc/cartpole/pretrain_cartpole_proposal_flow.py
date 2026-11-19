@@ -22,6 +22,7 @@ from robayesed.utils import select_checkpoint
 
 
 def main():
+    """Pre-train the cartpole flow proposal on prior-predictive simulations and checkpoint it."""
     p = argparse.ArgumentParser()
     p.add_argument("--seed", type=int, default=42)
 

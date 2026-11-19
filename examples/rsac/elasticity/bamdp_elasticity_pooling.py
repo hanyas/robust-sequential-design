@@ -1,4 +1,4 @@
-"""Risk-sensitive soft actor-critic with a permutation-invariant deep-set encoder on the constant elasticity of substitution BA-MDP."""
+"""Risk-sensitive soft actor-critic with a deep-set encoder on the constant elasticity of substitution BA-MDP."""
 
 import argparse
 
@@ -24,6 +24,7 @@ from robayesed.utils import format_metrics
 
 
 def main():
+    """Train RSAC on the CES BA-MDP, printing periodic SMC evaluations of the policy."""
     p = argparse.ArgumentParser()
     p.add_argument("--seed", type=int, default=42)
 

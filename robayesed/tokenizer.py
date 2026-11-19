@@ -24,10 +24,7 @@ class PairTokenizer(nnx.Module):
             design_dim: int
                 Design dimensionality at each step.
             normalizer: Normalizer | None
-                Constant per-dim affine layer applied to observations before
-                concatenation. ``None`` disables observation rescaling.
-                Designs are passed through unchanged (they already lie in
-                ``[-1, 1]^design_dim`` from the policy's Tanh squash).
+                Per-dim affine layer applied to observations only; ``None`` disables rescaling.
         """
         self.obs_dim = int(obs_dim)
         self.design_dim = int(design_dim)
@@ -35,10 +32,12 @@ class PairTokenizer(nnx.Module):
 
     @property
     def raw_dim(self) -> int:
+        """Width of one token."""
         return self.obs_dim + self.design_dim
 
     @property
     def num_weights(self) -> int:
+        """Number of log-weight columns per token (always one)."""
         return 1
 
     def __call__(self, observations: Array, designs: Array, mask: Array) -> tuple[Array, Array]:
@@ -85,10 +84,12 @@ class TransitionTokenizer(nnx.Module):
 
     @property
     def raw_dim(self) -> int:
+        """Width of one token."""
         return self.design_dim + 2 * self.obs_dim
 
     @property
     def num_weights(self) -> int:
+        """Number of log-weight columns per token (always one)."""
         return 1
 
     def __call__(self, observations: Array, designs: Array, mask: Array) -> tuple[Array, Array]:

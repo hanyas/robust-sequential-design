@@ -23,12 +23,18 @@ class GaussianPrior(Protocol):
     """Gaussian prior interface needed by the exact reporting backend."""
 
     @property
-    def mean(self) -> Array: ...
+    def mean(self) -> Array:
+        """Prior mean."""
+        ...
 
     @property
-    def cov(self) -> Array: ...
+    def cov(self) -> Array:
+        """Prior covariance."""
+        ...
 
-    def to_belief(self) -> KalmanBelief: ...
+    def to_belief(self) -> KalmanBelief:
+        """Return the prior as a Kalman belief."""
+        ...
 
 
 def path_quadratic_statistics(
@@ -37,16 +43,24 @@ def path_quadratic_statistics(
     designs: Array,
     reference_parameter: Array,
 ) -> tuple[Array, Array]:
-    r"""Reduce linear-Gaussian path likelihoods to centered quadratics.
+    """Reduce linear-Gaussian path likelihoods to centered quadratics.
 
-    For each trajectory and delta = theta - reference_parameter, the path log
-    likelihood, up to a trajectory-only constant, is
+    Up to a trajectory-only constant, the path log-likelihood at offset ``delta`` from ``reference_parameter`` is
+    ``delta @ linear - 0.5 * delta @ quadratic @ delta``.
 
-    delta.T @ b - 0.5 * delta.T @ A @ delta.
+    Args:
+        likelihood: GaussianLikelihood
+            Linear-Gaussian observation model.
+        observations: Array
+            Observation paths, shape (N, T + 1, obs_dim).
+        designs: Array
+            Design paths, shape (N, T, design_dim).
+        reference_parameter: Array
+            Centering parameter, shape (P,).
 
-    The returned arrays have shapes (N, P, P) and (N, P). This representation
-    evaluates a large shared contrast bank without forming an N x K x T
-    likelihood tensor.
+    Returns:
+        tuple[Array, Array]
+            ``(quadratic, linear)`` with shapes (N, P, P) and (N, P).
     """
     observations = jnp.asarray(observations)
     designs = jnp.asarray(designs)
@@ -103,6 +117,7 @@ def _estimate_pointwise_spce_batch(
     contrast_parameters: Array,
     reference_parameter: Array,
 ) -> Array:
+    """Pointwise sPCE of one trajectory batch from its centered quadratic statistics."""
     true_delta = true_parameters - reference_parameter
     contrast_delta = contrast_parameters - reference_parameter
     true_scores = jnp.einsum("np,np->n", linear, true_delta) - 0.5 * jnp.einsum(
@@ -135,11 +150,27 @@ def estimate_pointwise_spce(
     reference_parameter: Array,
     trajectory_batch_size: int = 64,
 ) -> Array:
-    r"""Estimate pointwise sPCE efficiently for fixed linear-Gaussian paths.
+    """Estimate pointwise sPCE efficiently for fixed linear-Gaussian paths.
 
-    contrast_parameters is one shared (K - 1, P) prior sample bank. Each
-    trajectory's generating parameter is included as the remaining term in
-    the K-term contrastive denominator.
+    Args:
+        likelihood: GaussianLikelihood
+            Linear-Gaussian observation model.
+        true_parameters: Array
+            Generating parameters, shape (N, P).
+        observations: Array
+            Observation paths, shape (N, T + 1, obs_dim).
+        designs: Array
+            Design paths, shape (N, T, design_dim).
+        contrast_parameters: Array
+            Shared prior sample bank, shape (K - 1, P); each generating parameter supplies the K-th term.
+        reference_parameter: Array
+            Centering parameter of the quadratic statistics, shape (P,).
+        trajectory_batch_size: int
+            Trajectories per evaluation batch.
+
+    Returns:
+        Array
+            Pointwise sPCE values, shape (N,).
     """
     true_parameters = jnp.asarray(true_parameters)
     contrast_parameters = jnp.asarray(contrast_parameters)
@@ -191,7 +222,26 @@ def terminal_belief(
     alpha: float,
     objective: Objective = "sibson",
 ) -> KalmanBelief:
-    """Reconstruct the terminal Gaussian report for the selected objective."""
+    """Reconstruct the terminal Gaussian report for the selected objective.
+
+    Args:
+        prior: GaussianPrior
+            Gaussian prior.
+        likelihood: GaussianLikelihood
+            Linear-Gaussian observation model.
+        observations: Array
+            Observation paths, shape (N, T + 1, obs_dim).
+        designs: Array
+            Design paths, shape (N, T, design_dim).
+        alpha: float
+            Positive robustness parameter of the report.
+        objective: Objective
+            Objective whose tilted belief is tracked.
+
+    Returns:
+        KalmanBelief
+            Alpha-tilted terminal beliefs with a leading batch axis N.
+    """
     if not math.isfinite(alpha) or alpha <= 0.0:
         raise ValueError("alpha must be positive")
     observations = jnp.asarray(observations)
@@ -251,7 +301,18 @@ def terminal_belief(
 
 
 def gaussian_log_probability(values: Array, belief: KalmanBelief) -> Array:
-    """Evaluate each batched Gaussian belief at its associated value."""
+    """Evaluate each batched Gaussian belief at its associated value.
+
+    Args:
+        values: Array
+            Evaluation points, with the shape of ``belief.mean``.
+        belief: KalmanBelief
+            Batched Gaussian beliefs.
+
+    Returns:
+        Array
+            Log-densities, shape ``values.shape[:-1]``.
+    """
     values = jnp.asarray(values)
     if values.shape != belief.mean.shape:
         raise ValueError("values and belief means must have the same shape")
@@ -278,12 +339,29 @@ def log_report_gains(
     alphas: Sequence[float],
     objective: Objective = "sibson",
 ) -> Array:
-    r"""Return matched log r_alpha(theta*) - log r_1(theta*) samples.
+    """Return matched alpha-tilted minus nominal terminal log-densities at the generating parameters.
 
-    Sibson tempers the likelihood; Arimoto tempers both prior and likelihood.
-    All alpha values are scored on exactly the same trajectories
-    and realized parameters, normally generated by the DGP-specific oracle
-    policy. The output has shape (len(alphas), N); higher is better.
+    All alphas are scored on the same trajectories and parameters.
+
+    Args:
+        prior: GaussianPrior
+            Gaussian prior.
+        likelihood: GaussianLikelihood
+            Linear-Gaussian observation model.
+        true_parameters: Array
+            Generating parameters, shape (N, P).
+        observations: Array
+            Observation paths, shape (N, T + 1, obs_dim).
+        designs: Array
+            Design paths, shape (N, T, design_dim).
+        alphas: Sequence[float]
+            Positive reporting robustness parameters.
+        objective: Objective
+            Sibson tempers only the likelihood; Arimoto tempers prior and likelihood.
+
+    Returns:
+        Array
+            Log gains, shape (len(alphas), N); higher is better.
     """
     validate_objective(objective)
     alphas = tuple(map(float, alphas))

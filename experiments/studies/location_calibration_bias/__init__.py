@@ -1,1 +1,1 @@
-"""Experiment studies location calibration bias utilities."""
+"""Source-location calibration-bias study."""

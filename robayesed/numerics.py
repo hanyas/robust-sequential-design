@@ -90,11 +90,10 @@ def exponential_mse(
     risk_param: float,
     mask: Array | None = None,
 ) -> Array:
-    """MSE between ``T_eta(prediction)`` and ``T_eta(target)``.
+    """Mean squared error between exponentially transformed predictions and targets.
 
-    The exponential difference uses ``expm1`` to reduce cancellation.
-    Invalid entries are removed before arithmetic, so masked NaNs cannot
-    contaminate either the loss or its gradients. No rescaling is applied.
+    Masked entries are zeroed before any arithmetic, so NaNs there cannot reach the loss or its gradients.
+    No rescaling is applied.
 
     Args:
         predictions: Array
@@ -156,10 +155,6 @@ def exponential_mean(
 
 def soft_value(Y: Array, risk_param: float) -> Array:
     """Compute ``log(mean(exp(eta * Y), axis=0)) / eta`` stably near zero.
-
-    Center in value space before multiplying by eta. For small exponent
-    spreads, expm1/log1p avoid subtracting almost equal logarithms; for large
-    spreads, logsumexp avoids underflow. Both branches use nonpositive inputs.
 
     Args:
         Y: Array

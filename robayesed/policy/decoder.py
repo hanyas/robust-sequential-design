@@ -35,8 +35,7 @@ class GaussDecoder(nnx.Module):
             output_dim: int
                 Dimensionality of the Gaussian.
             init_log_std: float
-                Initial value of ``log_std``. For state-dependent mode
-                this is used as the bias initialisation of the log-std head.
+                Initial value of the state-independent ``log_std``.
             min_log_std: float
                 Lower clamp applied to the log-std.
             max_log_std: float
@@ -85,6 +84,7 @@ class GaussDecoder(nnx.Module):
 
     @property
     def dim(self) -> int:
+        """Dimensionality of the Gaussian."""
         return self.output_dim
 
 
@@ -164,4 +164,5 @@ class MultiHeadGaussDecoder(GaussDecoder):
 
     @property
     def dim(self) -> int:
+        """Dimensionality of the Gaussian."""
         return self.output_dim

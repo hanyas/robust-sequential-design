@@ -85,6 +85,7 @@ def parse_args(argv=None):
 
 
 def main():
+    """Train RSAC on the HTD BA-MDP, printing periodic SMC evaluations and training metrics."""
     args = parse_args()
     entropy_schedule = None
     if args.entropy_schedule != "constant":

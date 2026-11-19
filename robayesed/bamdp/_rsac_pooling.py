@@ -191,7 +191,7 @@ def execute_policy(
     num_sim_envs: int,
     stochastic: bool = True,
 ) -> dict:
-    """Eval-only rollout in the dict layout shared by both variants.
+    """Eval-only rollout returned as a dict of arrays.
 
     Args:
         rng_key: Array

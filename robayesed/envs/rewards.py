@@ -1,4 +1,4 @@
-"""Reward closures for MDP and BAMDP environments."""
+"""Information-gain reward closures for BAMDP environments."""
 
 from __future__ import annotations
 
@@ -25,21 +25,18 @@ def expected_info_gain_increment(
     belief: SMCBelief,
     log_likelihoods: Array,
 ) -> Array:
-    r"""Particle estimate of the risk-neutral information-gain increment.
+    """Particle estimate of the risk-neutral information-gain increment.
 
     Args:
         belief: SMCBelief
             Current ordinary Bayesian belief, before incorporating the new
             observation.
         log_likelihoods: Array
-            Per-particle log-likelihoods
-            $\log f(x_{t+1} \mid x_t, \xi_t, \theta^{(i)})$.
+            Per-particle log-likelihoods of the new observation, shape (M,).
 
     Returns:
         Array
             Posterior expectation of the log likelihood-to-predictive ratio.
-            Its expectation over the posterior predictive is the conditional
-            Shannon information gain.
     """
     log_E_nom_f = jax.nn.logsumexp(belief.log_weights + log_likelihoods)
     log_posterior_weights = belief.log_weights + log_likelihoods - log_E_nom_f
@@ -59,26 +56,23 @@ def robust_info_gain_increment(
     *,
     objective: Objective = "sibson",
 ) -> tuple[Array, Array]:
-    r"""Compute the one-step robust information increment and log-potential.
+    """Compute the one-step robust information increment and log-potential.
 
     Args:
         alpha: float
-            Robustness parameter in (0, 1]. At one, uses the conditional KL
-            gain, whose expected sum is Shannon information gain. After a
-            nonempty history this is not the pathwise limit of the Renyi gain.
+            Robustness parameter in (0, 1]. At one, uses the risk-neutral KL
+            increment, which is not the pathwise limit of the Renyi increment.
         belief: SMCBelief
             Current alpha-tilted SMC belief, before incorporating
             the new log-likelihoods.
         log_likelihoods: Array
-            Per-particle log-likelihoods
-            $\log f(x_{t+1} \mid x_t, \xi_t, \theta^{(i)})$.
-
+            Per-particle log-likelihoods of the new observation, shape (M,).
         objective: Objective
             Must match the tilted belief initialization and dynamics.
 
     Returns:
         tuple[Array, Array]
-            Log increment $g_t^\alpha$ and log potential $\log \Psi_t$.
+            Log increment and log potential; the potential is zero at ``alpha = 1``.
     """
 
     def risk_neutral(_):
@@ -101,19 +95,18 @@ def robust_info_gain_increment(
 
 
 def robust_info_gain_reward(likelihood: Likelihood, *, objective: Objective = "sibson") -> BAMDPReward[SMCBelief]:
-    r"""Robust one-step information-gain increment $g_t^\alpha$.
+    """Build the particle robust one-step information-gain reward.
 
     Args:
         likelihood: Likelihood
             Observation likelihood evaluated per belief particle.
-
         objective: Objective
             Must match the tilted belief initialization and dynamics.
 
     Returns:
         BAMDPReward
-            ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t^alpha``
-            batched over the leading axis.
+            ``reward_fn(alpha, next_obs, belief, obs, design)`` returning the
+            robust log increment, batched over the leading axis.
     """
 
     validate_objective(objective)
@@ -155,7 +148,7 @@ def kalman_robust_info_gain_increment(
     *,
     objective: Objective = "sibson",
 ) -> Array:
-    r"""Closed-form robust one-step info-gain increment $g_t^\alpha$ for the linear-Gaussian case.
+    """Closed-form robust one-step info-gain increment for the linear-Gaussian case.
 
     Args:
         alpha: float
@@ -168,18 +161,17 @@ def kalman_robust_info_gain_increment(
         belief: KalmanBelief
             Alpha-tilted Gaussian posterior.
         next_observation: Array
-            New observation $x_{t+1}$.
+            New observation.
         observation: Array
-            Previous observation $x_t$.
+            Previous observation.
         design: Array
-            Design $\xi_t$ applied at the current step.
-
+            Design applied at the current step.
         objective: Objective
             Must match the tilted belief initialization and dynamics.
 
     Returns:
         Array
-            Scalar robust info-gain increment $g_t^\alpha$.
+            Scalar robust info-gain increment.
     """
 
     def risk_neutral(_):
@@ -228,7 +220,7 @@ def kalman_robust_info_gain_reward(
     *,
     objective: Objective = "sibson",
 ) -> BAMDPReward[KalmanBelief]:
-    r"""Robust closed-form one-step info-gain increment $g_t^\alpha$ for the linear-Gaussian case.
+    """Build the closed-form robust one-step info-gain reward for the linear-Gaussian case.
 
     Args:
         likelihood: GaussianLikelihood
@@ -236,14 +228,13 @@ def kalman_robust_info_gain_reward(
             ``statistics(observation, design) -> (H, h, R)``.
         prior: Prior
             Gaussian prior with ``mean`` and ``cov`` attributes.
-
         objective: Objective
             Must match the tilted belief initialization and dynamics.
 
     Returns:
         BAMDPReward
-            ``reward_fn(alpha, next_obs, belief, obs, design) -> g_t^alpha``
-            batched over the leading axis.
+            ``reward_fn(alpha, next_obs, belief, obs, design)`` returning the
+            robust increment, batched over the leading axis.
     """
 
     validate_objective(objective)
@@ -285,7 +276,7 @@ def kalman_expected_info_gain_increment(
     observation: Array,
     design: Array,
 ) -> Array:
-    r"""Conditional Shannon information gain for a Gaussian belief.
+    """Conditional Shannon information gain for a Gaussian belief.
 
     Args:
         likelihood: GaussianLikelihood
@@ -294,14 +285,13 @@ def kalman_expected_info_gain_increment(
         belief: KalmanBelief
             Current Gaussian posterior over the model parameters.
         observation: Array
-            Current observation $x_t$.
+            Current observation.
         design: Array
-            Design $\xi_t$ applied at the current step.
+            Design applied at the current step.
 
     Returns:
         Array
-            Scalar conditional mutual information, equal to the reduction in
-            Gaussian log-determinant uncertainty after the next observation.
+            Scalar mutual information between the next observation and the parameters.
     """
     H, _, R = likelihood.statistics(observation, design)
     predictive_covariance = R + H @ belief.cov @ H.T
@@ -318,10 +308,8 @@ def kalman_expected_info_gain_reward(likelihood: GaussianLikelihood) -> BAMDPRew
 
     Returns:
         BAMDPReward
-            Batched conditional Shannon information-gain reward. ``alpha`` and
-            ``next_observation`` are accepted for BAMDP compatibility but are
-            unused because the reward is determined by the current belief and
-            design.
+            Batched conditional Shannon information-gain reward; ``alpha`` and
+            ``next_observation`` are accepted for compatibility but unused.
     """
 
     @partial(jax.vmap, in_axes=(0, 0, 0))

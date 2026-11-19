@@ -1,21 +1,4 @@
-"""Build the paper's oracle-regret tables from the completed campaign reports.
-
-Each table reports, for the nominal policy (alpha = 1) and the Sibson and Arimoto
-policies at alpha in {0.8, 0.6, 0.4, 0.2}, the regret relative to the oracle in
-mean sPCE and in lower-tail CVaR-10% of trajectory-level sPCE contributions, with
-95% crossed-bootstrap intervals over training seeds and evaluation banks.
-
-Inputs are the checksum-verified reports under ``experiments/artifacts``:
-``report.py`` summaries (cell means per training seed and evaluation bank) for
-the sPCE column and ``cvar_report.py`` summaries/bootstrap draws for the CVaR
-column. Outputs are ``localization.tex``, ``ces.tex`` and ``table_statistics.json``.
-
-Usage (from the repository root):
-    python -m experiments.paper.tables [--output-dir DIR] [--paper-tables DIR]
-
-``--paper-tables`` compares every displayed number with existing LaTeX tables
-(e.g. the paper's ``tables/`` directory) and lists the cells that differ.
-"""
+"""Build the paper's oracle-regret tables from the completed campaign reports."""
 
 from __future__ import annotations
 
@@ -44,11 +27,26 @@ LOCATION_REPLICATION = ARTIFACT_ROOT / "paper_results" / "location_replication_c
 
 
 def policy_id(alpha: float) -> str:
+    """Policy identifier of an alpha.
+
+    Args:
+        alpha: float
+            Robustness parameter; 1 denotes the nominal policy.
+
+    Returns:
+        str
+            ``nominal``, or ``robust_`` followed by alpha with ``p`` as the decimal point.
+    """
     return "nominal" if alpha == 1.0 else "robust_" + f"{alpha:g}".replace(".", "p")
 
 
 def spce_sources() -> list[tuple[Path, str, str]]:
-    """Report summaries (path, benchmark, objective) that hold the paper's sPCE cells."""
+    """Report summaries (path, benchmark, objective) that hold the paper's sPCE cells.
+
+    Returns:
+        list[tuple[Path, str, str]]
+            Summary path, benchmark and objective of each source.
+    """
     seeds = "_".join(map(str, SEEDS))
     sources = []
     for objective in OBJECTIVES:
@@ -67,7 +65,13 @@ def spce_sources() -> list[tuple[Path, str, str]]:
 
 
 def collect_spce_cells() -> tuple[dict, list[dict]]:
-    """Cell means keyed by (benchmark, objective, policy, training seed, bank)."""
+    """Collect checksum-verified sPCE cell means from the report summaries.
+
+    Returns:
+        tuple[dict, list[dict]]
+            Cell means keyed by (benchmark, objective, policy, training seed, bank), and the path and
+            hash of each source.
+    """
     values, provenance = {}, []
 
     def add(benchmark, objective, cells):
@@ -100,11 +104,30 @@ def collect_spce_cells() -> tuple[dict, list[dict]]:
 
 
 def interval(draws: np.ndarray) -> list[float]:
+    """Central 95% percentile interval.
+
+    Args:
+        draws: np.ndarray
+            Bootstrap draws.
+
+    Returns:
+        list[float]
+            The 2.5% and 97.5% quantiles.
+    """
     return np.quantile(draws, [0.025, 0.975]).tolist()
 
 
 def spce_regret(values: dict) -> dict:
-    """Mean-sPCE regret (oracle minus policy) and its crossed-bootstrap interval."""
+    """Mean-sPCE regret (oracle minus policy) and its crossed-bootstrap interval.
+
+    Args:
+        values: dict
+            Cell means from ``collect_spce_cells``.
+
+    Returns:
+        dict
+            ``(regret, interval)`` keyed by (benchmark, objective, alpha).
+    """
 
     def matrix(benchmark, objective, policy):
         return np.asarray([[values[benchmark, objective, policy, s, b] for b in BANKS] for s in SEEDS])
@@ -125,7 +148,16 @@ def spce_regret(values: dict) -> dict:
 
 
 def cvar_regret(provenance: list[dict]) -> dict:
-    """CVaR-10% regret (oracle minus policy) and its interval from the retained paired draws."""
+    """CVaR-10% regret (oracle minus policy) and its interval from the saved paired draws.
+
+    Args:
+        provenance: list[dict]
+            Source records, extended in place with the CVaR report files.
+
+    Returns:
+        dict
+            ``(regret, interval)`` keyed by (benchmark, objective, alpha).
+    """
     result = {}
     for benchmark, root in (("location", LOCATION), ("ces", CES)):
         baselines = None
@@ -219,10 +251,38 @@ FILES = {"location": "localization.tex", "ces": "ces.tex"}
 
 
 def cell(macro: str, value: float, bounds: list[float]) -> str:
+    """Format one table entry as a LaTeX macro call.
+
+    Args:
+        macro: str
+            Macro name, ``spceci`` or ``cvarci``.
+        value: float
+            Point estimate.
+        bounds: list[float]
+            Interval bounds.
+
+    Returns:
+        str
+            Macro call with two-decimal arguments.
+    """
     return "\\" + macro + "{" + "}{".join(f"{x:.2f}" for x in (value, *bounds)) + "}"
 
 
 def render(benchmark: str, spce: dict, cvar: dict) -> str:
+    """Render one benchmark's LaTeX table.
+
+    Args:
+        benchmark: str
+            ``location`` or ``ces``.
+        spce: dict
+            Mean-sPCE regrets from ``spce_regret``.
+        cvar: dict
+            CVaR regrets from ``cvar_regret``.
+
+    Returns:
+        str
+            The complete table environment.
+    """
     rows = []
     for alpha in (1.0, *ALPHAS):
         entries = [f"${alpha:.1f}$"]
@@ -247,7 +307,16 @@ def render(benchmark: str, spce: dict, cvar: dict) -> str:
 
 
 def displayed_cells(text: str) -> dict[tuple[str, int, str], tuple[str, ...]]:
-    """Displayed numbers of each uncommented table row, keyed by (alpha, column, macro)."""
+    """Parse the displayed numbers of each uncommented table row.
+
+    Args:
+        text: str
+            LaTeX table source.
+
+    Returns:
+        dict[tuple[str, int, str], tuple[str, ...]]
+            Displayed numbers keyed by (alpha, column, macro).
+    """
     cells = {}
     for line in text.splitlines():
         line = line.strip()
@@ -261,6 +330,18 @@ def displayed_cells(text: str) -> dict[tuple[str, int, str], tuple[str, ...]]:
 
 
 def compare(generated: str, published: str) -> list[str]:
+    """List the displayed cells that differ between two tables.
+
+    Args:
+        generated: str
+            Generated LaTeX table.
+        published: str
+            Existing LaTeX table.
+
+    Returns:
+        list[str]
+            One line per differing cell, or a single line when the cell sets differ.
+    """
     ours, theirs = displayed_cells(generated), displayed_cells(published)
     if ours.keys() != theirs.keys():
         return [f"cell sets differ: {sorted(ours.keys() ^ theirs.keys())}"]
@@ -268,6 +349,7 @@ def compare(generated: str, published: str) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> dict:
+    """Write the LaTeX tables and their statistics, optionally comparing them with existing tables."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--output-dir", type=Path, default=ARTIFACT_ROOT / "paper" / "tables")
     parser.add_argument("--paper-tables", type=Path, help="directory with localization.tex and ces.tex to compare")

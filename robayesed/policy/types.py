@@ -10,19 +10,25 @@ from jax import Array
 
 @runtime_checkable
 class PoolingPolicy(Protocol):
-    r"""Permutation-invariant deep-set design policy"""
+    """Permutation-invariant deep-set design policy."""
 
     @property
-    def dim(self) -> int: ...
+    def dim(self) -> int:
+        """Design dimensionality."""
+        ...
 
-    def reset(self, batch_size: int) -> None: ...
+    def reset(self, batch_size: int) -> None:
+        """Return the initial per-sequence policy state (``None`` for pooled policies)."""
+        ...
 
     def encode(
         self,
         observations: Array,
         designs: Array,
         mask: Array,
-    ) -> Array: ...
+    ) -> Array:
+        """Encode the cached history into the decoder input."""
+        ...
 
     def sample(
         self,
@@ -30,7 +36,9 @@ class PoolingPolicy(Protocol):
         observations: Array,
         designs: Array,
         mask: Array,
-    ) -> tuple[None, Array, Array]: ...
+    ) -> tuple[None, Array, Array]:
+        """Sample a design; returns ``(None, sampled_design, mean_design)``."""
+        ...
 
     def log_prob(
         self,
@@ -38,7 +46,9 @@ class PoolingPolicy(Protocol):
         observations: Array,
         designs: Array,
         mask: Array,
-    ) -> Array: ...
+    ) -> Array:
+        """Log-probability of ``next_design`` given the cached history."""
+        ...
 
     def sample_and_log_prob(
         self,
@@ -46,13 +56,19 @@ class PoolingPolicy(Protocol):
         observations: Array,
         designs: Array,
         mask: Array,
-    ) -> tuple[None, Array, Array, Array]: ...
+    ) -> tuple[None, Array, Array, Array]:
+        """Sample a design; returns ``(None, sampled_design, log_prob, mean_design)``."""
+        ...
 
     def mean(
         self,
         observations: Array,
         designs: Array,
         mask: Array,
-    ) -> tuple[None, Array]: ...
+    ) -> tuple[None, Array]:
+        """Deterministic mean design; returns ``(None, mean_design)``."""
+        ...
 
-    def entropy(self) -> Array: ...
+    def entropy(self) -> Array:
+        """Entropy of the base Gaussian at a zero decoder input."""
+        ...

@@ -14,7 +14,16 @@ from experiments.shared.artifacts import fingerprint
 
 
 def load_plan(path: Path) -> dict:
-    """Validate task integrity and configuration hashes before executing anything."""
+    """Validate task integrity and configuration hashes before executing anything.
+
+    Args:
+        path: Path
+            Launch manifest written by ``experiments.plan``.
+
+    Returns:
+        dict
+            The validated manifest.
+    """
     plan = json.loads(path.read_text())
     if plan.get("schema_version") != 1 or plan.get("study") not in STUDIES:
         raise ValueError("unsupported study manifest")

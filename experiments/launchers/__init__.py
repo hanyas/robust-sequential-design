@@ -1,1 +1,1 @@
-"""Experiment launchers utilities."""
+"""Experiment launcher utilities."""

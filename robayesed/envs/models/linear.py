@@ -24,6 +24,11 @@ _DESIGN_SCALE = 1.0
 
 
 class LinearLikelihood(NamedTuple):
+    """Euler-discretised pendulum whose acceleration is linear in the parameters.
+
+    Observations are ``(q, dq)`` and the acceleration is ``[-sin(q), -dq, u] @ theta``.
+    """
+
     obs_dim: int = 2
     param_dim: int = 3
     design_dim: int = 1
@@ -32,31 +37,62 @@ class LinearLikelihood(NamedTuple):
     jitter_scale: float = 1e-4
 
     def _bijector(self):
+        """Affine map from normalised designs to the control input ``u``."""
         return Block(ScalarAffine(shift=_DESIGN_SHIFT, scale=_DESIGN_SCALE), ndims=1)
 
     def _feature(self, obs: Array, design: Array) -> Array:
+        """Regression features ``[-sin(q), -dq, u]`` multiplying the parameters."""
         q, dq = obs
         u = self._bijector().forward(design)
         return jnp.hstack([jnp.array([-jnp.sin(q), -dq]), u])
 
     def _drift(self, theta: Array, obs: Array, design: Array) -> Array:
+        """Euler increment of the state."""
         _, dq = obs
         acceleration = self._feature(obs, design) @ theta
         return self.step_size * jnp.array([dq, acceleration])
 
     def _noise_std(self) -> Array:
+        """Per-dimension noise standard deviation, including the jitter offset."""
         base = jnp.array([0.0, self.noise_scale])
         return jnp.sqrt(self.step_size) * base + self.jitter_scale
 
     def _dist(self, theta: Array, obs: Array, design: Array) -> MultivariateNormalDiag:
+        """Gaussian distribution of the next observation."""
         loc = obs + self._drift(theta, obs, design)
         return MultivariateNormalDiag(loc=loc, scale_diag=self._noise_std())
 
     def init(self, rng_key: Array) -> Array:
+        """Return the initial observation.
+
+        Args:
+            rng_key: Array
+                Unused random key.
+
+        Returns:
+            Array
+                Zero observation, shape (2,).
+        """
         return jnp.zeros(2)
 
     @partial(jnp.vectorize, signature="(k),(p),(o),(d)->(o)", excluded={0})
     def sample(self, rng_key: Array, theta: Array, observations: Array, design: Array) -> Array:
+        """Sample the next observation, broadcasting over leading axes.
+
+        Args:
+            rng_key: Array
+                Random key, broadcast against the other inputs.
+            theta: Array
+                Parameters, shape (..., param_dim).
+            observations: Array
+                Current observation, shape (..., obs_dim).
+            design: Array
+                Normalised design, shape (..., design_dim).
+
+        Returns:
+            Array
+                Next observation, shape (..., obs_dim).
+        """
         return self._dist(theta, observations, design).sample(seed=rng_key)
 
     @partial(jnp.vectorize, signature="(o),(p),(o),(d)->()", excluded={0})
@@ -67,9 +103,37 @@ class LinearLikelihood(NamedTuple):
         observations: Array,
         design: Array,
     ) -> Array:
+        """Log density of the next observation, broadcasting over leading axes.
+
+        Args:
+            next_observations: Array
+                Next observation, shape (..., obs_dim).
+            theta: Array
+                Parameters, shape (..., param_dim).
+            observations: Array
+                Current observation, shape (..., obs_dim).
+            design: Array
+                Normalised design, shape (..., design_dim).
+
+        Returns:
+            Array
+                Log density, shape (...).
+        """
         return self._dist(theta, observations, design).log_prob(next_observations)
 
     def statistics(self, observation: Array, design: Array) -> tuple[Array, Array, Array]:
+        """Linear-Gaussian form of the transition.
+
+        Args:
+            observation: Array
+                Current observation, shape (obs_dim,).
+            design: Array
+                Normalised design, shape (design_dim,).
+
+        Returns:
+            tuple[Array, Array, Array]
+                ``(H, h, R)`` with next-observation mean ``H @ theta + h`` and noise covariance ``R``.
+        """
         _, dq = observation
         feat = self._feature(observation, design)
         H = self.step_size * jnp.stack([jnp.zeros_like(feat), feat])
@@ -88,6 +152,7 @@ PriorStdLike = ArrayLike | Sequence[float]
 
 
 def _create_prior(prior_std: PriorStdLike, prior_mean: Array | None = None) -> GaussianPrior:
+    """Build the diagonal Gaussian parameter prior, validating shapes and positivity."""
     mean = _DEFAULT_PRIOR_MEAN if prior_mean is None else jnp.asarray(prior_mean)
     if mean.shape != _DEFAULT_PRIOR_MEAN.shape:
         raise ValueError(f"prior_mean must have shape {_DEFAULT_PRIOR_MEAN.shape}")
@@ -113,9 +178,8 @@ def create_linear_ssm(
     """Linear state-space model with the default Gaussian prior.
 
     Args:
-        prior_std: ArrayLike
-            Positive shared marginal standard deviation, or three positive
-            marginal standard deviations, of the Gaussian parameter prior.
+        prior_std: PriorStdLike
+            Positive prior standard deviation, shared or one per parameter.
         prior_mean: Array | None
             Mean of the Gaussian parameter prior. ``None`` uses the default
             ``(14.7, 0, 3)``.
@@ -149,14 +213,14 @@ def create_linear_bamdp(
             Inner belief particles ``M``.
         ess_threshold: float
             ESS fraction triggering the inner resample-move step.
-        resample_fn: Callable
+        resample_fn: Callable[[Array, Array], Array]
             Resampling function for the belief particles.
-        prior_std: ArrayLike
-            Positive shared marginal standard deviation, or three positive
-            marginal standard deviations, of the Gaussian parameter prior.
+        prior_std: PriorStdLike
+            Positive prior standard deviation, shared or one per parameter.
         prior_mean: Array | None
             Mean of the Gaussian parameter prior. ``None`` uses the default
             ``(14.7, 0, 3)``.
+
     Returns:
         BAMDP
             Belief dynamics and robust info-gain reward bundled
@@ -180,9 +244,8 @@ def create_linear_kalman_bamdp(
     """Linear BA-MDP with closed-form Kalman beliefs and rewards.
 
     Args:
-        prior_std: ArrayLike
-            Positive shared marginal standard deviation, or three positive
-            marginal standard deviations, of the Gaussian parameter prior.
+        prior_std: PriorStdLike
+            Positive prior standard deviation, shared or one per parameter.
         prior_mean: Array | None
             Mean of the Gaussian parameter prior. ``None`` uses the default
             ``(14.7, 0, 3)``.

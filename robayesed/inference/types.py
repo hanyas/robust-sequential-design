@@ -32,7 +32,9 @@ class Kernel(Protocol):
         time_index: int,
         *,
         objective: Objective = "sibson",
-    ) -> tuple[SMCBelief, Array]: ...
+    ) -> tuple[SMCBelief, Array]:
+        """Move the particles under the alpha-tilted target and return the mean acceptance rate."""
+        ...
 
 
 @runtime_checkable
@@ -40,4 +42,6 @@ class TrainableKernel(Kernel, Protocol):
     """A move kernel with trainable parameters fitted from filter output."""
 
     @property
-    def module(self) -> Any: ...
+    def module(self) -> Any:
+        """Live trainable module behind the kernel."""
+        ...

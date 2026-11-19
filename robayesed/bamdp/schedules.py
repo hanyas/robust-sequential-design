@@ -19,17 +19,13 @@ def exponential_entropy_schedule(
 ) -> EntropySchedule:
     """Decrease continuously, reaching a reference value after ``decay_epochs``.
 
-    ``final_value`` is a reference value, not a floor: the same exponential
-    decay continues beyond that epoch. There is no initial hold or clipping.
-    Defaults give 0.1 at epoch 0, 0.01 at 2500, and 0.001 at 5000.
-    This schedules the entropy multiplier, not the policy's measured entropy.
+    ``final_value`` is a reference, not a floor: the decay continues past ``decay_epochs``.
 
     Args:
         init_value: float
             Finite positive entropy multiplier at learning epoch zero.
         final_value: float
-            Finite positive multiplier at ``decay_epochs``. Must be smaller
-            than ``init_value``; decay continues beyond this value.
+            Finite positive multiplier at ``decay_epochs``, smaller than ``init_value``.
         decay_epochs: int
             Positive number of learning epochs to reach ``final_value``,
             excluding replay warm-up.
@@ -63,9 +59,7 @@ def cosine_entropy_schedule(
 ) -> EntropySchedule:
     """Hold the initial multiplier, decay smoothly, then hold the final value.
 
-    Epochs are zero-based learning epochs, excluding replay warm-up. The
-    decay starts at ``hold_epochs`` and ends at ``hold_epochs + decay_epochs``.
-    This schedules the regularization coefficient, not the policy's entropy.
+    Epochs are zero-based learning epochs, excluding replay warm-up.
 
     Args:
         init_value: float

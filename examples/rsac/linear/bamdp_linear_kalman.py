@@ -1,4 +1,4 @@
-"""Risk-sensitive soft actor-critic with a permutation-invariant deep-set encoder on the linear BA-MDP with closed-form Kalman belief updates."""
+"""Risk-sensitive soft actor-critic with a deep-set encoder on the linear BA-MDP with closed-form Kalman beliefs."""
 
 import argparse
 
@@ -25,6 +25,7 @@ from robayesed.utils import format_metrics
 
 
 def main():
+    """Train RSAC on the Kalman-belief linear BA-MDP, evaluating periodically with an SMC-belief clone."""
     p = argparse.ArgumentParser()
     p.add_argument("--seed", type=int, default=42)
 
