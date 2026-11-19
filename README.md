@@ -23,14 +23,15 @@ pip install -e ".[test]" && pytest # tests
 Train a robust design policy (alpha = 0.6) on the two-source location-finding problem:
 
 ```bash
-python examples/rsac/location/bamdp_location_pooling.py \
+python examples/rsac/bamdp_location_pooling.py \
     --alpha 0.6 --num-time-steps 10 --proposal-type custom-rwmh --num-learning-epochs 1000
 ```
 
 Training metrics and the final policy are written to a timestamped folder under
 `runs/`. `examples/rsac/` contains the same actor-critic on the CES preference,
 linear (with particle or Kalman beliefs), cartpole and hyperbolic temporal
-discounting models; `examples/mcmc/` demonstrates the particle belief updates.
+discounting models; `examples/mcmc/` demonstrates the particle belief updates and
+`examples/proposal/` pretrains learned MCMC proposals for the cartpole model.
 
 ## Experiments
 
