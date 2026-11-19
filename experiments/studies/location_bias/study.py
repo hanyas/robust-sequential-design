@@ -19,7 +19,7 @@ from experiments.shared.artifacts import ARTIFACT_ROOT
 from experiments.shared.artifacts import verify_checksums
 from experiments.shared.networks import build_policy as pooling_policy
 from experiments.shared.networks import policy_settings
-from experiments.studies.location_calibration_bias.likelihoods import (
+from experiments.studies.location_bias.likelihoods import (
     create_location_likelihood,
 )
 from robayesed.envs.factories import create_smc_bamdp
@@ -30,7 +30,7 @@ from robayesed.proposal.custom import make_cov_proposal
 from robayesed.utils import load_module_state
 
 DEFAULT_CONFIG = Path(__file__).with_name("config.toml")
-CAMPAIGN_ROOT = ARTIFACT_ROOT / "location_calibration_bias" / "campaigns"
+CAMPAIGN_ROOT = ARTIFACT_ROOT / "location_bias" / "campaigns"
 
 
 def entropy_settings(config: dict) -> dict:
@@ -273,7 +273,7 @@ def monitoring_settings(config: dict) -> tuple[dict, dict]:
         "use_wandb": False,
         "wandb_entity": "robust-sequential-design",
         "wandb_project": "design-bamdp",
-        "wandb_group": "location-calibration-rsac",
+        "wandb_group": "location-bias-rsac",
         "wandb_mode": "online",
     }
     for name, settings in (("callback", callback), ("logging", logging)):
@@ -467,7 +467,7 @@ def planned_tasks(*, config_path: Path | None, campaign: Path, kind: str):
     seeds = config["experiment"].get("seeds", [config["experiment"]["seed"]])
     return tuple(
         training_task(
-            study="location_calibration_bias",
+            study="location_bias",
             config=path,
             campaign=campaign,
             seed=seed,

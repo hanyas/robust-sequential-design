@@ -11,7 +11,7 @@ import numpy as np
 
 from experiments.shared.artifacts import file_hash, mark_complete, write_json
 from experiments.shared.statistics import crossed_bootstrap_lower_tail, crossed_bootstrap_means
-from experiments.studies.location_calibration_bias.report import collect_evaluations
+from experiments.studies.location_bias.report import collect_evaluations
 
 SEEDS = [101,103,107,109,113,127,131,137,139,149]
 BANKS = [10007,10009,10037,10039,10061,10067,10069,10079,10091,10093]
@@ -138,7 +138,7 @@ def analyze(campaigns, output, *, objective="sibson", mean_reference=None, draws
     source=output/"analysis_source"
     source.mkdir()
     import experiments.shared.statistics as statistics
-    import experiments.studies.location_calibration_bias.report as original_report
+    import experiments.studies.location_bias.report as original_report
     sources=[Path(__file__),Path(statistics.__file__),Path(original_report.__file__)]
     for path in sources:
         (source/path.name).write_bytes(path.read_bytes())
@@ -194,7 +194,7 @@ def analyze(campaigns, output, *, objective="sibson", mean_reference=None, draws
     lines += ["","The tails are selected separately for each policy. Reported differences subtract policy CVaRs; they are not the CVaR of paired trajectory differences. "
               "Negative sPCE values are retained. The oracle is a learned true-model policy, not a certified tail-optimal policy.","",
               "Reproduce from the repository root:","","```sh",
-              "python -m experiments.studies.location_calibration_bias.cvar_report \\",
+              "python -m experiments.studies.location_bias.cvar_report \\",
               f"  --objective {objective} \\",
               f"  --campaigns-root {campaigns} \\",
               f"  --output-dir /tmp/location_{objective}_cvar_reproduction"+(f" \\\n  --mean-reference {mean_reference}" if mean_reference else ""),
@@ -212,7 +212,7 @@ def main():
     root=Path(__file__).resolve().parents[3]
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--objective",choices=("sibson","arimoto"),default="sibson")
-    parser.add_argument("--campaigns-root",type=Path,default=root/"experiments/artifacts/location_calibration_bias/campaigns")
+    parser.add_argument("--campaigns-root",type=Path,default=root/"experiments/artifacts/location_bias/campaigns")
     parser.add_argument("--output-dir",type=Path,required=True)
     parser.add_argument("--mean-reference",type=Path,default=root/"experiments/artifacts/paper_results/table_statistics.json")
     parser.add_argument("--bootstrap-draws",type=int,default=8192)

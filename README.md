@@ -38,7 +38,7 @@ discounting models; `examples/mcmc/` demonstrates the particle belief updates.
 
 | Study | Result |
 |---|---|
-| `studies/location_calibration_bias` | Source localization under sensor calibration bias |
+| `studies/location_bias` | Source localization under sensor calibration bias |
 | `studies/ces_contamination` | Preference elicitation under an extreme response style |
 | `studies/robustness_mechanisms` | Contamination-sensitivity and design-selection figures |
 | `paper/tables.py` | Regret tables (sPCE and CVaR-10%) from the completed campaigns |
@@ -46,10 +46,10 @@ discounting models; `examples/mcmc/` demonstrates the particle belief updates.
 Training runs are planned into a manifest and executed locally or on Slurm:
 
 ```bash
-python -m experiments.plan --study location_calibration_bias --campaign my_campaign \
-    --output experiments/artifacts/location_calibration_bias/campaigns/my_campaign/manifest.json
+python -m experiments.plan --study location_bias --campaign my_campaign \
+    --output experiments/artifacts/location_bias/campaigns/my_campaign/manifest.json
 python -m experiments.run \
-    --manifest experiments/artifacts/location_calibration_bias/campaigns/my_campaign/manifest.json --all
+    --manifest experiments/artifacts/location_bias/campaigns/my_campaign/manifest.json --all
 ```
 
 Evaluation and reporting commands are in each study's README. The diagnostic

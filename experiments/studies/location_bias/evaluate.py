@@ -22,12 +22,12 @@ from jax import random
 
 from experiments.shared.artifacts import checkpoint_directory
 from experiments.shared.sampling import scenario_keys
-from experiments.studies.location_calibration_bias.study import DEFAULT_CONFIG
-from experiments.studies.location_calibration_bias.study import configured_policy_specs
-from experiments.studies.location_calibration_bias.study import create_model
-from experiments.studies.location_calibration_bias.study import load_policy
-from experiments.studies.location_calibration_bias.study import override_bias
-from experiments.studies.location_calibration_bias.study import read_config
+from experiments.studies.location_bias.study import DEFAULT_CONFIG
+from experiments.studies.location_bias.study import configured_policy_specs
+from experiments.studies.location_bias.study import create_model
+from experiments.studies.location_bias.study import load_policy
+from experiments.studies.location_bias.study import override_bias
+from experiments.studies.location_bias.study import read_config
 from robayesed.evaluation import estimate_pointwise_spce_from_trajectories
 from robayesed.evaluation import simulate_trajectories
 
@@ -186,11 +186,11 @@ def evaluate(
         Path
             The completed evaluation directory.
     """
-    from experiments.studies.location_calibration_bias.study import (
+    from experiments.studies.location_bias.study import (
         configured_policy_specs,
     )
-    from experiments.studies.location_calibration_bias.study import create_model
-    from experiments.studies.location_calibration_bias.study import load_policy
+    from experiments.studies.location_bias.study import create_model
+    from experiments.studies.location_bias.study import load_policy
 
     output_dir = Path(output_dir)
     if output_dir.exists():
@@ -359,11 +359,11 @@ def evaluate(
 
 def main(argv: list[str] | None = None) -> Path:
     """Evaluate the saved policies of one training seed on one evaluation bank."""
-    from experiments.studies.location_calibration_bias.study import DEFAULT_CONFIG
-    from experiments.studies.location_calibration_bias.study import (
+    from experiments.studies.location_bias.study import DEFAULT_CONFIG
+    from experiments.studies.location_bias.study import (
         configured_policy_specs,
     )
-    from experiments.studies.location_calibration_bias.study import read_config
+    from experiments.studies.location_bias.study import read_config
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)

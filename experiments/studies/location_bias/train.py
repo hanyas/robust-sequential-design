@@ -1,4 +1,4 @@
-"""Train one location-calibration policy and record its provenance."""
+"""Train one location-bias policy and record its provenance."""
 
 from __future__ import annotations
 
@@ -23,16 +23,16 @@ from experiments.shared.monitoring import objective_value
 from experiments.shared.networks import build_critics
 from experiments.shared.networks import critic_settings
 from experiments.shared.provenance import capture_source_manifest
-from experiments.studies.location_calibration_bias.study import DEFAULT_CONFIG
-from experiments.studies.location_calibration_bias.study import SOURCE_MANIFEST
-from experiments.studies.location_calibration_bias.study import PolicySpec
-from experiments.studies.location_calibration_bias.study import build_policy
-from experiments.studies.location_calibration_bias.study import configured_policy_specs
-from experiments.studies.location_calibration_bias.study import create_env
-from experiments.studies.location_calibration_bias.study import entropy_settings
-from experiments.studies.location_calibration_bias.study import monitoring_settings
-from experiments.studies.location_calibration_bias.study import override_bias
-from experiments.studies.location_calibration_bias.study import read_config
+from experiments.studies.location_bias.study import DEFAULT_CONFIG
+from experiments.studies.location_bias.study import SOURCE_MANIFEST
+from experiments.studies.location_bias.study import PolicySpec
+from experiments.studies.location_bias.study import build_policy
+from experiments.studies.location_bias.study import configured_policy_specs
+from experiments.studies.location_bias.study import create_env
+from experiments.studies.location_bias.study import entropy_settings
+from experiments.studies.location_bias.study import monitoring_settings
+from experiments.studies.location_bias.study import override_bias
+from experiments.studies.location_bias.study import read_config
 from robayesed.bamdp import actor_critic
 from robayesed.bamdp import smc_for_bamdp
 from robayesed.utils import save_module_state

@@ -12,7 +12,7 @@ from experiments.shared.artifacts import fingerprint
 from experiments.shared.artifacts import write_json
 
 STUDIES = (
-    "location_calibration_bias",
+    "location_bias",
     "ces_contamination",
 )
 

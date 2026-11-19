@@ -15,7 +15,7 @@ from experiments.shared.artifacts import verify_checksums
 from experiments.shared.artifacts import write_json
 from experiments.shared.statistics import crossed_bootstrap_means
 from experiments.shared.statistics import paired_mean_summary
-from experiments.studies.location_calibration_bias.study import model_settings
+from experiments.studies.location_bias.study import model_settings
 
 
 def _require(condition, message):

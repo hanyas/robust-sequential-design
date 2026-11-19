@@ -21,7 +21,7 @@ from experiments.studies.ces_contamination.study import model_settings
 from experiments.studies.ces_contamination.study import objectives_compatible
 from experiments.studies.ces_contamination.study import read_config
 from experiments.studies.ces_contamination.train import training_kwargs
-from experiments.studies.location_calibration_bias.study import (
+from experiments.studies.location_bias.study import (
     entropy_settings as location_entropy,
 )
 

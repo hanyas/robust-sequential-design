@@ -80,7 +80,7 @@ num_eval_history_particles = 256
 use_wandb = true
 wandb_entity = "robust-sequential-design"
 wandb_project = "design-bamdp"
-wandb_group = "location-calibration-rsac"
+wandb_group = "location-bias-rsac"
 wandb_mode = "online"
 
 [evaluation]

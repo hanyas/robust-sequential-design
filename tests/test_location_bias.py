@@ -12,18 +12,18 @@ from experiments.shared.artifacts import mark_complete
 from experiments.shared.artifacts import verify_checksums
 from experiments.shared.artifacts import write_json
 from experiments.plan import main as plan
-from experiments.studies.location_calibration_bias import evaluate
-from experiments.studies.location_calibration_bias import report
-from experiments.studies.location_calibration_bias.study import DEFAULT_CONFIG
-from experiments.studies.location_calibration_bias.study import configured_policy_specs
-from experiments.studies.location_calibration_bias.study import create_model
-from experiments.studies.location_calibration_bias.study import entropy_settings
-from experiments.studies.location_calibration_bias.study import load_policy
-from experiments.studies.location_calibration_bias.study import model_settings
-from experiments.studies.location_calibration_bias.study import override_bias
-from experiments.studies.location_calibration_bias.study import objectives_compatible
-from experiments.studies.location_calibration_bias.study import read_config
-from experiments.studies.location_calibration_bias.train import training_kwargs
+from experiments.studies.location_bias import evaluate
+from experiments.studies.location_bias import report
+from experiments.studies.location_bias.study import DEFAULT_CONFIG
+from experiments.studies.location_bias.study import configured_policy_specs
+from experiments.studies.location_bias.study import create_model
+from experiments.studies.location_bias.study import entropy_settings
+from experiments.studies.location_bias.study import load_policy
+from experiments.studies.location_bias.study import model_settings
+from experiments.studies.location_bias.study import override_bias
+from experiments.studies.location_bias.study import objectives_compatible
+from experiments.studies.location_bias.study import read_config
+from experiments.studies.location_bias.train import training_kwargs
 
 
 def recipe():
@@ -46,10 +46,10 @@ def test_training_uses_the_learned_entropy_recipe():
 
 
 def test_planner_uses_new_campaign_directory(capsys):
-    result = plan(["--study", "location_calibration_bias", "--campaign", "test_plan_only"])
+    result = plan(["--study", "location_bias", "--campaign", "test_plan_only"])
     # Ten training seeds, each with the nominal, four robust and the oracle policy.
     assert len(result["tasks"]) == 10 * 6
-    assert all("/location_calibration_bias/campaigns/test_plan_only/" in task["output_dir"] for task in result["tasks"])
+    assert all("/location_bias/campaigns/test_plan_only/" in task["output_dir"] for task in result["tasks"])
 
 
 @pytest.mark.parametrize(

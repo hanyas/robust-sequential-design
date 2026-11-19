@@ -5,7 +5,7 @@ Run commands from the repository root in the project's Python environment
 
 | Study | Paper result |
 |---|---|
-| [`studies/location_calibration_bias`](studies/location_calibration_bias/README.md) | Source localization under sensor calibration bias (Table `tab:localization-spce-cvar`) |
+| [`studies/location_bias`](studies/location_bias/README.md) | Source localization under sensor calibration bias (Table `tab:localization-spce-cvar`) |
 | [`studies/ces_contamination`](studies/ces_contamination/README.md) | Preference elicitation under extreme response style (Table `tab:ces-spce-cvar`) |
 | [`studies/robustness_mechanisms`](studies/robustness_mechanisms/README.md) | Contamination-sensitivity and design-selection figures |
 | [`paper/tables.py`](paper/tables.py) | Builds both result tables from the completed campaign reports |
@@ -32,21 +32,21 @@ configuration checksum and command arguments for every task. Planning does not
 start training.
 
 ```bash
-python -m experiments.plan --study location_calibration_bias --campaign my_campaign \
-  --output experiments/artifacts/location_calibration_bias/campaigns/my_campaign/manifest.json
+python -m experiments.plan --study location_bias --campaign my_campaign \
+  --output experiments/artifacts/location_bias/campaigns/my_campaign/manifest.json
 
 python -m experiments.run \
-  --manifest experiments/artifacts/location_calibration_bias/campaigns/my_campaign/manifest.json \
+  --manifest experiments/artifacts/location_bias/campaigns/my_campaign/manifest.json \
   --all --dry-run
 
 # Execute one task locally; use --all to run the manifest sequentially.
 python -m experiments.run \
-  --manifest experiments/artifacts/location_calibration_bias/campaigns/my_campaign/manifest.json \
+  --manifest experiments/artifacts/location_bias/campaigns/my_campaign/manifest.json \
   --task-index 0
 
 # Submit the same manifest as a Slurm array.
 bash experiments/launchers/slurm/submit.sh \
-  experiments/artifacts/location_calibration_bias/campaigns/my_campaign/manifest.json
+  experiments/artifacts/location_bias/campaigns/my_campaign/manifest.json
 ```
 
 Use `--kind policies` or `--kind oracles` to select part of a comparison and

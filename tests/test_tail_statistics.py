@@ -69,7 +69,7 @@ def test_invalid_bank_weights_are_rejected(counts):
 
 
 def test_duplicate_score_tolerance_accepts_roundoff_but_not_changed_results():
-    from experiments.studies.location_calibration_bias.report import _same_saved_scores
+    from experiments.studies.location_bias.report import _same_saved_scores
     scores=np.array([-1.,0.,4.,12.])
     assert _same_saved_scores(scores,scores+np.finfo(np.float64).eps)
     assert not _same_saved_scores(scores,scores+1e-10)
@@ -79,7 +79,7 @@ def test_duplicate_score_tolerance_accepts_roundoff_but_not_changed_results():
 @pytest.mark.parametrize("objective", ["sibson", "arimoto"])
 def test_tail_report_uses_the_selected_objective_for_every_input(objective):
     from pathlib import Path
-    from experiments.studies.location_calibration_bias.cvar_report import input_directories, label
+    from experiments.studies.location_bias.cvar_report import input_directories, label
     paths=list(input_directories(Path("/campaigns"),objective))
     assert len(paths)==300 and len(set(paths))==300
     assert all(f"/evaluations/main/{objective}/" in str(p) for p in paths)

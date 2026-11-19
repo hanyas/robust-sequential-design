@@ -20,7 +20,7 @@ BANKS = [10007, 10009, 10037, 10039, 10061, 10067, 10069, 10079, 10091, 10093]
 DRAWS, BOOTSTRAP_SEED = 8192, 90871
 ALPHAS = (0.8, 0.6, 0.4, 0.2)
 OBJECTIVES = ("sibson", "arimoto")
-LOCATION = ARTIFACT_ROOT / "location_calibration_bias" / "campaigns"
+LOCATION = ARTIFACT_ROOT / "location_bias" / "campaigns"
 CES = ARTIFACT_ROOT / "ces_contamination" / "campaigns"
 # Location cell means of the replication seeds, extracted from their checksum-verified evaluation bundles.
 LOCATION_REPLICATION = ARTIFACT_ROOT / "paper_results" / "location_replication_cells.json"
