@@ -8,77 +8,83 @@ Run commands from the repository root in the project's Python environment
 | [`studies/location_bias`](studies/location_bias/README.md) | Source localization under sensor calibration bias (Table `tab:localization-spce-cvar`) |
 | [`studies/ces_contamination`](studies/ces_contamination/README.md) | Preference elicitation under extreme response style (Table `tab:ces-spce-cvar`) |
 | [`studies/robustness_mechanisms`](studies/robustness_mechanisms/README.md) | Contamination-sensitivity and design-selection figures |
-| [`paper/tables.py`](paper/tables.py) | Builds both result tables from the completed campaign reports |
 
-## Files and responsibilities
+## Files
 
 | File | Responsibility |
 |---|---|
-| `studies/<study>/config.toml` | Assumed model, true process, training, evaluation and logging settings |
-| `studies/<study>/study.py` | Models, policy roles, task definitions and checkpoint loading |
-| `studies/<study>/train.py` | Train one policy and save its checkpoint |
-| `studies/<study>/evaluate.py` | Simulate deployment under the true process and save pointwise sPCE |
-| `studies/<study>/report.py` | Crossed training-seed/evaluation-bank statistics and oracle regret |
-| `studies/<study>/cvar_report.py` | Lower-tail (CVaR-10%) regret from saved evaluations |
-| `plan.py` | Enumerate training tasks and write a launch manifest |
-| `run.py` | Validate a manifest and execute its tasks |
-| `shared/` | Network builders, monitoring, provenance, artifact handling and statistics |
-| `launchers/slurm/` | Submit the same tasks as a Slurm array |
+| `campaign.py` | Prepare, run and submit a study campaign from a frozen source snapshot |
+| `train.py` | Train one configured policy |
+| `evaluate.py` | Deploy saved policies under the true process and save pointwise sPCE on one evaluation bank |
+| `report.py` | Mean sPCE, gain over nominal and oracle regret over training seeds and banks |
+| `cvar.py` | Lower-tail (CVaR) sPCE of the same evaluations |
+| `slurm.toml` | Cluster settings of campaigns |
+| `shared/` | Study hooks and configuration, networks, provenance, artifact handling and statistics |
+| `studies/<study>/` | `config.toml`, likelihoods and the study hooks in `study.py` |
+| `paper/` | Frozen paper campaigns, the CVaR reproduction and the result tables |
 
-## Plan and launch
+Every stage takes `--study location_bias` or `--study ces_contamination` and reads
+the study's `config.toml` unless `--config` is given.
 
-The manifest records the seed, role, alpha, scenario, output directory,
-configuration checksum and command arguments for every task. Planning does not
-start training.
+## Campaigns
 
 ```bash
-python -m experiments.plan --study location_bias --campaign my_campaign \
-  --output experiments/artifacts/location_bias/campaigns/my_campaign/manifest.json
+python -m experiments.campaign prepare --study location_bias --campaign CAMPAIGN_DIR
+python -m experiments.campaign train --campaign CAMPAIGN_DIR
+python -m experiments.campaign evaluate --campaign CAMPAIGN_DIR
+python -m experiments.campaign report --campaign CAMPAIGN_DIR
 
-python -m experiments.run \
-  --manifest experiments/artifacts/location_bias/campaigns/my_campaign/manifest.json \
-  --all --dry-run
-
-# Execute one task locally; use --all to run the manifest sequentially.
-python -m experiments.run \
-  --manifest experiments/artifacts/location_bias/campaigns/my_campaign/manifest.json \
-  --task-index 0
-
-# Submit the same manifest as a Slurm array.
-bash experiments/launchers/slurm/submit.sh \
-  experiments/artifacts/location_bias/campaigns/my_campaign/manifest.json
+# On Slurm: training workers, one evaluation task per training seed, then the report.
+python -m experiments.campaign submit --campaign CAMPAIGN_DIR --dry-run
 ```
 
-Use `--kind policies` or `--kind oracles` to select part of a comparison and
-`--config PATH` for another configuration; a changed configuration invalidates an
-existing plan. `RSED_PYTHON` selects the interpreter and `REPO_ROOT` the checkout
-for Slurm; the supplied script defaults to the `deltausers` account and `delta`
-GPU partition. The CES study also has a self-contained campaign workflow
-(`studies/ces_contamination/campaign.py`). Evaluation and reporting commands are
-in each study README.
+`prepare` copies the configuration, the cluster settings (`--slurm`) and the source
+into the campaign, lists the training runs and writes the Slurm scripts; it starts
+nothing. The alpha = 1 nominal and oracle policies are trained once and shared by
+both objectives. Every later action checks the campaign's checksums and runs its
+frozen source. Completed outputs are verified and skipped; partial outputs must be
+inspected and removed before a retry. Prepare on the machine that runs the
+campaign, since the scripts use absolute paths.
 
-## Paper tables
+```text
+CAMPAIGN_DIR/
+    campaign.json  config.toml  checksums.json  source/  slurm/  logs/
+    checkpoints/<seed>/{nominal,oracle,<objective>_alpha_<alpha>}/
+    evaluations/<objective>/seed_<seed>/bank_<bank>/
+    reports/<objective>/{mean,cvar}/
+```
+
+## Single stages
 
 ```bash
+python -m experiments.train --study location_bias --seed 101 --policy-id robust_0p6 --output-dir RUN_DIR
+python -m experiments.evaluate --study location_bias --seed 101 \
+    --checkpoint nominal=NOMINAL_DIR --checkpoint robust_0p6=RUN_DIR \
+    --evaluation-seed 10007 --split exploratory --output-dir EVALUATION_DIR
+python -m experiments.report --study location_bias --evaluation-dir EVALUATION_DIR \
+    --expected-seeds 101 --expected-banks 10007 --output-dir REPORT_DIR
+```
+
+`experiments.cvar` takes the same inputs as `experiments.report`. Evaluations of
+one bank share the generating parameters, observation noise and contrasts across
+policies; the reports pair them and refuse mismatched recipes or banks.
+
+## Paper results
+
+```bash
+python -m experiments.paper.cvar --output-dir OUT_DIR
 python -m experiments.paper.tables --paper-tables PATH_TO_PAPER/tables
 ```
 
-writes `localization.tex`, `ces.tex` and `table_statistics.json` to
-`experiments/artifacts/paper/tables/` and, with `--paper-tables`, lists any
-displayed number that differs from the given tables.
+The first recomputes the four lower-tail analyses from the frozen evaluations;
+the second writes `localization.tex`, `ces.tex` and `table_statistics.json` to
+`experiments/artifacts/paper/tables/` and lists any displayed number that differs
+from the given tables. `paper/sources.py` names the frozen campaigns they read.
 
 ## Artifacts
 
-```text
-experiments/artifacts/<study>/campaigns/<campaign>/
-    manifest.json                     # reviewed task list
-    checkpoints/<seed>/<policy-id>/
-    evaluations/...
-    reports/...
-```
-
-Runs record resolved configuration, source and dependency versions, seed
-conventions, output checksums and a `_SUCCESS` marker; incomplete attempts have
-no completion marker. Each evaluation stores `metrics.npz` with pointwise scores,
-so reports can be regenerated without repeating evaluation. The
-`experiments/artifacts/` tree is excluded from Git.
+The paper campaigns are kept under `experiments/artifacts/<study>/campaigns/`,
+which is excluded from Git. Runs record their resolved configuration, source and
+dependency versions, seed conventions, output checksums and a `_SUCCESS` marker;
+incomplete attempts have no marker. Each evaluation stores `metrics.npz` with
+pointwise scores, so reports can be regenerated without repeating evaluation.

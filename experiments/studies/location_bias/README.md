@@ -17,74 +17,23 @@ All policies are evaluated under the true process with deterministic designs.
 ## Files
 
 - `config.toml`: the paper recipe (5,000 epochs, ten training seeds, horizon 10,
-  learned entropy multiplier with a decaying target entropy, 512 IBIS particles).
-  `experiment.objective` selects Sibson or Arimoto; the paper trains one campaign
-  per objective, sharing the alpha = 1 nominal and oracle policies.
+  discount 0.99, learned entropy multiplier with a decaying target entropy, 512 IBIS
+  particles, alpha in {0.8, 0.6, 0.4, 0.2} for both objectives) and its campaign of
+  ten evaluation banks, 4,096 trajectories per bank and K = 262,144 contrastive samples.
 - `likelihoods.py`: the calibration-biased likelihood.
-- `study.py`: configuration, model construction, policy roles and checkpoint loading.
-- `train.py`: training, objective monitoring and checkpoints.
-- `evaluate.py`: matched deployment rollouts and true-likelihood finite-K sPCE.
-- `report.py`: crossed training-seed/evaluation-bank sPCE statistics and oracle regret.
-- `cvar_report.py`: lower-tail (CVaR-10%) sPCE regret from saved evaluations.
+- `study.py`: model construction, the deployment condition (`bias`) and trajectory
+  diagnostics, including the true-model standardized residuals that pair banks.
 
-## Plan and train
-
-Run commands from the repository root in the JAX environment.
+## Run
 
 ```sh
-python -m experiments.plan --study location_bias \
-  --campaign my_campaign --config PATH_TO_CAMPAIGN_CONFIG.toml \
-  --output experiments/artifacts/location_bias/campaigns/my_campaign/manifest.json
-python -m experiments.run --manifest experiments/artifacts/location_bias/campaigns/my_campaign/manifest.json --all
+python -m experiments.campaign prepare --study location_bias --campaign CAMPAIGN_DIR
+python -m experiments.campaign submit --campaign CAMPAIGN_DIR
 ```
 
-The planner only enumerates tasks; checkpoints go to
-`campaigns/<campaign>/checkpoints/<seed>/<policy_id>/`. A single policy can also
-be trained directly:
-
-```sh
-python -m experiments.studies.location_bias.train \
-  --config PATH_TO_CAMPAIGN_CONFIG.toml --seed 101 --policy-id nominal \
-  --output-dir experiments/artifacts/location_bias/campaigns/my_campaign/checkpoints/101/nominal
-```
-
-`--epochs` overrides the 5,000-epoch budget and `--bias` overrides the true bias
-(and therefore the oracle's training model). Objective monitoring (`eval/J_alpha`)
-runs every 50 epochs and at the end. Existing output directories are refused.
-
-## Evaluate
-
-```sh
-python -m experiments.studies.location_bias.evaluate \
-  --config PATH_TO_CAMPAIGN_CONFIG.toml --seed 101 \
-  --checkpoint-root experiments/artifacts/location_bias/campaigns/my_campaign/checkpoints/101 \
-  --evaluation-seed 10007 \
-  --output-dir experiments/artifacts/location_bias/campaigns/my_campaign/evaluations/seed_101/bank_10007
-```
-
-The paper uses the ten evaluation banks listed in `config.toml`, 4,096 trajectories
-per bank and K = 262,144 contrastive samples. Generating parameters, observation
-noise and the contrast bank are shared across policies within a bank. Deployment
-runs in float64. Checkpoint loading validates the training budget, entropy,
-architecture, inference settings, objective and training model; `--control`
-evaluates under the assumed model instead of the true process.
-
-## Report
-
-```sh
-python -m experiments.studies.location_bias.report \
-  --results-root experiments/artifacts/location_bias/campaigns/my_campaign \
-  --expected-seeds 101 103 ... --expected-banks 10007 10009 ... --require-oracle \
-  --output-dir experiments/artifacts/location_bias/campaigns/my_campaign/reports/main
-python -m experiments.studies.location_bias.cvar_report --objective sibson \
-  --output-dir experiments/artifacts/location_bias/campaigns/sibson_spce_cvar
-```
-
-`report.py` writes mean sPCE, paired gain over nominal and the oracle gap (regret)
-with crossed bootstrap intervals over training seeds and evaluation banks.
-`cvar_report.py` computes the lower 10% tail of the pooled trajectory sPCE
-contributions per trained policy, averaged over training seeds, with the same
-crossed bootstrap. `experiments/paper/tables.py` turns both into the paper table.
+or run `train`, `evaluate` and `report` locally, as described in
+[`experiments/README.md`](../../README.md#campaigns). Objective monitoring
+(`eval/J_alpha`) runs every 50 epochs and at the end; deployment runs in float64.
 
 ## Paper campaigns
 

@@ -5,7 +5,7 @@ import json
 import math
 from pathlib import Path
 
-from experiments.studies.robustness_mechanisms.render import ARTIFACT_ROOT, render_tikz
+from experiments.studies.robustness_mechanisms.render import FIGURE_ROOT, render_tikz
 from . import model
 
 HEADER = "alpha,log,sibson,arimoto,sibson_display,arimoto_display"
@@ -66,7 +66,7 @@ def run(output, recompute=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=ARTIFACT_ROOT / "design_selection")
+    parser.add_argument("--output", type=Path, default=FIGURE_ROOT / "design_selection")
     parser.add_argument("--recompute", action="store_true")
     args = parser.parse_args()
     run(args.output, args.recompute)

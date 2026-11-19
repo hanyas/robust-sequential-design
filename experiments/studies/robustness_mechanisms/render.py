@@ -5,7 +5,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-ARTIFACT_ROOT = Path(__file__).resolve().parents[2] / "artifacts" / "robustness_mechanisms"
+from experiments.shared.artifacts import ARTIFACT_ROOT
+
+FIGURE_ROOT = ARTIFACT_ROOT / "robustness_mechanisms"
 
 
 def render_tikz(output, stem, source, panels):

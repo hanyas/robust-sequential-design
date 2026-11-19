@@ -41,19 +41,18 @@ discounting models; `examples/mcmc/` demonstrates the particle belief updates.
 | `studies/location_bias` | Source localization under sensor calibration bias |
 | `studies/ces_contamination` | Preference elicitation under an extreme response style |
 | `studies/robustness_mechanisms` | Contamination-sensitivity and design-selection figures |
-| `paper/tables.py` | Regret tables (sPCE and CVaR-10%) from the completed campaigns |
 
-Training runs are planned into a manifest and executed locally or on Slurm:
+A campaign trains, evaluates and reports one study from a frozen copy of the
+source, locally or on Slurm:
 
 ```bash
-python -m experiments.plan --study location_bias --campaign my_campaign \
-    --output experiments/artifacts/location_bias/campaigns/my_campaign/manifest.json
-python -m experiments.run \
-    --manifest experiments/artifacts/location_bias/campaigns/my_campaign/manifest.json --all
+python -m experiments.campaign prepare --study location_bias --campaign CAMPAIGN_DIR
+python -m experiments.campaign train --campaign CAMPAIGN_DIR
+python -m experiments.campaign evaluate --campaign CAMPAIGN_DIR
+python -m experiments.campaign report --campaign CAMPAIGN_DIR
 ```
 
-Evaluation and reporting commands are in each study's README. The diagnostic
-figures and the paper tables are regenerated with
+The diagnostic figures and the paper tables are regenerated with
 
 ```bash
 python -m experiments.studies.robustness_mechanisms.contamination_sensitivity.plot --recompute
