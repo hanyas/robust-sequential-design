@@ -1,5 +1,5 @@
 [experiment]
-# The paper trains one campaign per objective; set "arimoto" for the Arimoto policies.
+# Objective of single runs; a campaign trains every [campaign] objective.
 objective = "sibson"
 seed = 101
 seeds = [101, 103, 107, 109, 113, 127, 131, 137, 139, 149]
@@ -92,3 +92,12 @@ num_trajectories = 4096
 num_spce_samples = 262144
 trajectory_batch_size = 32
 parameter_batch_size = 256
+
+[campaign]
+# Run by experiments/campaign.py over the training seeds in [experiment].seeds.
+objectives = ["sibson", "arimoto"]
+evaluation_seeds = [10007, 10009, 10037, 10039, 10061, 10067, 10069, 10079, 10091, 10093]
+# Split label of the paper's evaluations; it does not prove the banks were never inspected.
+split = "exploratory"
+bootstrap_draws = 8192
+bootstrap_seed = 90871

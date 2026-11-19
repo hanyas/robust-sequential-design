@@ -84,9 +84,10 @@ trajectory_batch_size = 32
 parameter_batch_size = 4096
 
 [campaign]
+# Run by experiments/campaign.py over the training seeds in [experiment].seeds.
 objectives = ["sibson", "arimoto"]
 evaluation_seeds = [10007, 10009, 10037, 10039, 10061, 10067, 10069, 10079, 10091, 10093]
-conditions = ["binary"]
-max_gpus = 6
-trainings_per_gpu = 2
+# Split label of the paper's evaluations; it does not prove the banks were never inspected.
+split = "fresh"
+bootstrap_draws = 8192
 bootstrap_seed = 90871
