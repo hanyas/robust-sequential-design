@@ -155,6 +155,32 @@ def configured_policy_specs(study: Study, config: dict) -> tuple[PolicySpec, ...
     return tuple(specs)
 
 
+def deployment(study: Study, config: dict, *, control: bool = False) -> tuple[dict, tuple[PolicySpec, ...]]:
+    """Deployment configuration and deployed policies of an evaluation.
+
+    A clean control deploys under the assumed model, where the nominal policy is the oracle; the oracle checkpoint,
+    trained on the misspecified truth, is not deployed.
+
+    Args:
+        study: Study
+            Study hooks.
+        config: dict
+            Study configuration with a misspecified truth.
+        control: bool
+            Deploy under the assumed model instead of the truth.
+
+    Returns:
+        tuple[dict, tuple[PolicySpec, ...]]
+            Configuration whose ``truth`` is the deployed process, and the deployed policies in order.
+    """
+    study.deployment_condition(config["model"], config["truth"])
+    specs = configured_policy_specs(study, config)
+    if not control:
+        return config, specs
+    control_config = {**config, "truth": copy.deepcopy(config["model"])}
+    return control_config, tuple(spec for spec in specs if spec.role != "oracle")
+
+
 def objectives_compatible(recorded: str, requested: str, alpha: float) -> bool:
     """Check whether a checkpoint's training objective serves the requested one.
 

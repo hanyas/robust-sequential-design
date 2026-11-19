@@ -51,8 +51,16 @@ CAMPAIGN_DIR/
     campaign.json  config.toml  checksums.json  source/  slurm/  logs/
     checkpoints/<seed>/{nominal,oracle,<objective>_alpha_<alpha>}/
     evaluations/<objective>/seed_<seed>/bank_<bank>/
+    evaluations/control/<objective>/seed_<seed>/bank_<bank>/
     reports/<objective>/{mean,cvar}/
 ```
+
+`evaluate --control` and `submit --control` add clean-control evaluations: the nominal
+and robust policies deployed with the assumed model as the truth, where the nominal
+policy is the oracle. They need every training complete, and the reports do not read
+them. To run them on the paper policies, prepare a campaign and hard-link a merged
+campaign's checkpoints into it, e.g.
+`cp -al experiments/artifacts/location_bias/campaigns/bias_neg2/checkpoints CAMPAIGN_DIR/`.
 
 ## Single stages
 
@@ -67,7 +75,8 @@ python -m experiments.report --study location_bias --evaluation-dir EVALUATION_D
 ```
 
 `experiments.evaluate` deploys every configured policy (nominal, alpha 0.9 to 0.2 and
-the oracle) from `CHECKPOINT_DIR/{nominal,oracle,<objective>_alpha_<alpha>}`.
+the oracle) from `CHECKPOINT_DIR/{nominal,oracle,<objective>_alpha_<alpha>}`; with
+`--control`, it deploys the nominal and robust policies under the assumed model.
 `experiments.cvar` takes the same inputs as `experiments.report`, one evaluation per
 training seed and bank. Evaluations of one bank share the generating parameters,
 observation noise and contrasts across policies; the reports pair them and refuse
@@ -95,7 +104,8 @@ from the given tables.
 into one campaign in the layout above, `location_bias/campaigns/bias_neg2` and
 `ces_contamination/campaigns/binary`: every policy from alpha 0.9 to 0.2 for ten
 training seeds, evaluated on ten banks, with the original campaigns' configurations,
-sources and reports under `provenance/`. Runs record their resolved configuration,
+sources and reports under `provenance/`. Their clean-control evaluations were removed;
+`--control` recreates them from the checkpoints. Runs record their resolved configuration,
 source and dependency versions, seed conventions, output checksums and a `_SUCCESS`
 marker; incomplete attempts have no marker. Each evaluation stores `metrics.npz` with
 pointwise scores, so reports can be regenerated without repeating evaluation.

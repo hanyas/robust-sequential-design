@@ -1,4 +1,4 @@
-"""Deploy saved policies under a study's true process and save matched pointwise sPCE."""
+"""Deploy saved policies under a study's true process, or its assumed model as a clean control; save matched sPCE."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from experiments.shared.provenance import capture_source_manifest
 from experiments.shared.study import STUDIES
 from experiments.shared.study import Study
 from experiments.shared.study import checkpoint_name
-from experiments.shared.study import configured_policy_specs
+from experiments.shared.study import deployment
 from experiments.shared.study import load_policy
 from experiments.shared.study import load_study
 from experiments.shared.study import read_config
@@ -107,6 +107,7 @@ def evaluate(
     *,
     evaluation_seed: int,
     split: str,
+    control: bool = False,
 ) -> Path:
     """Evaluate every configured policy of one training seed on one evaluation bank.
 
@@ -123,6 +124,8 @@ def evaluate(
             Evaluation bank seed.
         split: str
             ``exploratory`` or ``fresh``.
+        control: bool
+            Clean control: deploy the nominal and robust policies under the assumed model.
 
     Returns:
         Path
@@ -150,8 +153,7 @@ def evaluate(
     ):
         if type(settings[name]) is not int or settings[name] < minimum:
             raise ValueError(f"evaluation.{name} must be an integer >= {minimum}")
-    study.deployment_condition(config["model"], config["truth"])
-    specs = configured_policy_specs(study, config)
+    config, specs = deployment(study, config, control=control)
     objective = config["experiment"]["objective"]
     run_dirs = {spec.policy_id: Path(checkpoint_dir) / checkpoint_name(spec, objective) for spec in specs}
     policies = [load_policy(study, config, spec, run_dirs[spec.policy_id]) for spec in specs]
@@ -255,6 +257,7 @@ def main(argv: list[str] | None = None) -> Path:
     parser.add_argument("--checkpoint-dir", type=Path, required=True, help="the training seed's checkpoints")
     parser.add_argument("--evaluation-seed", type=int, required=True)
     parser.add_argument("--split", choices=("exploratory", "fresh"), required=True)
+    parser.add_argument("--control", action="store_true", help="clean control: deploy under the assumed model")
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args(argv)
     study = load_study(args.study)
@@ -266,6 +269,7 @@ def main(argv: list[str] | None = None) -> Path:
         args.output_dir,
         evaluation_seed=args.evaluation_seed,
         split=args.split,
+        control=args.control,
     )
 
 

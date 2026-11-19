@@ -13,6 +13,7 @@ from experiments.shared.study import STUDIES
 from experiments.shared.study import Study
 from experiments.shared.study import checkpoint_name
 from experiments.shared.study import configured_policy_specs
+from experiments.shared.study import deployment
 from experiments.shared.study import entropy_settings
 from experiments.shared.study import load_policy
 from experiments.shared.study import load_study
@@ -171,6 +172,22 @@ def test_loader_canonicalizes_recorded_legacy_settings(study, tmp_path):
     # Identity checks pass; loading then stops at the missing source manifest.
     with pytest.raises(ValueError, match="source manifest"):
         load_policy(study, config, spec, tmp_path / "run")
+
+
+def test_clean_control_deploys_the_assumed_model_without_the_oracle(study, tmp_path):
+    config = read_config(study)
+    truth = copy.deepcopy(config["truth"])
+    assert deployment(study, config) == (config, configured_policy_specs(study, config))
+    deployed, specs = deployment(study, config, control=True)
+    assert deployed["truth"] == config["model"] and config["truth"] == truth
+    assert specs == configured_policy_specs(study, config)[:-1]
+    assert [spec.role for spec in specs] == ["nominal"] + ["robust"] * (len(specs) - 1)
+    # Policies trained for the misspecified truth pass their identity checks under the control.
+    write_checkpoint(tmp_path / "run", config, specs[0])
+    with pytest.raises(ValueError, match="source manifest"):
+        load_policy(study, deployed, specs[0], tmp_path / "run")
+    with pytest.raises(ValueError):
+        deployment(study, deployed, control=True)
 
 
 def test_training_cli_requires_a_configured_policy(tmp_path):

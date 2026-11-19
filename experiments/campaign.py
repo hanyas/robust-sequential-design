@@ -26,6 +26,7 @@ from experiments.shared.study import Study
 from experiments.shared.study import check_training_record
 from experiments.shared.study import checkpoint_name
 from experiments.shared.study import configured_policy_specs
+from experiments.shared.study import deployment
 from experiments.shared.study import load_study
 from experiments.shared.study import read_config
 from experiments.shared.study import study_name
@@ -170,7 +171,7 @@ def training_tasks(study: Study, config_path: Path, settings: dict, seeds: list[
     return tasks
 
 
-def evaluation_tasks(study: Study, root: Path, campaign: dict, seeds: list[int]):
+def evaluation_tasks(study: Study, root: Path, campaign: dict, seeds: list[int], *, control: bool = False):
     """Evaluations of the given training seeds on every bank and objective.
 
     Args:
@@ -182,28 +183,29 @@ def evaluation_tasks(study: Study, root: Path, campaign: dict, seeds: list[int])
             Campaign record.
         seeds: list[int]
             Training seeds to evaluate.
+        control: bool
+            Clean-control evaluations under the assumed model, written to ``evaluations/control``.
 
     Returns:
         Iterator[dict]
-            Seed, bank, objective, configuration, ordered checkpoint directories and output directory.
+            Seed, bank, objective, deployed configuration, ordered checkpoint directories and output directory.
     """
+    evaluations = root / "evaluations" / "control" if control else root / "evaluations"
     for seed in seeds:
-        configs = {
-            objective: read_config(study, root / "config.toml", seed=seed, objective=objective)
-            for objective in campaign["objectives"]
-        }
+        deployments = {}
+        for objective in campaign["objectives"]:
+            config = read_config(study, root / "config.toml", seed=seed, objective=objective)
+            deployments[objective] = deployment(study, config, control=control)
+        directory = root / "checkpoints" / str(seed)
         for bank in campaign["evaluation_seeds"]:
-            for objective, config in configs.items():
-                checkpoints = {
-                    spec.policy_id: root / "checkpoints" / str(seed) / checkpoint_name(spec, objective)
-                    for spec in configured_policy_specs(study, config)
-                }
-                output = root / "evaluations" / objective / f"seed_{seed}" / f"bank_{bank}"
+            for objective, (config, specs) in deployments.items():
+                checkpoints = {spec.policy_id: directory / checkpoint_name(spec, objective) for spec in specs}
+                output = evaluations / objective / f"seed_{seed}" / f"bank_{bank}"
                 yield {"seed": seed, "bank": bank, "objective": objective, "config": config, "checkpoints": checkpoints, "output_dir": output}
 
 
 def sbatch_script(study: Study, root: Path, slurm: dict, stage: str) -> str:
-    """Slurm batch script running one campaign stage from the frozen source."""
+    """Slurm batch script running one campaign stage from the frozen source; its arguments pass to the action."""
     resources = slurm[stage]
     env = {**STAGE_ENV[stage], "JAX_PLATFORMS": "cuda" if resources["gpus"] else "cpu"}
     if stage == "train":
@@ -226,7 +228,7 @@ def sbatch_script(study: Study, root: Path, slurm: dict, stage: str) -> str:
         "set -euo pipefail",
         f"cd {shlex.quote(str(root / 'source'))}",
         *(f"export {name}={shlex.quote(value)}" for name, value in env.items()),
-        f"exec {shlex.quote(slurm['python'])} -m {MODULE} {action} --campaign {shlex.quote(str(root))}",
+        f'exec {shlex.quote(slurm["python"])} -m {MODULE} {action} --campaign {shlex.quote(str(root))} "$@"',
     ]
     return "\n".join(lines) + "\n"
 
@@ -369,7 +371,7 @@ def train(study: Study, root: Path, campaign: dict, *, worker: int | None = None
         raise RuntimeError(f"{failures} trainings failed; inspect the logs before restarting")
 
 
-def evaluate(study: Study, root: Path, campaign: dict, *, seed_index: int | None = None) -> None:
+def evaluate(study: Study, root: Path, campaign: dict, *, seed_index: int | None = None, control: bool = False) -> None:
     """Evaluate every training seed, or one, on all banks and objectives, skipping verified completed evaluations.
 
     Args:
@@ -381,9 +383,11 @@ def evaluate(study: Study, root: Path, campaign: dict, *, seed_index: int | None
             Campaign record.
         seed_index: int | None
             Index of the one training seed to evaluate; all by default.
+        control: bool
+            Clean-control evaluations under the assumed model instead of the truth.
     """
     seeds = campaign["training_seeds"] if seed_index is None else [campaign["training_seeds"][seed_index]]
-    for task in evaluation_tasks(study, root, campaign, seeds):
+    for task in evaluation_tasks(study, root, campaign, seeds, control=control):
         output = task["output_dir"]
         if _complete(output):
             meta = json.loads((output / "metadata.json").read_text())
@@ -408,9 +412,10 @@ def evaluate(study: Study, root: Path, campaign: dict, *, seed_index: int | None
             "--checkpoint-dir", str(root / "checkpoints" / str(task["seed"])),
             "--evaluation-seed", str(task["bank"]),
             "--split", campaign["split"],
+            *(["--control"] if control else []),
             "--output-dir", str(output),
         ]  # fmt: skip
-        log = f"evaluate_{task['objective']}_seed_{task['seed']}_bank_{task['bank']}.out"
+        log = f"evaluate_{'control_' if control else ''}{task['objective']}_seed_{task['seed']}_bank_{task['bank']}.out"
         code = _run(root, "evaluate", command, log)
         print(json.dumps({"evaluation": str(output), "exit_code": code}), flush=True)
         if code:
@@ -442,7 +447,7 @@ def report(study: Study, root: Path, campaign: dict) -> None:
             analyze(study, matched, output / "cvar", **options)
 
 
-def submit(root: Path, campaign: dict, *, dry_run: bool = False) -> dict:
+def submit(root: Path, campaign: dict, *, control: bool = False, dry_run: bool = False) -> dict:
     """Submit the training, evaluation and report jobs to Slurm, each after the previous one succeeds.
 
     Args:
@@ -450,6 +455,8 @@ def submit(root: Path, campaign: dict, *, dry_run: bool = False) -> dict:
             Campaign directory.
         campaign: dict
             Campaign record.
+        control: bool
+            Submit only the clean-control evaluations, which need every training complete.
         dry_run: bool
             Return the ``sbatch`` commands, with placeholder dependencies, without submitting them.
 
@@ -457,17 +464,27 @@ def submit(root: Path, campaign: dict, *, dry_run: bool = False) -> dict:
         dict
             Submission record.
     """
-    if (root / "submission.json").exists():
+    path = root / ("control_submission.json" if control else "submission.json")
+    if path.exists():
         raise FileExistsError("campaign already has a submission record; do not submit duplicate jobs")
     cap = campaign["slurm"]["max_gpus"]
-    stages = (
-        ("train", f"0-{len(campaign['workers']) - 1}%{cap}", None),
-        ("evaluate", f"0-{len(campaign['training_seeds']) - 1}%{cap}", "train"),
-        ("report", None, "evaluate"),
-    )
+    evaluations = f"0-{len(campaign['training_seeds']) - 1}%{cap}"
+    if control:
+        # Slurm forgets finished jobs, so clean controls follow completed training instead of a job dependency.
+        _require(
+            all(_complete(root / task["output_dir"]) for task in campaign["trainings"]),
+            "clean-control evaluations need every training complete",
+        )
+        stages = (("evaluate", evaluations, None),)
+    else:
+        stages = (
+            ("train", f"0-{len(campaign['workers']) - 1}%{cap}", None),
+            ("evaluate", evaluations, "train"),
+            ("report", None, "evaluate"),
+        )
     record = {"status": "submitting", "jobs": {}, "commands": {}}
     if not dry_run:
-        with (root / "submission.json").open("x") as stream:
+        with path.open("x") as stream:
             json.dump(record, stream)
     for stage, array, after in stages:
         log = f"{stage}_%A_%a.out" if array else f"{stage}_%j.out"
@@ -477,6 +494,8 @@ def submit(root: Path, campaign: dict, *, dry_run: bool = False) -> dict:
         if after:
             command.append(f"--dependency=afterok:{record['jobs'].get(after, after.upper() + '_JOB')}")
         command.append(str(root / "slurm" / f"{stage}.sbatch"))
+        if control:
+            command.append("--control")
         record["commands"][stage] = command
         if dry_run:
             continue
@@ -485,10 +504,10 @@ def submit(root: Path, campaign: dict, *, dry_run: bool = False) -> dict:
         if not job.isdigit():
             raise RuntimeError(f"unexpected sbatch response: {response}")
         record["jobs"][stage] = job
-        write_json(root / "submission.json", record)
+        write_json(path, record)
     record["status"] = "dry run" if dry_run else "submitted"
     if not dry_run:
-        write_json(root / "submission.json", record)
+        write_json(path, record)
     return record
 
 
@@ -502,12 +521,15 @@ def main(argv: list[str] | None = None):
     parser.add_argument("--slurm", type=Path, default=DEFAULT_SLURM, help="prepare: cluster settings")
     parser.add_argument("--worker", type=int, help="train: run one Slurm worker's trainings")
     parser.add_argument("--seed-index", type=int, help="evaluate: evaluate one training seed")
+    parser.add_argument("--control", action="store_true", help="evaluate, submit: clean-control evaluations")
     parser.add_argument("--dry-run", action="store_true", help="submit: print the sbatch commands only")
     args = parser.parse_args(argv)
     root = args.campaign.resolve()
     for option, action in (("study", "prepare"), ("config", "prepare"), ("worker", "train"), ("seed_index", "evaluate")):
         if getattr(args, option) is not None and args.action != action:
             parser.error(f"--{option.replace('_', '-')} applies only to {action}")
+    if args.control and args.action not in ("evaluate", "submit"):
+        parser.error("--control applies only to evaluate and submit")
     if args.dry_run and args.action != "submit":
         parser.error("--dry-run applies only to submit")
     if args.action == "prepare":
@@ -532,10 +554,10 @@ def main(argv: list[str] | None = None):
             args.seed_index is None or 0 <= args.seed_index < len(campaign["training_seeds"]),
             "seed index outside the training seeds",
         )
-        return evaluate(study, root, campaign, seed_index=args.seed_index)
+        return evaluate(study, root, campaign, seed_index=args.seed_index, control=args.control)
     if args.action == "report":
         return report(study, root, campaign)
-    result = submit(root, campaign, dry_run=args.dry_run)
+    result = submit(root, campaign, control=args.control, dry_run=args.dry_run)
     print(json.dumps(result, indent=2))
     return result
 

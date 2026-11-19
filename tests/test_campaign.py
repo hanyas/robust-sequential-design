@@ -84,6 +84,7 @@ def test_stage_scripts_set_the_stage_environment(prepared):
     assert "JAX_ENABLE_X64=true" in evaluate and 'evaluate --seed-index "$SLURM_ARRAY_TASK_ID"' in evaluate
     assert "--gres" not in report and "JAX_PLATFORMS=cpu" in report
     assert all(f"cd {root / 'source'}" in script for script in (train, evaluate, report))
+    assert all(script.rstrip().endswith('"$@"') for script in (train, evaluate, report))
 
 
 def test_evaluations_order_policies_and_share_baselines(prepared):
@@ -99,6 +100,16 @@ def test_evaluations_order_policies_and_share_baselines(prepared):
         "oracle": "checkpoints/103/oracle",
     }
     assert list(task["checkpoints"])[1:3] == ["robust_0p9", "robust_0p8"]
+
+
+def test_control_evaluations_deploy_the_assumed_model_without_the_oracle(prepared):
+    study, root, record = prepared
+    tasks = list(campaign.evaluation_tasks(study, root, record, [103], control=True))
+    assert len(tasks) == 10 * 2
+    task = next(t for t in tasks if t["objective"] == "arimoto" and t["bank"] == 10009)
+    assert task["output_dir"] == root / "evaluations/control/arimoto/seed_103/bank_10009"
+    assert task["config"]["truth"] == task["config"]["model"]
+    assert list(task["checkpoints"]) == ["nominal", *(f"robust_0p{i}" for i in range(9, 1, -1))]
 
 
 def test_changed_or_moved_campaigns_are_rejected(prepared, tmp_path):
@@ -165,6 +176,8 @@ class _Done:
         ["train", "--seed-index", "0"],
         ["report", "--dry-run"],
         ["prepare"],
+        ["train", "--control"],
+        ["report", "--control"],
     ],
 )
 def test_options_apply_to_their_actions(argv, tmp_path):
@@ -172,7 +185,8 @@ def test_options_apply_to_their_actions(argv, tmp_path):
         campaign.main([*argv, "--campaign", str(tmp_path / "campaign")])
 
 
-def test_completed_evaluations_are_verified_and_skipped(tmp_path, monkeypatch):
+def small_campaign(tmp_path):
+    """Prepared location campaign with two training seeds, one objective and two banks."""
     study = load_study("location_bias")
     text = study.DEFAULT_CONFIG.read_text()
     text = text.replace("seeds = [101, 103, 107, 109, 113, 127, 131, 137, 139, 149]", "seeds = [101, 103]")
@@ -181,7 +195,40 @@ def test_completed_evaluations_are_verified_and_skipped(tmp_path, monkeypatch):
     (tmp_path / "config.toml").write_text(text)
     root = tmp_path / "campaign"
     campaign.prepare(study, root, tmp_path / "config.toml", campaign.DEFAULT_SLURM)
-    record = campaign.load_campaign(root)
+    return study, root, campaign.load_campaign(root)
+
+
+def test_control_evaluations_run_with_the_control_flag(tmp_path, monkeypatch):
+    study, root, record = small_campaign(tmp_path)
+    calls = []
+    monkeypatch.setattr(campaign, "_run", lambda root, stage, command, log: calls.append((command, log)) or 0)
+    campaign.evaluate(study, root, record, seed_index=0, control=True)
+    assert [log for _, log in calls] == [f"evaluate_control_sibson_seed_101_bank_{bank}.out" for bank in (11, 12)]
+    assert all("--control" in command for command, _ in calls)
+    command = calls[0][0]
+    assert command[command.index("--output-dir") + 1] == str(root / "evaluations/control/sibson/seed_101/bank_11")
+
+
+def test_control_submission_needs_every_training_complete(tmp_path, monkeypatch):
+    _, root, record = small_campaign(tmp_path)
+    with pytest.raises(ValueError, match="training complete"):
+        campaign.submit(root, record, control=True, dry_run=True)
+    for task in record["trainings"]:
+        (root / task["output_dir"]).mkdir(parents=True)
+        mark_complete(root / task["output_dir"], required=())
+    planned = campaign.submit(root, record, control=True, dry_run=True)
+    (command,) = planned["commands"].values()
+    assert command[-2:] == [str(root / "slurm" / "evaluate.sbatch"), "--control"]
+    assert "--array=0-1%6" in command and not any(part.startswith("--dependency") for part in command)
+    monkeypatch.setattr(campaign.subprocess, "check_output", lambda command, text: "21")
+    assert campaign.submit(root, record, control=True)["jobs"] == {"evaluate": "21"}
+    assert (root / "control_submission.json").exists() and not (root / "submission.json").exists()
+    with pytest.raises(FileExistsError):
+        campaign.submit(root, record, control=True)
+
+
+def test_completed_evaluations_are_verified_and_skipped(tmp_path, monkeypatch):
+    study, root, record = small_campaign(tmp_path)
     tasks = list(campaign.evaluation_tasks(study, root, record, [101]))
     for policy_id, path in tasks[0]["checkpoints"].items():
         path.mkdir(parents=True)
