@@ -316,3 +316,22 @@ def test_report_cli_writes_a_complete_report(study, tmp_path):
     assert [row["policy_id"] for row in result["rows"]] == ["nominal", "oracle"]
     verify_checksums(output)
     assert (output / "RESULTS.md").read_text().startswith(f"# {result['study']}:")
+
+
+def test_cvar_analysis_writes_a_complete_bundle(study, tmp_path):
+    from experiments import cvar
+
+    dirs = [cohort(study, tmp_path, s, b) for s in (1, 2) for b in (11, 12)]
+    output = tmp_path / "cvar"
+    rows = cvar.analyze(study, dirs, output, training_seeds=[1, 2], evaluation_seeds=[11, 12], draws=16)
+    assert [row["policy_id"] for row in rows] == ["nominal", "robust_0p4", "oracle"]
+    assert rows[1]["mean_gain_nats"] == pytest.approx(0.5)
+    assert all(tail["gain_over_nominal_nats"] == pytest.approx(0.5) for tail in rows[1]["tails"])
+    verify_checksums(output)
+    plan = json.loads((output / "plan.json").read_text())
+    assert plan["study"] == study.__name__.split(".")[-2] and plan["num_trajectories_per_cell"] == 4
+    assert (output / "analysis_source/experiments/cvar.py").is_file()
+    with np.load(output / "pointwise_scores.npz") as data:
+        assert data["spce_utilities"].shape == (3, 2, 2, 4)
+    with pytest.raises(FileExistsError):
+        cvar.analyze(study, dirs, output, training_seeds=[1, 2], evaluation_seeds=[11, 12], draws=16)

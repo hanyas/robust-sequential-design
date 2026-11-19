@@ -9,21 +9,21 @@ from pathlib import Path
 
 import numpy as np
 
+from experiments.paper.sources import BANKS
+from experiments.paper.sources import LOCATION_REPLICATION
+from experiments.paper.sources import OBJECTIVES
+from experiments.paper.sources import SEEDS
+from experiments.paper.sources import cvar_report
+from experiments.paper.sources import report_summaries
 from experiments.shared.artifacts import ARTIFACT_ROOT
 from experiments.shared.artifacts import file_hash
 from experiments.shared.artifacts import verify_checksums
 from experiments.shared.artifacts import write_json
 from experiments.shared.statistics import crossed_bootstrap_means
 
-SEEDS = [101, 103, 107, 109, 113, 127, 131, 137, 139, 149]
-BANKS = [10007, 10009, 10037, 10039, 10061, 10067, 10069, 10079, 10091, 10093]
 DRAWS, BOOTSTRAP_SEED = 8192, 90871
 ALPHAS = (0.8, 0.6, 0.4, 0.2)
-OBJECTIVES = ("sibson", "arimoto")
-LOCATION = ARTIFACT_ROOT / "location_bias" / "campaigns"
-CES = ARTIFACT_ROOT / "ces_contamination" / "campaigns"
-# Location cell means of the replication seeds, extracted from their checksum-verified evaluation bundles.
-LOCATION_REPLICATION = ARTIFACT_ROOT / "paper_results" / "location_replication_cells.json"
+BENCHMARKS = {"location": "location_bias", "ces": "ces_contamination"}
 
 
 def policy_id(alpha: float) -> str:
@@ -38,30 +38,6 @@ def policy_id(alpha: float) -> str:
             ``nominal``, or ``robust_`` followed by alpha with ``p`` as the decimal point.
     """
     return "nominal" if alpha == 1.0 else "robust_" + f"{alpha:g}".replace(".", "p")
-
-
-def spce_sources() -> list[tuple[Path, str, str]]:
-    """Report summaries (path, benchmark, objective) that hold the paper's sPCE cells.
-
-    Returns:
-        list[tuple[Path, str, str]]
-            Summary path, benchmark and objective of each source.
-    """
-    seeds = "_".join(map(str, SEEDS))
-    sources = []
-    for objective in OBJECTIVES:
-        sources += [
-            (LOCATION / "bias_neg2_prime_seeds_20261003/reports/crossed_seeds_101_103_107_109_113"
-             / objective / "summary.json", "location", objective),
-            (LOCATION / f"bias_neg2_alpha_extension_20261004/reports/crossed_seeds_{seeds}"
-             / objective / "summary.json", "location", objective),
-            (LOCATION / "bias_neg2_low_alpha_20261004/reports/complete" / objective / "alpha_0p2/summary.json",
-             "location", objective),
-            (CES / "binary_full_spectrum_20261004/reports" / objective / "summary.json", "ces", objective),
-        ]
-    for name in ("binary_sibson_20261004", "binary_sibson_replication_20261004"):
-        sources.append((CES / name / "reports/sibson/summary.json", "ces", "sibson"))
-    return sources
 
 
 def collect_spce_cells() -> tuple[dict, list[dict]]:
@@ -85,7 +61,7 @@ def collect_spce_cells() -> tuple[dict, list[dict]]:
                 np.testing.assert_allclose(values[key], cell["spce_mean"], rtol=0, atol=1e-12)
             values[key] = cell["spce_mean"]
 
-    for path, benchmark, objective in spce_sources():
+    for path, benchmark, objective in report_summaries():
         verify_checksums(path.parent)
         if not (path.parent / "_SUCCESS").is_file():
             raise ValueError(f"incomplete report: {path.parent}")
@@ -159,10 +135,10 @@ def cvar_regret(provenance: list[dict]) -> dict:
             ``(regret, interval)`` keyed by (benchmark, objective, alpha).
     """
     result = {}
-    for benchmark, root in (("location", LOCATION), ("ces", CES)):
+    for benchmark, study in BENCHMARKS.items():
         baselines = None
         for objective in OBJECTIVES:
-            source = root / f"{objective}_spce_cvar_20261005"
+            source = cvar_report(study, objective)
             checksums = json.loads((source / "checksums.json").read_text())
             for name in ("summary.json", "bootstrap.npz"):
                 if file_hash(source / name) != checksums[name]:

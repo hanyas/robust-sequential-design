@@ -69,20 +69,19 @@ def test_invalid_bank_weights_are_rejected(counts):
 
 
 @pytest.mark.parametrize("objective", ["sibson", "arimoto"])
-def test_tail_report_uses_the_selected_objective_for_every_input(objective):
-    from pathlib import Path
-    from experiments.studies.location_bias.cvar_report import input_directories, label
-    paths=list(input_directories(Path("/campaigns"),objective))
+def test_location_tail_inputs_use_the_selected_objective(objective):
+    from experiments.cvar import label
+    from experiments.paper.sources import cvar_inputs
+    paths=list(cvar_inputs("location_bias",objective))
     assert len(paths)==300 and len(set(paths))==300
     assert all(f"/evaluations/main/{objective}/" in str(p) for p in paths)
     assert label("robust_0p4",objective)==f"{objective.capitalize()}, alpha=0.4"
 
 
 @pytest.mark.parametrize("objective,count", [("sibson",200),("arimoto",100)])
-def test_ces_tail_report_selects_binary_cohorts_and_complete_alpha_sources(objective,count):
-    from pathlib import Path
-    from experiments.studies.ces_contamination.cvar_report import input_directories
-    paths=list(input_directories(Path("/campaigns"),objective))
+def test_ces_tail_inputs_select_binary_cohorts_and_complete_alpha_sources(objective,count):
+    from experiments.paper.sources import cvar_inputs
+    paths=list(cvar_inputs("ces_contamination",objective))
     assert len(paths)==len(set(paths))==count
     assert all(f"/evaluations/{objective}/binary/" in str(p) for p in paths)
     assert len([p for p in paths if 'binary_full_spectrum_20261004' in p.parts])==100

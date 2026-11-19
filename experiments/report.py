@@ -8,6 +8,7 @@ import hashlib
 import json
 from dataclasses import asdict
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
@@ -253,6 +254,90 @@ def _interval(samples, *, draws, seed):
     return [result["lower"], result["upper"]], scope
 
 
+class MatchedScores(NamedTuple):
+    """Matched sPCE of every policy on a complete training-seed by bank grid.
+
+    Attributes:
+        condition: float | str
+            Deployment condition.
+        policy_ids: list[str]
+            Nominal first, robust policies by decreasing alpha, then the oracle.
+        alphas: list[float]
+            Robustness parameter of each policy.
+        scores: np.ndarray
+            Trajectory sPCE with axes (training seed, bank, policy, trajectory).
+        configuration: dict
+            Shared evaluation signature.
+        inputs: list[dict]
+            One record per evaluation directory.
+    """
+
+    condition: float | str
+    policy_ids: list[str]
+    alphas: list[float]
+    scores: np.ndarray
+    configuration: dict
+    inputs: list[dict]
+
+
+def matched_scores(
+    study: Study,
+    directories,
+    *,
+    expected_seeds: list[int],
+    expected_banks: list[int],
+    policy_ids: list[str] | None = None,
+    require_oracle: bool = False,
+) -> MatchedScores:
+    """Collect the evaluations of one deployment condition into matched scores on a complete grid.
+
+    Args:
+        study: Study
+            Study hooks.
+        directories
+            Completed evaluation directories of one deployment condition.
+        expected_seeds: list[int]
+            Training seeds that must all be present.
+        expected_banks: list[int]
+            Evaluation banks that must all be present.
+        policy_ids: list[str] | None
+            Policies to keep, including ``nominal``; all by default.
+        require_oracle: bool
+            Require an oracle policy.
+
+    Returns:
+        MatchedScores
+            Scores and provenance of the selected policies.
+    """
+    for label, values in (("training seeds", expected_seeds), ("evaluation banks", expected_banks)):
+        _require(values and len(set(values)) == len(values), f"{label} must be nonempty and unique")
+    if policy_ids is not None:
+        _require(policy_ids and len(set(policy_ids)) == len(policy_ids), "policy_ids must be nonempty and unique")
+        _require("nominal" in policy_ids, "policy selection requires nominal")
+    cells, configuration, inputs = collect_evaluations(study, directories)
+    conditions = {key[0] for key in cells}
+    _require(len(conditions) == 1, f"a report covers one deployment condition, got {sorted(conditions)}")
+    (condition,) = conditions
+    expected = {(condition, seed, bank) for seed in expected_seeds for bank in expected_banks}
+    _require(
+        set(cells) == expected,
+        f"incomplete or extra seed/bank grid: missing={expected - set(cells)}, extra={set(cells) - expected}",
+    )
+    if policy_ids is not None:
+        for key, cell in cells.items():
+            missing = set(policy_ids) - set(cell)
+            _require(not missing, f"requested policies missing in cell {key}: {sorted(missing)}")
+            cells[key] = {name: item for name, item in cell.items() if name in policy_ids}
+    first = cells[condition, expected_seeds[0], expected_banks[0]]
+    ids = sorted(first, key=lambda name: (name != "nominal", name == "oracle", -first[name]["alpha"], name))
+    _require(not require_oracle or "oracle" in ids, "missing oracle policy")
+    _require(all(set(cell) == set(ids) for cell in cells.values()), "policy sets differ across seeds/banks")
+    scores = np.asarray(
+        [[[cells[condition, s, b][name]["scores"] for name in ids] for b in expected_banks] for s in expected_seeds]
+    )
+    return MatchedScores(condition, ids, [first[name]["alpha"] for name in ids], scores, configuration, inputs)
+
+
 def aggregate(
     study: Study,
     directories,
@@ -288,38 +373,20 @@ def aggregate(
         dict
             Per-policy rows with 95% intervals, per-cell means, the shared configuration and the inputs.
     """
-    for label, values in (("training seeds", expected_seeds), ("evaluation banks", expected_banks)):
-        _require(values and len(set(values)) == len(values), f"{label} must be nonempty and unique")
     _require(type(draws) is int and draws > 0, "bootstrap draws must be positive")
-    if policy_ids is not None:
-        _require(policy_ids and len(set(policy_ids)) == len(policy_ids), "policy_ids must be nonempty and unique")
-        _require("nominal" in policy_ids, "policy selection requires nominal")
-    cells, configuration, inputs = collect_evaluations(study, directories)
-    conditions = {key[0] for key in cells}
-    _require(len(conditions) == 1, f"a report covers one deployment condition, got {sorted(conditions)}")
-    (condition,) = conditions
-    expected = {(condition, seed, bank) for seed in expected_seeds for bank in expected_banks}
-    _require(
-        set(cells) == expected,
-        f"incomplete or extra seed/bank grid: missing={expected - set(cells)}, extra={set(cells) - expected}",
+    matched = matched_scores(
+        study,
+        directories,
+        expected_seeds=expected_seeds,
+        expected_banks=expected_banks,
+        policy_ids=policy_ids,
+        require_oracle=require_oracle,
     )
-    if policy_ids is not None:
-        for key, cell in cells.items():
-            missing = set(policy_ids) - set(cell)
-            _require(not missing, f"requested policies missing in cell {key}: {sorted(missing)}")
-            cells[key] = {name: item for name, item in cell.items() if name in policy_ids}
-    first = cells[condition, expected_seeds[0], expected_banks[0]]
-    ids = sorted(first, key=lambda name: (name != "nominal", name == "oracle", -first[name]["alpha"], name))
-    _require(not require_oracle or "oracle" in ids, "missing oracle policy")
-    _require(all(set(cell) == set(ids) for cell in cells.values()), "policy sets differ across seeds/banks")
-    # Axes: training seeds, banks, policies, paired trajectories.
-    cube = np.asarray(
-        [[[cells[condition, s, b][name]["scores"] for name in ids] for b in expected_banks] for s in expected_seeds]
-    )
+    ids, cube, condition = matched.policy_ids, matched.scores, matched.condition
     baseline = cube[:, :, ids.index("nominal")]
     oracle = cube[:, :, ids.index("oracle")] if "oracle" in ids else None
     rows, cell_rows = [], []
-    for i, name in enumerate(ids):
+    for i, (name, alpha) in enumerate(zip(ids, matched.alphas, strict=True)):
         scores = cube[:, :, i]
         gain = scores - baseline
         mean_ci, scope = _interval(scores, draws=draws, seed=bootstrap_seed)
@@ -327,7 +394,7 @@ def aggregate(
         row = {
             study.CONDITION_KEY: condition,
             "policy_id": name,
-            "alpha": first[name]["alpha"],
+            "alpha": alpha,
             "spce_mean": float(scores.mean()),
             "spce_interval_95": mean_ci,
             "gain_nats": float(gain.mean()),
@@ -351,7 +418,7 @@ def aggregate(
                         "training_seed": seed,
                         "evaluation_seed": bank,
                         "policy_id": name,
-                        "alpha": first[name]["alpha"],
+                        "alpha": alpha,
                         "spce_mean": float(scores[si, bi].mean()),
                     }
                 )
@@ -360,10 +427,10 @@ def aggregate(
         study.CONDITION_KEY: condition,
         "training_seeds": expected_seeds,
         "evaluation_seeds": expected_banks,
-        "configuration": configuration,
+        "configuration": matched.configuration,
         "rows": rows,
         "cells": cell_rows,
-        "inputs": inputs,
+        "inputs": matched.inputs,
         "bootstrap_draws": draws,
         "bootstrap_seed": bootstrap_seed,
         "information_note": "Finite-K true-model sPCE, not converged EIG. Regret is the gap to a learned true-model policy, not a certified optimum; negative gaps are retained.",
