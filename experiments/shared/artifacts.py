@@ -1,4 +1,4 @@
-"""Atomic artifact writes, fingerprints and compatibility with saved campaigns."""
+"""Atomic artifact writes, fingerprints, checksums and completion markers."""
 
 from __future__ import annotations
 
@@ -60,32 +60,27 @@ def write_json(path: Path, value: Any) -> None:
     os.replace(temporary, path)
 
 
-def write_run_manifest(
-    directory: Path, config: dict, *, initialization: dict | None = None, seed_convention: str
-) -> None:
-    """Record resolved settings, initialization and source before a run starts.
+def write_run_manifest(directory: Path, config: dict, *, seed_convention: str, provenance: dict) -> None:
+    """Record resolved settings, seed convention and source provenance before a run starts.
 
     Args:
         directory: Path
             Run directory receiving ``resolved_config.json`` and ``manifest.json``.
         config: dict
             Resolved run configuration.
-        initialization: dict | None
-            Initialization record, defaulting to a fresh start.
         seed_convention: str
             How the run derives its random keys.
+        provenance: dict
+            Source and runtime record from ``capture_source_manifest``.
     """
-    from experiments.shared.provenance import capture_source_manifest
-
     write_json(directory / "resolved_config.json", config)
     write_json(
         directory / "manifest.json",
         {
             "schema_version": 1,
             "config_sha256": fingerprint(config),
-            "initialization": initialization or {"kind": "fresh"},
             "seed_convention": seed_convention,
-            "provenance": capture_source_manifest(),
+            "provenance": provenance,
         },
     )
 
@@ -120,30 +115,3 @@ def verify_checksums(directory: Path) -> None:
         for name, expected in json.loads(path.read_text()).items():
             if file_hash(directory / name) != expected:
                 raise ValueError(f"artifact checksum mismatch: {directory / name}")
-
-
-def checkpoint_directory(root: Path, seed: int, policy_id: str, *, legacy_id: str | None = None) -> Path:
-    """Resolve the new checkpoint layout or an intact historical bundle.
-
-    Args:
-        root: Path
-            Campaign root.
-        seed: int
-            Training seed.
-        policy_id: str
-            Policy identifier in the current layout.
-        legacy_id: str | None
-            Policy identifier in older layouts, defaulting to ``policy_id``.
-
-    Returns:
-        Path
-            The first candidate holding ``_SUCCESS``, otherwise the current-layout directory.
-    """
-    candidates = (
-        root / "checkpoints" / str(seed) / policy_id,
-        root / str(seed) / policy_id,
-        root / "seeds" / f"seed-{seed}" / "policies" / (legacy_id or policy_id),
-        root / "checkpoints" / "seeds" / f"seed-{seed}" / "policies" / (legacy_id or policy_id),
-        root / (legacy_id or policy_id),
-    )
-    return next((path for path in candidates if (path / "_SUCCESS").is_file()), candidates[0])

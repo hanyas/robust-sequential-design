@@ -471,3 +471,6 @@ uv.lock
 
 # Example training runs
 /runs/
+
+# Editor workspaces
+*.code-workspace

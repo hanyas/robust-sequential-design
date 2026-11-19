@@ -68,32 +68,12 @@ def test_invalid_bank_weights_are_rejected(counts):
         pooled_lower_tail_mean(np.ones((2,4)), [.1], bank_counts=counts)
 
 
-def test_duplicate_score_tolerance_accepts_roundoff_but_not_changed_results():
-    from experiments.studies.location_bias.report import _same_saved_scores
-    scores=np.array([-1.,0.,4.,12.])
-    assert _same_saved_scores(scores,scores+np.finfo(np.float64).eps)
-    assert not _same_saved_scores(scores,scores+1e-10)
-    assert not _same_saved_scores(scores,scores[:,None])
-
-
+@pytest.mark.parametrize("study", ["location_bias", "ces_contamination"])
 @pytest.mark.parametrize("objective", ["sibson", "arimoto"])
-def test_tail_report_uses_the_selected_objective_for_every_input(objective):
-    from pathlib import Path
-    from experiments.studies.location_bias.cvar_report import input_directories, label
-    paths=list(input_directories(Path("/campaigns"),objective))
-    assert len(paths)==300 and len(set(paths))==300
-    assert all(f"/evaluations/main/{objective}/" in str(p) for p in paths)
+def test_paper_reports_read_one_merged_campaign_per_study(study, objective):
+    from experiments.cvar import label
+    from experiments.paper.reports import CAMPAIGNS, evaluation_inputs
+    paths=evaluation_inputs(study,objective)
+    assert len(paths)==len(set(paths))==100
+    assert all(p.parts[-6:-3]==("campaigns",CAMPAIGNS[study],"evaluations") and p.parts[-3]==objective for p in paths)
     assert label("robust_0p4",objective)==f"{objective.capitalize()}, alpha=0.4"
-
-
-@pytest.mark.parametrize("objective,count", [("sibson",200),("arimoto",100)])
-def test_ces_tail_report_selects_binary_cohorts_and_complete_alpha_sources(objective,count):
-    from pathlib import Path
-    from experiments.studies.ces_contamination.cvar_report import input_directories
-    paths=list(input_directories(Path("/campaigns"),objective))
-    assert len(paths)==len(set(paths))==count
-    assert all(f"/evaluations/{objective}/binary/" in str(p) for p in paths)
-    assert len([p for p in paths if 'binary_full_spectrum_20261004' in p.parts])==100
-    if objective=="sibson":
-        assert len([p for p in paths if 'binary_sibson_20261004' in p.parts])==50
-        assert len([p for p in paths if 'binary_sibson_replication_20261004' in p.parts])==50

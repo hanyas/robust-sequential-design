@@ -1,10 +1,11 @@
 [experiment]
-# The paper trains one campaign per objective; set "arimoto" for the Arimoto policies.
+# Objective of single runs; a campaign trains every [campaign] objective.
 objective = "sibson"
 seed = 101
 seeds = [101, 103, 107, 109, 113, 127, 131, 137, 139, 149]
-# Paper grid; nominal and oracle (alpha = 1) are shared by both objectives.
-robust_alphas = [0.8, 0.6, 0.4, 0.2]
+# Alpha grid; nominal and oracle (alpha = 1) are shared by both objectives. The paper tables
+# show alpha 0.8, 0.6, 0.4 and 0.2.
+robust_alphas = [0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2]
 
 [model]
 smoothing = 0.0001
@@ -84,14 +85,20 @@ wandb_group = "location-bias-rsac"
 wandb_mode = "online"
 
 [evaluation]
-# The evaluator reserves this default for exploratory comparisons. The paper
-# evaluates every policy on the banks 10007, 10009, 10037, 10039, 10061, 10067,
-# 10069, 10079, 10091 and 10093 (pass each with --evaluation-seed).
-evaluation_seed = 8989
+# Float64 deployment; the paper evaluates every policy on the banks in [campaign].evaluation_seeds.
 enable_x64 = true
 matmul_precision = "highest"
 num_trajectories = 4096
+# Contrastive denominator size, including the generating parameter.
 num_spce_samples = 262144
 trajectory_batch_size = 32
 parameter_batch_size = 256
+
+[campaign]
+# Run by experiments/campaign.py over the training seeds in [experiment].seeds.
+objectives = ["sibson", "arimoto"]
+evaluation_seeds = [10007, 10009, 10037, 10039, 10061, 10067, 10069, 10079, 10091, 10093]
+# Split label of the paper's evaluations; it does not prove the banks were never inspected.
+split = "exploratory"
 bootstrap_draws = 8192
+bootstrap_seed = 90871
