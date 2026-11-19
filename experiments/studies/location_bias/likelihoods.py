@@ -59,19 +59,6 @@ class BiasedLocationLikelihood:
         """Observation noise scale of the wrapped likelihood."""
         return self.likelihood.noise_scale
 
-    def physical_design(self, design: Array) -> Array:
-        """Measurement location of a normalised design.
-
-        Args:
-            design: Array
-                Normalised designs, shape (..., design_dim).
-
-        Returns:
-            Array
-                Measurement locations, shape (..., design_dim).
-        """
-        return self.likelihood.physical_design(design)
-
     def mean(self, theta: Array, design: Array) -> Array:
         """Noise-free observation mean, the assumed mean log intensity plus the bias.
 
@@ -79,7 +66,7 @@ class BiasedLocationLikelihood:
             theta: Array
                 Flattened source coordinates, shape (param_dim,).
             design: Array
-                Normalised design, shape (design_dim,).
+                Measurement location, shape (design_dim,).
 
         Returns:
             Array
@@ -116,7 +103,7 @@ class BiasedLocationLikelihood:
             obs: Array
                 Current observation.
             design: Array
-                Design.
+                Measurement location.
 
         Returns:
             Array
@@ -136,7 +123,7 @@ class BiasedLocationLikelihood:
             obs: Array
                 Current observation.
             design: Array
-                Design.
+                Measurement location.
 
         Returns:
             Array

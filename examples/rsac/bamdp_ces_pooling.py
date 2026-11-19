@@ -11,8 +11,8 @@ from robayesed.bamdp import actor_critic
 from robayesed.bamdp import smc_for_bamdp
 from robayesed.critic import CriticHead
 from robayesed.critic import create_pooling_critic_ensemble
-from robayesed.envs import create_elasticity_bamdp
-from robayesed.envs.models.elasticity import make_elasticity_proposal
+from robayesed.envs import create_ces_bamdp
+from robayesed.envs.models.ces import make_ces_proposal
 from robayesed.inference import create_random_walk_kernel
 from robayesed.policy import MLP
 from robayesed.policy import GaussPoolingPolicy
@@ -75,17 +75,17 @@ def main():
     args = p.parse_args()
 
     kernel = create_random_walk_kernel(
-        proposal_fn=make_elasticity_proposal(scale=args.custom_rwmh_scale),
+        proposal_fn=make_ces_proposal(scale=args.custom_rwmh_scale),
         num_moves=args.num_mcmc_moves,
     )
-    env = create_elasticity_bamdp(
+    env = create_ces_bamdp(
         kernel=kernel,
         num_particles=args.num_belief_particles,
         ess_threshold=args.ess_threshold,
     )
-    clone = create_elasticity_bamdp(
+    clone = create_ces_bamdp(
         kernel=create_random_walk_kernel(
-            proposal_fn=make_elasticity_proposal(scale=args.custom_rwmh_scale),
+            proposal_fn=make_ces_proposal(scale=args.custom_rwmh_scale),
             num_moves=args.num_mcmc_moves,
         ),
         num_particles=args.num_eval_belief_particles,

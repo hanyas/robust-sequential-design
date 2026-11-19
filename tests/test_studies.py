@@ -100,9 +100,10 @@ def test_truth_shifts_only_the_location_mean():
     theta, obs, design = jnp.asarray([0.2, -0.1, 1.2, 0.3]), jnp.zeros(1), jnp.asarray([0.1, 0.2])
     base = study.create_model(config["model"]).likelihood
     true = study.create_model(config["truth"]).likelihood
-    np.testing.assert_allclose(true.mean(theta, design) - base.mean(theta, design), -2.0, atol=1e-6)
-    assert true.noise_scale == base.noise_scale
     np.testing.assert_array_equal(true.physical_design(design), base.physical_design(design))
+    location = base.physical_design(design)
+    np.testing.assert_allclose(true.model.mean(theta, location) - base.model.mean(theta, location), -2.0, atol=1e-6)
+    assert true.model.noise_scale == base.model.noise_scale
     y = jnp.asarray([0.7])
     np.testing.assert_allclose(
         true.log_prob(y, theta, obs, design), base.log_prob(y + 2.0, theta, obs, design), atol=1e-6

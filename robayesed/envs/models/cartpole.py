@@ -1,4 +1,4 @@
-"""Cartpole generative model with affine design transform."""
+"""Cartpole generative model; a design is the force on the cart."""
 
 from __future__ import annotations
 
@@ -7,17 +7,15 @@ from typing import Callable
 from typing import NamedTuple
 
 import jax.numpy as jnp
-from distrax import Block
 from distrax import MultivariateNormalDiag
-from distrax import ScalarAffine
 from jax import Array
 
+from robayesed.envs.designs import AffineDesignMap
+from robayesed.envs.designs import map_designs
 from robayesed.envs.priors import LogNormalPrior as LogNormalPrior
 from robayesed.inference.types import Kernel
 from robayesed.inference.weights import systematic_resampling
 
-_DESIGN_SHIFT = 0.0
-_DESIGN_SCALE = 5.0
 
 
 class CartpoleLikelihood(NamedTuple):
@@ -33,15 +31,11 @@ class CartpoleLikelihood(NamedTuple):
     noise_scale: float = 0.1
     jitter_scale: float = 1e-4
 
-    def _bijector(self):
-        """Affine map from normalised designs to the cart force."""
-        return Block(ScalarAffine(shift=_DESIGN_SHIFT, scale=_DESIGN_SCALE), ndims=1)
-
     def _drift(self, theta: Array, obs: Array, design: Array) -> Array:
         """Euler increment of the state."""
         s, q, ds, dq = obs
         l, mp, mc = theta
-        u = self._bijector().forward(design)[0]
+        u = design[0]
 
         g = 9.81
         cart_damp, cart_stiff = 1e-2, 1e-2
@@ -101,7 +95,7 @@ class CartpoleLikelihood(NamedTuple):
             obs: Array
                 Current observation, shape (..., obs_dim).
             design: Array
-                Normalised design, shape (..., design_dim).
+                Cart force, shape (..., design_dim).
 
         Returns:
             Array
@@ -121,7 +115,7 @@ class CartpoleLikelihood(NamedTuple):
             obs: Array
                 Current observation, shape (..., obs_dim).
             design: Array
-                Normalised design, shape (..., design_dim).
+                Cart force, shape (..., design_dim).
 
         Returns:
             Array
@@ -134,17 +128,21 @@ _DEFAULT_LOG_PRIOR_MEAN = jnp.zeros(3)
 _DEFAULT_LOG_PRIOR_COV = jnp.diag(jnp.array([0.1, 0.1, 0.1]) ** 2)
 
 
-def create_cartpole_ssm():
+def create_cartpole_ssm(*, design_bounds: tuple[float, float] = (-5.0, 5.0)):
     """Cartpole state-space model with the default log-normal prior.
+
+    Args:
+        design_bounds: tuple[float, float]
+            Cart forces of the normalised designs -1 and 1.
 
     Returns:
         SSM
-            Likelihood and prior bundled for inference-only use.
+            Likelihood of normalised designs and prior, bundled for inference-only use.
     """
     from robayesed.envs.types import SSM
 
     return SSM(
-        likelihood=CartpoleLikelihood(),
+        likelihood=map_designs(CartpoleLikelihood(), AffineDesignMap(*design_bounds)),
         prior=LogNormalPrior(
             log_mean=_DEFAULT_LOG_PRIOR_MEAN,
             log_cov=_DEFAULT_LOG_PRIOR_COV,

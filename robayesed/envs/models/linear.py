@@ -8,25 +8,24 @@ from typing import Callable
 from typing import NamedTuple
 
 import jax.numpy as jnp
-from distrax import Block
 from distrax import MultivariateNormalDiag
-from distrax import ScalarAffine
 from jax import Array
 from jax.typing import ArrayLike
 
+from robayesed.envs.designs import AffineDesignMap
+from robayesed.envs.designs import map_designs
 from robayesed.envs.priors import GaussianMixturePrior as GaussianMixturePrior
 from robayesed.envs.priors import GaussianPrior as GaussianPrior
 from robayesed.inference.types import Kernel
 from robayesed.inference.weights import systematic_resampling
 
-_DESIGN_SHIFT = 0.0
-_DESIGN_SCALE = 1.0
 
 
 class LinearLikelihood(NamedTuple):
     """Euler-discretised pendulum whose acceleration is linear in the parameters.
 
-    Observations are ``(q, dq)`` and the acceleration is ``[-sin(q), -dq, u] @ theta``.
+    Observations are ``(q, dq)``, a design is the control input ``u``, and the acceleration is
+    ``[-sin(q), -dq, u] @ theta``.
     """
 
     obs_dim: int = 2
@@ -36,15 +35,10 @@ class LinearLikelihood(NamedTuple):
     noise_scale: float = 0.1
     jitter_scale: float = 1e-4
 
-    def _bijector(self):
-        """Affine map from normalised designs to the control input ``u``."""
-        return Block(ScalarAffine(shift=_DESIGN_SHIFT, scale=_DESIGN_SCALE), ndims=1)
-
     def _feature(self, obs: Array, design: Array) -> Array:
         """Regression features ``[-sin(q), -dq, u]`` multiplying the parameters."""
         q, dq = obs
-        u = self._bijector().forward(design)
-        return jnp.hstack([jnp.array([-jnp.sin(q), -dq]), u])
+        return jnp.hstack([jnp.array([-jnp.sin(q), -dq]), design])
 
     def _drift(self, theta: Array, obs: Array, design: Array) -> Array:
         """Euler increment of the state."""
@@ -87,7 +81,7 @@ class LinearLikelihood(NamedTuple):
             observations: Array
                 Current observation, shape (..., obs_dim).
             design: Array
-                Normalised design, shape (..., design_dim).
+                Control input, shape (..., design_dim).
 
         Returns:
             Array
@@ -113,7 +107,7 @@ class LinearLikelihood(NamedTuple):
             observations: Array
                 Current observation, shape (..., obs_dim).
             design: Array
-                Normalised design, shape (..., design_dim).
+                Control input, shape (..., design_dim).
 
         Returns:
             Array
@@ -128,7 +122,7 @@ class LinearLikelihood(NamedTuple):
             observation: Array
                 Current observation, shape (obs_dim,).
             design: Array
-                Normalised design, shape (design_dim,).
+                Control input, shape (design_dim,).
 
         Returns:
             tuple[Array, Array, Array]
@@ -145,9 +139,6 @@ class LinearLikelihood(NamedTuple):
 _DEFAULT_PRIOR_MEAN = jnp.array([14.7, 0.0, 3.0])
 _DEFAULT_PRIOR_STD = 0.1**0.5
 
-_DEFAULT_GOAL = jnp.array([jnp.pi, 0.0])
-_DEFAULT_GOAL_COST = jnp.array([1.0, 0.1])
-_DEFAULT_DESIGN_COST = jnp.array([1e-3])
 PriorStdLike = ArrayLike | Sequence[float]
 
 
@@ -174,6 +165,8 @@ def _create_prior(prior_std: PriorStdLike, prior_mean: Array | None = None) -> G
 def create_linear_ssm(
     prior_std: PriorStdLike = _DEFAULT_PRIOR_STD,
     prior_mean: Array | None = None,
+    *,
+    design_bounds: tuple[float, float] = (-1.0, 1.0),
 ):
     """Linear state-space model with the default Gaussian prior.
 
@@ -183,15 +176,17 @@ def create_linear_ssm(
         prior_mean: Array | None
             Mean of the Gaussian parameter prior. ``None`` uses the default
             ``(14.7, 0, 3)``.
+        design_bounds: tuple[float, float]
+            Control inputs of the normalised designs -1 and 1.
 
     Returns:
         SSM
-            Likelihood and prior bundled for inference-only use.
+            Likelihood of normalised designs and prior, bundled for inference-only use.
     """
     from robayesed.envs.types import SSM
 
     return SSM(
-        likelihood=LinearLikelihood(),
+        likelihood=map_designs(LinearLikelihood(), AffineDesignMap(*design_bounds)),
         prior=_create_prior(prior_std, prior_mean),
     )
 
