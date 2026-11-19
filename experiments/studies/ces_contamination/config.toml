@@ -74,15 +74,14 @@ wandb_group = "ces-contamination-rsac"
 wandb_mode = "online"
 
 [evaluation]
+# Float64 deployment; the paper evaluates every policy on the banks in [campaign].evaluation_seeds.
 enable_x64 = true
-# The evaluator reserves this default for exploratory comparisons.
-evaluation_seed = 8989
+matmul_precision = "highest"
 num_trajectories = 4096
 # Contrastive denominator size, including the generating parameter.
 num_spce_samples = 262144
 trajectory_batch_size = 32
 parameter_batch_size = 4096
-bootstrap_draws = 8192
 
 [campaign]
 objectives = ["sibson", "arimoto"]

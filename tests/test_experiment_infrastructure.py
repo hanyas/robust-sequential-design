@@ -10,7 +10,7 @@ from jax import random
 from experiments.shared.artifacts import mark_complete
 from experiments.shared.artifacts import verify_checksums
 from experiments.shared.artifacts import write_json
-from experiments.shared.sampling import scenario_keys
+from experiments.evaluate import scenario_keys
 from experiments.shared.statistics import bootstrap_indices
 from experiments.shared.statistics import paired_mean_summary
 

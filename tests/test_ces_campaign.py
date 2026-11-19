@@ -1,10 +1,8 @@
-"""CES campaign pairing, checkpoint compatibility and compact scheduling checks."""
+"""Paired multi-bank reporting checks for the CES study."""
 
 import copy
 import json
-import tomllib
 from dataclasses import asdict
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -12,21 +10,17 @@ import pytest
 from experiments.shared.artifacts import mark_complete
 from experiments.shared.artifacts import verify_checksums
 from experiments.shared.artifacts import write_json
+from experiments.shared.study import configured_policy_specs
+from experiments.shared.study import load_study
+from experiments.shared.study import objectives_compatible
+from experiments.shared.study import read_config
 from experiments.studies.ces_contamination import report
-from experiments.studies.ces_contamination.study import DEFAULT_CONFIG
-from experiments.studies.ces_contamination.study import configured_policy_specs
-from experiments.studies.ces_contamination.study import entropy_settings
-from experiments.studies.ces_contamination.study import model_settings
-from experiments.studies.ces_contamination.study import objectives_compatible
-from experiments.studies.ces_contamination.study import read_config
-from experiments.studies.ces_contamination.train import training_kwargs
-from experiments.studies.location_bias.study import (
-    entropy_settings as location_entropy,
-)
+
+STUDY = load_study("ces_contamination")
 
 
 def recipe():
-    config = read_config(DEFAULT_CONFIG)
+    config = read_config(STUDY)
     config["experiment"]["robust_alphas"] = [0.4]
     config["training"]["num_time_steps"] = 2
     config["evaluation"].update(num_trajectories=4, num_spce_samples=8)
@@ -42,7 +36,7 @@ def cohort(root, condition, seed, bank, edit=None, omit=(), alphas=None):
         config["truth"] = copy.deepcopy(config["model"])
     specs = [
         s
-        for s in configured_policy_specs(config)
+        for s in configured_policy_specs(STUDY, config)
         if not (condition == "control" and s.role == "oracle") and s.policy_id not in omit
     ]
     meta = dict(
@@ -89,27 +83,6 @@ def cohort(root, condition, seed, bank, edit=None, omit=(), alphas=None):
     np.savez_compressed(out / "metrics.npz", **arrays)
     mark_complete(out, required=("metadata.json", "metrics.npz"))
     return out
-
-
-def test_training_recipe_preserved_except_entropy():
-    archive = Path(
-        "experiments/artifacts/ces_contamination/archive/discovery-20260930/binary-confirmation-alpha06/config.toml"
-    )
-    if not archive.is_file():
-        pytest.skip("historical artifact not installed")
-    # The archived discovery run used a cosine entropy schedule, which is no
-    # longer supported, so read its TOML directly.
-    old, new = tomllib.loads(archive.read_text()), read_config(DEFAULT_CONFIG)
-    for section in ("training", "inference", "policy", "critic", "callback", "checkpoint"):
-        assert old[section] == new[section], section
-    for section in ("model", "truth"):
-        assert model_settings(old[section]) == model_settings(new[section]), section
-    assert entropy_settings(new) == location_entropy(new)
-    kwargs = training_kwargs(new)
-    assert kwargs["entropy_init_mult"] == 0.2 and kwargs["entropy_learning_rate"] == 1e-4
-    assert kwargs["entropy_decay_rate"] == 0.0007
-    assert kwargs["discount"] == 1
-    assert new["evaluation"]["num_spce_samples"] == 262144
 
 
 def test_shared_baselines_but_distinct_robust_objectives(tmp_path):

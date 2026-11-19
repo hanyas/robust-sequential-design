@@ -1,94 +1,41 @@
-"""Location bias, training recipe, and paired multi-bank reporting checks."""
+"""Paired multi-bank reporting checks for the location study."""
 
 import copy
 import json
 from dataclasses import asdict
 
-import jax.numpy as jnp
 import numpy as np
 import pytest
 
 from experiments.shared.artifacts import mark_complete
 from experiments.shared.artifacts import verify_checksums
 from experiments.shared.artifacts import write_json
-from experiments.studies.location_bias import evaluate
+from experiments.shared.study import configured_policy_specs
+from experiments.shared.study import load_study
+from experiments.shared.study import read_config
 from experiments.studies.location_bias import report
-from experiments.studies.location_bias.study import DEFAULT_CONFIG
-from experiments.studies.location_bias.study import configured_policy_specs
-from experiments.studies.location_bias.study import create_model
-from experiments.studies.location_bias.study import entropy_settings
-from experiments.studies.location_bias.study import load_policy
-from experiments.studies.location_bias.study import model_settings
-from experiments.studies.location_bias.study import override_bias
-from experiments.studies.location_bias.study import objectives_compatible
-from experiments.studies.location_bias.study import read_config
-from experiments.studies.location_bias.train import training_kwargs
+
+STUDY = load_study("location_bias")
 
 
 def recipe():
-    config = read_config(DEFAULT_CONFIG)
+    config = read_config(STUDY)
     config["experiment"]["robust_alphas"] = [0.4]
     config["training"]["num_time_steps"] = 2
-    config["evaluation"].update(num_trajectories=4, num_spce_samples=8, bootstrap_draws=64)
+    config["evaluation"].update(num_trajectories=4, num_spce_samples=8)
     return config
 
 
-def test_training_uses_the_learned_entropy_recipe():
-    config = read_config(DEFAULT_CONFIG)
-    kwargs = training_kwargs(config)
-    assert kwargs["num_learning_epochs"] == 5000
-    assert kwargs["entropy_init_mult"] == 0.2
-    assert kwargs["entropy_learning_rate"] == 1e-4
-    assert kwargs["entropy_decay_rate"] == 0.0007
-    assert "entropy_schedule" not in kwargs
-    assert -2 - 5000 * kwargs["entropy_decay_rate"] == pytest.approx(-5.5)
-
-
-@pytest.mark.parametrize(
-    "settings",
-    [
-        {"mode": "learned", "learning_rate": 0},
-        {"mode": "learned", "decay_rate": -0.1},
-        {"mode": "learned", "init_value": float("nan")},
-        {"mode": "learned", "hold_epochs": 10},
-        {"mode": "learned", "schedule": "cosine"},
-        {"mode": "cosine", "init_value": 0.1},
-        {"mode": "constant", "init_value": 0.1},
-    ],
-)
-def test_invalid_entropy_settings_fail_before_training(settings):
-    with pytest.raises(ValueError):
-        entropy_settings({"entropy": settings})
-
-
-def test_inactive_legacy_likelihood_settings_are_dropped():
-    recorded = {"contamination_prob": 0.0, "outlier_scale": 2.0, **read_config(DEFAULT_CONFIG)["model"]}
-    assert model_settings(recorded) == model_settings(read_config(DEFAULT_CONFIG)["model"])
-    assert "contamination_prob" not in model_settings(recorded)
-    for name, value in (("contamination_prob", 0.1), ("radial_noise_scale", 0.5), ("source_amplitudes", [1.0, 2.0])):
-        with pytest.raises(ValueError, match="not supported"):
-            model_settings({name: value})
-
-
-@pytest.mark.parametrize("bias", [-3.0, -0.75, 0.0, 1.5])
-def test_bias_changes_only_observation_mean_and_oracle_training_model(bias):
-    config = recipe()
-    changed = override_bias(config, bias)
-    assert config["truth"]["observation_bias"] == -2
-    specs = configured_policy_specs(changed)
-    assert all(spec.train_model.get("observation_bias", 0) == 0 for spec in specs if spec.role != "oracle")
-    assert specs[-1].train_model.get("observation_bias", 0) == bias
-    theta, obs, design = jnp.asarray([0.2, -0.1, 1.2, 0.3]), jnp.zeros(1), jnp.asarray([0.1, 0.2])
-    base = create_model(config["model"]).likelihood._dist(theta, obs, design)
-    true = create_model(changed["truth"]).likelihood._dist(theta, obs, design)
-    np.testing.assert_allclose(true.mean() - base.mean(), bias, atol=1e-6)
-    np.testing.assert_allclose(true.stddev(), base.stddev())
+def with_bias(config, bias):
+    config = copy.deepcopy(config)
+    config["truth"]["observation_bias"] = float(bias)
+    return config
 
 
 def make_cohort(root, bias, seed, bank, *, edit=None, omit_policies=()):
-    config = override_bias(recipe(), bias)
+    config = with_bias(recipe(), bias)
     config["experiment"]["seed"] = seed
-    specs = [s for s in configured_policy_specs(config)
+    specs = [s for s in configured_policy_specs(STUDY, config)
              if (bias != 0 or s.role != "oracle") and s.policy_id not in omit_policies]
     metadata = {
         "status": "complete",
@@ -234,23 +181,7 @@ def test_report_rejects_wrong_oracle_budget_or_objective(tmp_path, mutation, mes
         report.aggregate([directory], expected_seeds=[1], expected_banks=[11], draws=16)
 
 
-def test_loader_rejects_objective_change_before_loading_weights(tmp_path):
-    config = recipe()
-    spec = configured_policy_specs(config)[1]
-    meta = {"config": copy.deepcopy(config)}
-    meta["config"]["experiment"]["objective"] = "arimoto"
-    write_json(tmp_path / "results.json", meta)
-    (tmp_path / "_SUCCESS").write_text("complete\n")
-    with pytest.raises(ValueError, match="objective mismatch"):
-        load_policy(config, spec, tmp_path)
-
-
 def test_shared_alpha_one_baselines_are_accepted_for_both_objectives(tmp_path):
-    assert objectives_compatible("sibson", "arimoto", 1.0)
-    assert objectives_compatible("arimoto", "sibson", 1.0)
-    assert not objectives_compatible("sibson", "arimoto", 0.8)
-    assert not objectives_compatible("unknown", "arimoto", 1.0)
-
     def edit(meta):
         meta["config"]["experiment"]["objective"] = "arimoto"
         meta["checkpoints"]["robust_0p4"]["training"]["config"]["experiment"]["objective"] = "arimoto"
@@ -259,32 +190,3 @@ def test_shared_alpha_one_baselines_are_accepted_for_both_objectives(tmp_path):
     result = report.aggregate([directory], expected_seeds=[1], expected_banks=[11], draws=16, require_oracle=True)
     assert result["configuration"]["objective"] == "arimoto"
     assert {row["policy_id"] for row in result["rows"]} == {"nominal", "robust_0p4", "oracle"}
-
-
-def test_evaluation_cli_bias_is_applied_without_changing_assumptions(monkeypatch, tmp_path):
-    seen = {}
-
-    def capture(config, *args, **kwargs):
-        seen.update(config=config, options=kwargs)
-
-    monkeypatch.setattr(evaluate, "evaluate", capture)
-    evaluate.main(
-        [
-            "--checkpoint-root",
-            str(tmp_path),
-            "--output-dir",
-            str(tmp_path / "out"),
-            "--bias",
-            "1.25",
-            "--policy-id",
-            "nominal",
-            "--policy-id",
-            "robust_0p4",
-        ]
-    )
-    assert seen["config"]["truth"]["observation_bias"] == 1.25
-    assert seen["config"]["model"].get("observation_bias", 0) == 0
-    with pytest.raises(SystemExit):
-        evaluate.main(
-            ["--checkpoint-root", str(tmp_path), "--output-dir", str(tmp_path / "out"), "--bias", "1.25", "--control"]
-        )

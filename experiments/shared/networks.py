@@ -1,15 +1,15 @@
-"""Pooling networks shared by the studies, with independent policy and critic builders."""
+"""Pooling policy and critic builders configured from a study's ``policy`` and ``critic`` sections."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 from typing import Any
 
 from distrax import Block
 from flax import nnx
 
 from robayesed.critic import CriticHead
+from robayesed.critic import PoolingCriticEnsemble
 from robayesed.critic import create_pooling_critic_ensemble
 from robayesed.policy import MLP
 from robayesed.policy import GaussPoolingPolicy
@@ -19,34 +19,12 @@ from robayesed.policy import PoolingEncoder
 from robayesed.policy import Tanh
 
 
-@dataclass(frozen=True)
-class PolicySettings:
-    """Architecture and log-std settings for a Gaussian pooling policy."""
-
-    encoder_hidden: list[int]
-    encoder_pooling: int
-    head_hidden: list[int]
-    init_log_std: float
-    min_log_std: float
-    max_log_std: float
-
-
-@dataclass(frozen=True)
-class CriticSettings:
-    """Architecture settings for a pooling critic ensemble."""
-
-    encoder_hidden: list[int]
-    encoder_pooling: int
-    head_hidden: list[int]
-    ensemble_size: int
-
-
-def pooling_encoder(settings: PolicySettings | CriticSettings, model, *, rngs: nnx.Rngs):
+def pooling_encoder(settings: Mapping[str, Any], model, *, rngs: nnx.Rngs) -> PoolingEncoder:
     """Build a pooled encoder over (observation, design) pairs.
 
     Args:
-        settings: PolicySettings | CriticSettings
-            Encoder hidden widths and pooling width.
+        settings: Mapping[str, Any]
+            Section with ``encoder_hidden`` and ``encoder_pooling``.
         model
             Model providing ``obs_dim``, ``design_dim`` and ``normalizer``.
         rngs: nnx.Rngs
@@ -58,18 +36,18 @@ def pooling_encoder(settings: PolicySettings | CriticSettings, model, *, rngs: n
     """
     return PoolingEncoder(
         tokenizer=PairTokenizer(obs_dim=model.obs_dim, design_dim=model.design_dim, normalizer=model.normalizer),
-        hidden_dim=settings.encoder_hidden,
-        pooling_dim=settings.encoder_pooling,
+        hidden_dim=settings["encoder_hidden"],
+        pooling_dim=settings["encoder_pooling"],
         rngs=rngs,
     )
 
 
-def build_policy(settings: PolicySettings, model, *, rngs: nnx.Rngs) -> GaussPoolingPolicy:
-    """Build a policy without constructing training state or critics.
+def build_policy(settings: Mapping[str, Any], model, *, rngs: nnx.Rngs) -> GaussPoolingPolicy:
+    """Build a tanh-squashed Gaussian pooling policy.
 
     Args:
-        settings: PolicySettings
-            Policy architecture.
+        settings: Mapping[str, Any]
+            The ``policy`` section: encoder and head widths and the log-std bounds.
         model
             Model providing ``obs_dim``, ``design_dim`` and ``normalizer``.
         rngs: nnx.Rngs
@@ -77,29 +55,29 @@ def build_policy(settings: PolicySettings, model, *, rngs: nnx.Rngs) -> GaussPoo
 
     Returns:
         GaussPoolingPolicy
-            Tanh-squashed Gaussian pooling policy.
+            Untrained policy.
     """
     return GaussPoolingPolicy(
         encoder=pooling_encoder(settings, model, rngs=rngs),
         decoder=MultiHeadGaussDecoder(
-            input_dim=settings.encoder_pooling + model.obs_dim + model.design_dim,
-            hidden_dim=settings.head_hidden,
+            input_dim=settings["encoder_pooling"] + model.obs_dim + model.design_dim,
+            hidden_dim=settings["head_hidden"],
             output_dim=model.design_dim,
-            init_log_std=settings.init_log_std,
-            min_log_std=settings.min_log_std,
-            max_log_std=settings.max_log_std,
+            init_log_std=settings["init_log_std"],
+            min_log_std=settings["min_log_std"],
+            max_log_std=settings["max_log_std"],
             rngs=rngs,
         ),
         bijector=Block(Tanh(), ndims=1),
     )
 
 
-def build_critics(settings: CriticSettings, model, *, rngs: nnx.Rngs):
-    """Build critics, consuming the caller's RNG stream after policy initialization.
+def build_critics(settings: Mapping[str, Any], model, *, rngs: nnx.Rngs) -> PoolingCriticEnsemble:
+    """Build the critic ensemble, consuming the caller's RNG stream after the policy.
 
     Args:
-        settings: CriticSettings
-            Critic architecture and ensemble size.
+        settings: Mapping[str, Any]
+            The ``critic`` section: encoder and head widths and the ensemble size.
         model
             Model providing ``obs_dim``, ``design_dim`` and ``normalizer``.
         rngs: nnx.Rngs
@@ -113,40 +91,12 @@ def build_critics(settings: CriticSettings, model, *, rngs: nnx.Rngs):
         encoder_factory=lambda rngs: pooling_encoder(settings, model, rngs=rngs),
         head_factory=lambda rngs: CriticHead(
             decoder=MLP(
-                input_dim=settings.encoder_pooling + model.obs_dim + 2 * model.design_dim,
-                hidden_dim=settings.head_hidden,
+                input_dim=settings["encoder_pooling"] + model.obs_dim + 2 * model.design_dim,
+                hidden_dim=settings["head_hidden"],
                 output_dim=1,
                 rngs=rngs,
             )
         ),
-        num_heads=settings.ensemble_size,
+        num_heads=settings["ensemble_size"],
         rngs=rngs,
     )
-
-
-def policy_settings(values: Mapping[str, Any]) -> PolicySettings:
-    """Read policy architecture fields from one configuration section.
-
-    Args:
-        values: Mapping[str, Any]
-            Configuration section; keys other than the settings fields are ignored.
-
-    Returns:
-        PolicySettings
-            The policy architecture.
-    """
-    return PolicySettings(**{name: values[name] for name in PolicySettings.__dataclass_fields__})
-
-
-def critic_settings(values: Mapping[str, Any]) -> CriticSettings:
-    """Read critic architecture fields from one configuration section.
-
-    Args:
-        values: Mapping[str, Any]
-            Configuration section; keys other than the settings fields are ignored.
-
-    Returns:
-        CriticSettings
-            The critic architecture.
-    """
-    return CriticSettings(**{name: values[name] for name in CriticSettings.__dataclass_fields__})

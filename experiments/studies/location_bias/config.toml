@@ -84,14 +84,11 @@ wandb_group = "location-bias-rsac"
 wandb_mode = "online"
 
 [evaluation]
-# The evaluator reserves this default for exploratory comparisons. The paper
-# evaluates every policy on the banks 10007, 10009, 10037, 10039, 10061, 10067,
-# 10069, 10079, 10091 and 10093 (pass each with --evaluation-seed).
-evaluation_seed = 8989
+# Float64 deployment; the paper evaluates every policy on the banks in [campaign].evaluation_seeds.
 enable_x64 = true
 matmul_precision = "highest"
 num_trajectories = 4096
+# Contrastive denominator size, including the generating parameter.
 num_spce_samples = 262144
 trajectory_batch_size = 32
 parameter_batch_size = 256
-bootstrap_draws = 8192

@@ -65,21 +65,17 @@ def capture_source_manifest() -> dict:
     affinity = None
     if hasattr(os, "sched_getaffinity"):
         affinity = sorted(os.sched_getaffinity(0))
-    runner = Path(__file__).resolve()
     modules = []
     namespaces = []
     for name, module in sorted(tuple(sys.modules.items())):
         if module is None:
             continue
-        filename = getattr(module, "__file__", None)
-        is_runner = filename is not None and Path(filename).resolve() == runner
-        belongs = (
-            name == "robayesed"
-            or name.startswith("robayesed.")
-            or (name == "experiments" or name.startswith("experiments."))
-        )
-        if not belongs and not is_runner:
+        if name == "__main__":
+            # A stage run with ``python -m`` is loaded as ``__main__``; record it under its module name.
+            name = getattr(getattr(module, "__spec__", None), "name", None) or name
+        if not (name in ("robayesed", "experiments") or name.startswith(("robayesed.", "experiments."))):
             continue
+        filename = getattr(module, "__file__", None)
         if filename is None:
             namespaces.append(name)
             continue
@@ -96,13 +92,12 @@ def capture_source_manifest() -> dict:
                 "path": str(source),
                 "sha256": hashlib.sha256(contents).hexdigest(),
                 "size_bytes": len(contents),
-                "is_runner": is_runner,
             }
         )
     return {
         "schema_version": 1,
         "captured_at_utc": datetime.now(timezone.utc).isoformat(),
-        "source_scope": "loaded robayesed and experiments Python modules, including this runner",
+        "source_scope": "loaded robayesed and experiments Python modules, including the entry module",
         "source_hash_semantics": "source files on disk at startup; launch frozen snapshots to prevent import/file drift",
         "modules": modules,
         "namespace_packages_without_source": namespaces,
