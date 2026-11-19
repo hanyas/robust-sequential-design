@@ -10,8 +10,7 @@ import numpy as np
 import pytest
 from flax import nnx
 
-from robayesed.bamdp import _rsac_core
-from robayesed.bamdp import _rsac_pooling
+from robayesed.bamdp import _rsac
 from robayesed.bamdp import actor_critic
 from robayesed.bamdp import cosine_entropy_schedule
 from robayesed.bamdp import exponential_entropy_schedule
@@ -100,7 +99,7 @@ def test_custom_schedule_rejects_bad_values_at_the_epoch_they_appear(value):
 @pytest.mark.parametrize("learning_rate, decay", [(3e-4, 0), (0.0, 0), (None, 0.01)])
 def test_schedule_cannot_compete_with_automatic_tuning(learning_rate, decay):
     with pytest.raises(ValueError, match="entropy_learning_rate=None"):
-        _rsac_core.init_entropy_state(
+        _rsac.init_entropy_state(
             init_value=0.02,
             design_dim=2,
             learning_rate=learning_rate,
@@ -110,8 +109,8 @@ def test_schedule_cannot_compete_with_automatic_tuning(learning_rate, decay):
 
 
 def test_legacy_fixed_and_automatic_entropy_initialization():
-    fixed = _rsac_core.init_entropy_state(init_value=0.02, design_dim=2, learning_rate=None)
-    automatic = _rsac_core.init_entropy_state(init_value=0.03, design_dim=2, learning_rate=3e-4)
+    fixed = _rsac.init_entropy_state(init_value=0.02, design_dim=2, learning_rate=None)
+    automatic = _rsac.init_entropy_state(init_value=0.03, design_dim=2, learning_rate=3e-4)
     assert fixed.optimizer is None
     assert automatic.optimizer is not None
     assert float(fixed.module.value) == pytest.approx(0.02)
@@ -123,7 +122,7 @@ def test_legacy_fixed_and_automatic_entropy_initialization():
 def test_public_dispatch_and_epoch_schedule_reach_compiled_updates(monkeypatch, scheduled):
     # Exercise the actual public dispatch and epoch loops; stub expensive SMC
     # and learning, retaining the real entropy state and a compiled reader.
-    backend = _rsac_pooling
+    backend = _rsac
     policy = GaussPoolingPolicy(encoder=None, decoder=None, bijector=None)
     critics = PoolingCriticEnsemble(encoder=None, heads=None, num_heads=2)
     targets = PoolingCriticEnsemble(encoder=None, heads=None, num_heads=2)

@@ -10,7 +10,7 @@ from flax import nnx
 
 from robayesed.arch import MLP
 from robayesed.arch import PoolingEncoder
-from robayesed.bamdp import _rsac_pooling
+from robayesed.bamdp import _rsac
 from robayesed.bamdp import actor_critic
 from robayesed.critic import CriticHead
 from robayesed.critic import create_pooling_critic_ensemble
@@ -71,8 +71,8 @@ def test_alpha_one_training_matches_for_ten_epochs(monkeypatch):
         # Force resample/move so objective-dependent MCMC targets are exercised.
         ess_threshold=1.1,
     )
-    original_collect = _rsac_pooling.collect_rollout
-    original_step = _rsac_pooling.training_step
+    original_collect = _rsac.collect_rollout
+    original_step = _rsac.training_step
     traces = {}
     trace = {}
 
@@ -100,8 +100,8 @@ def test_alpha_one_training_matches_for_ten_epochs(monkeypatch):
         )
         return metrics
 
-    monkeypatch.setattr(_rsac_pooling, "collect_rollout", collect)
-    monkeypatch.setattr(_rsac_pooling, "training_step", step)
+    monkeypatch.setattr(_rsac, "collect_rollout", collect)
+    monkeypatch.setattr(_rsac, "training_step", step)
     for objective in ("sibson", "arimoto"):
         trace = {"rollouts": [], "updates": [], "epochs": []}
         selected = env.with_objective(objective)

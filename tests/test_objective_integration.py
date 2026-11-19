@@ -9,8 +9,8 @@ from distrax import Block
 from flax import nnx
 
 from robayesed.arch import PoolingEncoder
-from robayesed.bamdp import _rsac_pooling
-from robayesed.bamdp._smc_core import smc_for_bamdp
+from robayesed.bamdp import _rsac
+from robayesed.bamdp._smc import smc_for_bamdp
 from robayesed.envs import create_linear_bamdp
 from robayesed.envs import create_linear_kalman_bamdp
 from robayesed.envs.priors import GaussianPrior
@@ -76,7 +76,7 @@ def test_arimoto_rollout_initialization_and_updates_reach_rsac(inference):
     env = env.with_objective("arimoto")
     policy = UniformPoolingPolicy(jnp.array([-1.0]), jnp.array([1.0]))
     alpha = 0.6
-    rollout = _rsac_pooling.collect_rollout(
+    rollout = _rsac.collect_rollout(
         jax.random.PRNGKey(6), policy, env.dynamics, alpha=alpha, num_time_steps=2, num_sim_envs=3
     )
     assert jnp.all(jnp.isfinite(rollout.rewards))

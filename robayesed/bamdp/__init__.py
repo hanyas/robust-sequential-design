@@ -1,8 +1,8 @@
 """Public API of the bamdp package."""
 
-from ._smc_core import resample_history
-from ._smc_core import smc_for_bamdp
-from ._smc_core import smc_step
+from ._smc import resample_history
+from ._smc import smc_for_bamdp
+from ._smc import smc_step
 from .actor_critic import actor_critic
 from .actor_critic import execute_policy
 from .schedules import cosine_entropy_schedule
