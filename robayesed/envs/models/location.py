@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from functools import partial
 from typing import Callable
 from typing import NamedTuple
@@ -71,14 +70,13 @@ _DEFAULT_PRIOR_MEAN = jnp.zeros(_DEFAULT_PARAM_DIM)
 _DEFAULT_PRIOR_COV = jnp.eye(_DEFAULT_PARAM_DIM)
 
 
-def create_location_ssm(exponent: float = 2.0, noise_scale: float = 0.5, *, smoothing: float = 1e-4, prior=None):
+def create_location_ssm(exponent: float = 2.0, noise_scale: float = 0.5, *, prior=None):
     """Location-finding state-space model with the default Gaussian prior.
 
     Args:
         exponent: Power applied to the Euclidean source distance in the
             likelihood. ``2.0`` reproduces the original task.
         noise_scale: Observation noise standard deviation in the likelihood.
-        smoothing: Fixed source-field softening ``m``; not an inferred parameter.
         prior: Optional source-coordinate prior; defaults to the original
             four-dimensional standard Gaussian.
 
@@ -88,10 +86,8 @@ def create_location_ssm(exponent: float = 2.0, noise_scale: float = 0.5, *, smoo
     from robayesed.envs.types import SSM
     from robayesed.envs.types import Normalizer
 
-    if not math.isfinite(smoothing) or smoothing <= 0:
-        raise ValueError("smoothing must be finite and positive")
     return SSM(
-        likelihood=LocationLikelihood(exponent=exponent, noise_scale=noise_scale, smoothing=smoothing),
+        likelihood=LocationLikelihood(exponent=exponent, noise_scale=noise_scale),
         prior=GaussianPrior(mean=_DEFAULT_PRIOR_MEAN, cov=_DEFAULT_PRIOR_COV) if prior is None else prior,
         normalizer=Normalizer(low=_OBSERVATION_LOW, high=_OBSERVATION_HIGH),
     )
@@ -105,7 +101,6 @@ def create_location_bamdp(
     exponent: float = 2.0,
     noise_scale: float = 0.5,
     *,
-    smoothing: float = 1e-4,
     prior=None,
 ):
     """Location-finding BA-MDP with an SMC belief and robust info-gain reward.
@@ -122,8 +117,6 @@ def create_location_bamdp(
         exponent: Power applied to the Euclidean source distance in the
             likelihood. ``2.0`` reproduces the original task.
         noise_scale: Observation noise standard deviation in the likelihood.
-        smoothing: Fixed source-field softening used by training simulation,
-            belief updates, and rewards. Build a separate SSM for a true DGP.
         prior: Optional source-coordinate prior shared by training simulation
             and inference; defaults to the original standard Gaussian.
 
@@ -135,7 +128,7 @@ def create_location_bamdp(
     from robayesed.envs.factories import create_smc_bamdp
 
     return create_smc_bamdp(
-        create_location_ssm(exponent=exponent, noise_scale=noise_scale, smoothing=smoothing, prior=prior),
+        create_location_ssm(exponent=exponent, noise_scale=noise_scale, prior=prior),
         kernel=kernel,
         ess_threshold=ess_threshold,
         resample_fn=resample_fn,
