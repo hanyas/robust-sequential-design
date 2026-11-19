@@ -23,7 +23,10 @@ def load_plan(path: Path) -> dict:
     for task in plan["tasks"]:
         if file_hash(Path(task["config_path"])) != task["config_sha256"]:
             raise ValueError(f"configuration changed after planning: {task['config_path']}")
-        if task["module"] != f"experiments.studies.{plan['study']}.train":
+        if task["module"] not in (
+            f"experiments.studies.{plan['study']}.train",
+            f"experiments.studies.{plan['study']}.finetune",
+        ):
             raise ValueError("task does not belong to the planned study")
     return plan
 
