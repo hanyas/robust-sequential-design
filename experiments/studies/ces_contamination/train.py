@@ -108,7 +108,7 @@ def train_policy(config: dict, spec: PolicySpec, output_dir: Path | str) -> Path
         raise ValueError("checkpoint.every_epochs must be nonnegative; report_every_epochs must be positive")
     rngs = nnx.Rngs(config["experiment"]["seed"])
     policy = build_policy(config, env, rngs=rngs)
-    critics = build_critics(critic_settings(config["critic"]), env, tokenizer="pair", rngs=rngs)
+    critics = build_critics(critic_settings(config["critic"]), env, rngs=rngs)
     output_dir.mkdir(parents=True, exist_ok=False)
     write_run_manifest(
         output_dir,

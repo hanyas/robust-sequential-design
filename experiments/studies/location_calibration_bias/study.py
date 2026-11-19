@@ -308,7 +308,7 @@ def build_policy(config: dict, model, *, rngs=None):
     """Build a policy from its architecture and seed, without training state."""
     if rngs is None:
         rngs = nnx.Rngs(config["experiment"]["seed"])
-    return pooling_policy(policy_settings(config["policy"]), model, tokenizer="pair", rngs=rngs)
+    return pooling_policy(policy_settings(config["policy"]), model, rngs=rngs)
 
 
 def load_policy(config: dict, spec: PolicySpec, run_dir: Path | str):
@@ -358,12 +358,10 @@ def load_policy(config: dict, spec: PolicySpec, run_dir: Path | str):
     return policy
 
 
-def planned_tasks(*, config_path: Path | None, campaign: Path, kind: str, source_root: Path | None = None):
+def planned_tasks(*, config_path: Path | None, campaign: Path, kind: str):
     """Enumerate the configured alpha policies and calibration-aware oracle."""
     from experiments.shared.tasks import training_task
 
-    if kind == "finetune" or source_root is not None:
-        raise ValueError("this study trains fresh policies")
     path = config_path or DEFAULT_CONFIG
     config = read_config(path)
     seeds = config["experiment"].get("seeds", [config["experiment"]["seed"]])

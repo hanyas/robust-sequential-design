@@ -45,11 +45,11 @@ def test_manifest_rejects_changed_config_and_edited_tasks(tmp_path: Path):
     task = {
         "config_path": str(config),
         "config_sha256": file_hash(config),
-        "module": "experiments.studies.linear_prior_contamination.train",
+        "module": "experiments.studies.ces_contamination.train",
     }
     plan = {
         "schema_version": 1,
-        "study": "linear_prior_contamination",
+        "study": "ces_contamination",
         "tasks": [task],
         "tasks_sha256": fingerprint([task]),
     }

@@ -40,7 +40,6 @@ def training_task(
     scenario: str,
     arguments: list[str],
     initialization: str = "fresh",
-    entrypoint: str = "train",
 ) -> Task:
     """Bind a study task to its explicit configuration and artifact directory."""
     if type(seed) is not int or not 0 <= seed < 2**32:
@@ -55,7 +54,7 @@ def training_task(
         scenario,
         initialization,
         str(output.resolve()),
-        f"experiments.studies.{study}.{entrypoint}",
+        f"experiments.studies.{study}.train",
         ("--config", str(config.resolve()), *arguments, "--output-dir", str(output.resolve())),
         str(config.resolve()),
         file_hash(config),

@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
-from typing import Literal
 
 from distrax import Block
 from flax import nnx
@@ -18,9 +17,6 @@ from robayesed.policy import MultiHeadGaussDecoder
 from robayesed.policy import PairTokenizer
 from robayesed.policy import PoolingEncoder
 from robayesed.policy import Tanh
-from robayesed.policy import TransitionTokenizer
-
-TokenizerKind = Literal["pair", "transition"]
 
 
 @dataclass(frozen=True)
@@ -45,23 +41,20 @@ class CriticSettings:
     ensemble_size: int
 
 
-def pooling_encoder(settings: PolicySettings | CriticSettings, model, *, tokenizer: TokenizerKind, rngs: nnx.Rngs):
-    """Build an encoder using the study's explicit history convention."""
-    tokenizers = {"pair": PairTokenizer, "transition": TransitionTokenizer}
+def pooling_encoder(settings: PolicySettings | CriticSettings, model, *, rngs: nnx.Rngs):
+    """Build a pooled encoder over (observation, design) pairs."""
     return PoolingEncoder(
-        tokenizer=tokenizers[tokenizer](
-            obs_dim=model.obs_dim, design_dim=model.design_dim, normalizer=model.normalizer
-        ),
+        tokenizer=PairTokenizer(obs_dim=model.obs_dim, design_dim=model.design_dim, normalizer=model.normalizer),
         hidden_dim=settings.encoder_hidden,
         pooling_dim=settings.encoder_pooling,
         rngs=rngs,
     )
 
 
-def build_policy(settings: PolicySettings, model, *, tokenizer: TokenizerKind, rngs: nnx.Rngs) -> GaussPoolingPolicy:
+def build_policy(settings: PolicySettings, model, *, rngs: nnx.Rngs) -> GaussPoolingPolicy:
     """Build a policy without constructing training state or critics."""
     return GaussPoolingPolicy(
-        encoder=pooling_encoder(settings, model, tokenizer=tokenizer, rngs=rngs),
+        encoder=pooling_encoder(settings, model, rngs=rngs),
         decoder=MultiHeadGaussDecoder(
             input_dim=settings.encoder_pooling + model.obs_dim + model.design_dim,
             hidden_dim=settings.head_hidden,
@@ -75,10 +68,10 @@ def build_policy(settings: PolicySettings, model, *, tokenizer: TokenizerKind, r
     )
 
 
-def build_critics(settings: CriticSettings, model, *, tokenizer: TokenizerKind, rngs: nnx.Rngs):
+def build_critics(settings: CriticSettings, model, *, rngs: nnx.Rngs):
     """Build critics, consuming the caller's RNG stream after policy initialization."""
     return create_pooling_critic_ensemble(
-        encoder_factory=lambda rngs: pooling_encoder(settings, model, tokenizer=tokenizer, rngs=rngs),
+        encoder_factory=lambda rngs: pooling_encoder(settings, model, rngs=rngs),
         head_factory=lambda rngs: CriticHead(
             decoder=MLP(
                 input_dim=settings.encoder_pooling + model.obs_dim + 2 * model.design_dim,
@@ -92,11 +85,11 @@ def build_critics(settings: CriticSettings, model, *, tokenizer: TokenizerKind, 
     )
 
 
-def policy_settings(values: Mapping[str, Any], *, prefix: str = "") -> PolicySettings:
-    """Read architecture fields, including historical prefixed checkpoint keys."""
-    return PolicySettings(**{name: values[prefix + name] for name in PolicySettings.__dataclass_fields__})
+def policy_settings(values: Mapping[str, Any]) -> PolicySettings:
+    """Read policy architecture fields from one configuration section."""
+    return PolicySettings(**{name: values[name] for name in PolicySettings.__dataclass_fields__})
 
 
-def critic_settings(values: Mapping[str, Any], *, prefix: str = "") -> CriticSettings:
+def critic_settings(values: Mapping[str, Any]) -> CriticSettings:
     """Read critic architecture fields from one configuration section."""
-    return CriticSettings(**{name: values[prefix + name] for name in CriticSettings.__dataclass_fields__})
+    return CriticSettings(**{name: values[name] for name in CriticSettings.__dataclass_fields__})
