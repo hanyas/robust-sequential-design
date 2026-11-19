@@ -9,11 +9,10 @@ import pytest
 from jax import random
 from jax.scipy.stats import norm
 
-from experiments.studies.ces_contamination.likelihoods import CESLikelihood
 from experiments.studies.location_bias.likelihoods import create_location_likelihood
 from robayesed.envs import AffineDesignMap
+from robayesed.envs import CESLikelihood
 from robayesed.envs import DesignMapped
-from robayesed.envs import ElasticityLikelihood
 from robayesed.envs import GaussianLikelihood
 from robayesed.envs import create_cartpole_ssm
 from robayesed.envs import create_htd_ssm
@@ -97,8 +96,7 @@ def ces_inputs(u=50.0, swap=True):
     theta = jnp.asarray([0.5, 1 / 3, 1 / 3, 1 / 3, u])
     first = jnp.asarray([1.0, 2.0, 3.0])
     second = jnp.asarray([3.0, 1.0, 2.0]) if swap else jnp.asarray([90.0, 90.0, 90.0])
-    design = (jnp.concatenate([first, second]) - 50.005) / 49.995
-    return theta, jnp.zeros(1), design
+    return theta, jnp.zeros(1), jnp.concatenate([first, second])
 
 
 def rounded_levels(levels):
@@ -121,10 +119,9 @@ def test_rounded_ces_ratings_take_their_level_probabilities(levels):
     assert likelihood.log_prob(jnp.asarray([0.37]), theta, obs, design) == -jnp.inf
 
 
-@pytest.mark.parametrize("model", ["elasticity", "ces"])
 @pytest.mark.parametrize("swap", [True, False])
-def test_censored_ratings_integrate_to_one_and_match_samples(model, swap):
-    likelihood = ElasticityLikelihood() if model == "elasticity" else CESLikelihood()
+def test_censored_ratings_integrate_to_one_and_match_samples(swap):
+    likelihood = CESLikelihood()
     theta, obs, design = ces_inputs(swap=swap)
     lower = float(jnp.exp(likelihood.log_prob(jnp.asarray([EPSILON]), theta, obs, design)))
     upper = float(jnp.exp(likelihood.log_prob(jnp.asarray([1 - EPSILON]), theta, obs, design)))
@@ -151,9 +148,8 @@ def finite_gradient(likelihood, y, theta, obs, design):
 @pytest.mark.parametrize("swap", [True, False])
 def test_rating_gradients_stay_finite_at_the_censoring_bounds(swap):
     theta, obs, design = ces_inputs(swap=swap)
-    for likelihood in (ElasticityLikelihood(), CESLikelihood()):
-        for value in (EPSILON, 0.5, 1 - EPSILON):
-            assert finite_gradient(likelihood, [value], theta, obs, design)
+    for value in (EPSILON, 0.5, 1 - EPSILON):
+        assert finite_gradient(CESLikelihood(), [value], theta, obs, design)
     rounded = CESLikelihood(rating_num_levels=2)
     for value in rounded_levels(2):
         assert finite_gradient(rounded, [value], theta, obs, design)

@@ -8,11 +8,10 @@ from pathlib import Path
 import jax.numpy as jnp
 import numpy as np
 
-from experiments.studies.ces_contamination.likelihoods import CESLikelihood
-from robayesed.envs.models.elasticity import ElasticityPrior
-from robayesed.envs.models.elasticity import make_elasticity_proposal
+from robayesed.envs.models.ces import CESPrior
+from robayesed.envs.models.ces import create_ces_ssm
+from robayesed.envs.models.ces import make_ces_proposal
 from robayesed.envs.types import SSM
-from robayesed.envs.types import Normalizer
 
 DEFAULT_CONFIG = Path(__file__).with_name("config.toml")
 BENCHMARK = "ces"
@@ -80,25 +79,21 @@ def create_model(settings: dict) -> SSM:
 
     Returns:
         SSM
-            Prior, likelihood and observation normalizer.
+            Prior, likelihood of normalised designs and observation normalizer.
     """
     settings = model_settings(settings)
-    prior = ElasticityPrior(
+    prior = CESPrior(
         rho_concentration=tuple(settings["rho_concentration"]),
         alpha_concentration=jnp.asarray(settings["alpha_concentration"]),
         u_log_loc=settings["u_log_loc"],
         u_log_scale=settings["u_log_scale"],
     )
-    return SSM(
-        prior=prior,
-        likelihood=CESLikelihood(tau=settings["tau"], rating_num_levels=settings.get("rating_num_levels", 0)),
-        normalizer=Normalizer(low=0.0, high=1.0),
-    )
+    return create_ces_ssm(tau=settings["tau"], rating_num_levels=settings.get("rating_num_levels", 0), prior=prior)
 
 
 def make_proposal(scale: float):
     """Random-walk proposal in the unconstrained CES parameter space."""
-    return make_elasticity_proposal(scale=scale)
+    return make_ces_proposal(scale=scale)
 
 
 def deployment_condition(model: dict, truth: dict) -> str:
@@ -138,7 +133,8 @@ def trajectory_diagnostics(model: SSM, trajectory) -> tuple[dict, dict]:
     physical = likelihood.physical_design(trajectory.designs)
     ratings = np.asarray(trajectory.observations[:, 1:, 0])
     distances = np.asarray(jnp.linalg.norm(physical[..., :3] - physical[..., 3:], axis=-1))
-    censored = (ratings <= likelihood.epsilon) | (ratings >= 1 - likelihood.epsilon)
+    epsilon = likelihood.model.epsilon
+    censored = (ratings <= epsilon) | (ratings >= 1 - epsilon)
     summary = {
         "basket_distance_mean_by_stage": distances.mean(axis=0).tolist(),
         "rating_censored_fraction_by_stage": censored.mean(axis=0).tolist(),

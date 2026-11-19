@@ -10,10 +10,10 @@ from robayesed.envs.factories import create_smc_bamdp
 from robayesed.envs.models.cartpole import CartpoleLikelihood
 from robayesed.envs.models.cartpole import create_cartpole_bamdp
 from robayesed.envs.models.cartpole import create_cartpole_ssm
-from robayesed.envs.models.elasticity import ElasticityLikelihood
-from robayesed.envs.models.elasticity import ElasticityPrior
-from robayesed.envs.models.elasticity import create_elasticity_bamdp
-from robayesed.envs.models.elasticity import create_elasticity_ssm
+from robayesed.envs.models.ces import CESLikelihood
+from robayesed.envs.models.ces import CESPrior
+from robayesed.envs.models.ces import create_ces_bamdp
+from robayesed.envs.models.ces import create_ces_ssm
 from robayesed.envs.models.htd import HTDDesignMap
 from robayesed.envs.models.htd import HTDLikelihood
 from robayesed.envs.models.htd import HTDPrior
@@ -43,10 +43,10 @@ __all__ = [
     "AffineDesignMap",
     "BAMDP",
     "BeliefDynamics",
+    "CESLikelihood",
+    "CESPrior",
     "CartpoleLikelihood",
     "DesignMapped",
-    "ElasticityLikelihood",
-    "ElasticityPrior",
     "GaussianLikelihood",
     "GaussianMixturePrior",
     "GaussianPrior",
@@ -66,8 +66,8 @@ __all__ = [
     "create_kalman_bamdp",
     "create_cartpole_bamdp",
     "create_cartpole_ssm",
-    "create_elasticity_bamdp",
-    "create_elasticity_ssm",
+    "create_ces_bamdp",
+    "create_ces_ssm",
     "create_htd_bamdp",
     "create_htd_ssm",
     "create_linear_bamdp",

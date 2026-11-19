@@ -23,8 +23,8 @@ evaluated under the binary truth with deterministic designs.
   particles, alpha 0.9 to 0.2 for both objectives; the paper tables show 0.8, 0.6,
   0.4 and 0.2) and its campaign of
   ten evaluation banks, 4,096 trajectories per bank and K = 262,144 contrastive samples.
-- `likelihoods.py`: continuous and rounded CES rating likelihoods.
-- `study.py`: model construction, the deployment condition (`binary`) and basket
+- `study.py`: model construction from `robayesed.envs.models.ces` (continuous or
+  rounded ratings), the deployment condition (`binary`) and basket
   and censoring diagnostics.
 
 ## Run
