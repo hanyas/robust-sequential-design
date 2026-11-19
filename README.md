@@ -40,7 +40,7 @@ discounting models; `examples/mcmc/` demonstrates the particle belief updates.
 |---|---|
 | `studies/location_bias` | Source localization under sensor calibration bias |
 | `studies/ces_contamination` | Preference elicitation under an extreme response style |
-| `studies/robustness_mechanisms` | Contamination-sensitivity, pointwise-gain and design-selection figures |
+| `studies/mechanisms` | Contamination-sensitivity, pointwise-gain and design-selection figures |
 
 A campaign trains, evaluates and reports one study from a frozen copy of the
 source, locally or on Slurm:
@@ -55,9 +55,9 @@ python -m experiments.campaign report --campaign CAMPAIGN_DIR
 The diagnostic figures and the paper tables are regenerated with
 
 ```bash
-python -m experiments.studies.robustness_mechanisms.contamination_sensitivity.plot --recompute
-python -m experiments.studies.robustness_mechanisms.pointwise_gain.plot --recompute
-python -m experiments.studies.robustness_mechanisms.design_selection.plot --recompute
+python -m experiments.studies.mechanisms.contamination_sensitivity.plot --recompute
+python -m experiments.studies.mechanisms.pointwise_gain.plot --recompute
+python -m experiments.studies.mechanisms.design_selection.plot --recompute
 python -m experiments.paper.reports
 python -m experiments.paper.regret_tables
 ```

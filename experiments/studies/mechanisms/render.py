@@ -7,7 +7,7 @@ from pathlib import Path
 
 from experiments.shared.artifacts import ARTIFACT_ROOT
 
-FIGURE_ROOT = ARTIFACT_ROOT / "robustness_mechanisms"
+FIGURE_ROOT = ARTIFACT_ROOT / "mechanisms"
 
 
 def render_tikz(output, stem, source, panels):

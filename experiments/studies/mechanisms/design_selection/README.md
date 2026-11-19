@@ -14,6 +14,6 @@ alpha = 0, 0.1, ..., 1; its `*_display` columns place each switch at its exact
 crossing rounded to the nearest tenth, as drawn in the paper. `validation.json`
 records the exact switch points.
 
-Run `python -m experiments.studies.robustness_mechanisms.design_selection.plot`;
+Run `python -m experiments.studies.mechanisms.design_selection.plot`;
 add `--recompute` to regenerate the table. Default output:
-`experiments/artifacts/robustness_mechanisms/design_selection/`.
+`experiments/artifacts/mechanisms/design_selection/`.

@@ -3,7 +3,7 @@
 import argparse
 from pathlib import Path
 
-from experiments.studies.robustness_mechanisms.render import FIGURE_ROOT, render_tikz
+from experiments.studies.mechanisms.render import FIGURE_ROOT, render_tikz
 from .model import calculate
 
 

@@ -7,6 +7,6 @@ image and is negative in between. `config.json` holds the prior, alpha values an
 point budget; `model.py` computes the gains and selects the plotted points;
 `pointwise_gain.tex` is the TikZ style.
 
-Run `python -m experiments.studies.robustness_mechanisms.pointwise_gain.plot`;
+Run `python -m experiments.studies.mechanisms.pointwise_gain.plot`;
 add `--recompute` to regenerate the table. Default output:
-`experiments/artifacts/robustness_mechanisms/pointwise_gain/`.
+`experiments/artifacts/mechanisms/pointwise_gain/`.

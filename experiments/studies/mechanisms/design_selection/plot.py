@@ -5,7 +5,7 @@ import json
 import math
 from pathlib import Path
 
-from experiments.studies.robustness_mechanisms.render import FIGURE_ROOT, render_tikz
+from experiments.studies.mechanisms.render import FIGURE_ROOT, render_tikz
 from . import model
 
 HEADER = "alpha,log,sibson,arimoto,sibson_display,arimoto_display"

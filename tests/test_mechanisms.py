@@ -5,10 +5,10 @@ import pytest
 from scipy.integrate import quad
 from scipy.special import ndtr
 
-from experiments.studies.robustness_mechanisms.contamination_sensitivity import model as contamination
-from experiments.studies.robustness_mechanisms.design_selection import model as design
-from experiments.studies.robustness_mechanisms.design_selection import plot as design_plot
-from experiments.studies.robustness_mechanisms.pointwise_gain import model as pointwise
+from experiments.studies.mechanisms.contamination_sensitivity import model as contamination
+from experiments.studies.mechanisms.design_selection import model as design
+from experiments.studies.mechanisms.design_selection import plot as design_plot
+from experiments.studies.mechanisms.pointwise_gain import model as pointwise
 
 
 @pytest.mark.parametrize("weight,mean,std", [(0.25, 0, 1), (0, 6, 5)])
