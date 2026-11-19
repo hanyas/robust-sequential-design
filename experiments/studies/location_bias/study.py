@@ -17,7 +17,7 @@ from robayesed.proposal.custom import make_cov_proposal
 
 DEFAULT_CONFIG = Path(__file__).with_name("config.toml")
 BENCHMARK = "location"
-CONDITION_KEYS = ("bias", "biases")
+CONDITION_KEY = "bias"
 
 # Likelihood variants explored before the paper, recorded at these inactive values in the
 # saved configurations and checkpoint metadata; they are dropped from the canonical settings.

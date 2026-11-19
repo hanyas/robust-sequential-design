@@ -16,7 +16,7 @@ from robayesed.envs.types import Normalizer
 
 DEFAULT_CONFIG = Path(__file__).with_name("config.toml")
 BENCHMARK = "ces"
-CONDITION_KEYS = ("condition", "conditions")
+CONDITION_KEY = "condition"
 
 # Response variants explored before the paper, recorded at these inactive values in the
 # saved configurations and checkpoint metadata; they are dropped from the canonical settings.

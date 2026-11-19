@@ -11,7 +11,8 @@ import numpy as np
 
 from experiments.shared.artifacts import file_hash, mark_complete, write_json
 from experiments.shared.statistics import crossed_bootstrap_lower_tail, crossed_bootstrap_means
-from experiments.studies.ces_contamination.report import collect_evaluations
+from experiments.report import collect_evaluations
+from experiments.shared.study import load_study
 
 SEEDS = [101,103,107,109,113,127,131,137,139,149]
 BANKS = [10007,10009,10037,10039,10061,10067,10069,10079,10091,10093]
@@ -110,7 +111,7 @@ def analyze(campaigns, output, *, objective="sibson", mean_reference=None, draws
               selection="Exploratory alpha sweep; intervals are not adjusted for selecting alpha or for multiple comparisons.")
     write_json(output/"plan.json",plan)
     print(f"Validating {len(directories)} saved evaluation bundles",flush=True)
-    cells,config,inputs=collect_evaluations(directories,conditions=["binary"])
+    cells,config,inputs=collect_evaluations(load_study("ces_contamination"),directories)
     expected={("binary",s,b) for s in SEEDS for b in BANKS}
     if set(cells)!=expected:
         raise ValueError("incomplete or extra training/evaluation grid")
@@ -139,7 +140,7 @@ def analyze(campaigns, output, *, objective="sibson", mean_reference=None, draws
     source=output/"analysis_source"
     source.mkdir()
     import experiments.shared.statistics as statistics
-    import experiments.studies.ces_contamination.report as original_report
+    import experiments.report as original_report
     sources=[Path(__file__),Path(statistics.__file__),Path(original_report.__file__)]
     for path in sources:
         (source/path.name).write_bytes(path.read_bytes())

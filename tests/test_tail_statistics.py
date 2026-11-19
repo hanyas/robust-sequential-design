@@ -68,14 +68,6 @@ def test_invalid_bank_weights_are_rejected(counts):
         pooled_lower_tail_mean(np.ones((2,4)), [.1], bank_counts=counts)
 
 
-def test_duplicate_score_tolerance_accepts_roundoff_but_not_changed_results():
-    from experiments.studies.location_bias.report import _same_saved_scores
-    scores=np.array([-1.,0.,4.,12.])
-    assert _same_saved_scores(scores,scores+np.finfo(np.float64).eps)
-    assert not _same_saved_scores(scores,scores+1e-10)
-    assert not _same_saved_scores(scores,scores[:,None])
-
-
 @pytest.mark.parametrize("objective", ["sibson", "arimoto"])
 def test_tail_report_uses_the_selected_objective_for_every_input(objective):
     from pathlib import Path

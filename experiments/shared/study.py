@@ -41,13 +41,13 @@ class Study(Protocol):
             The study's ``config.toml``.
         BENCHMARK: str
             Short benchmark name used in run names and reports.
-        CONDITION_KEYS: tuple[str, str]
-            Report field names of one deployment condition and of the list of conditions.
+        CONDITION_KEY: str
+            Report field holding the deployment condition.
     """
 
     DEFAULT_CONFIG: Path
     BENCHMARK: str
-    CONDITION_KEYS: tuple[str, str]
+    CONDITION_KEY: str
 
     def model_settings(self, settings: dict) -> dict:
         """Canonical model settings, rejecting unsupported or active legacy options."""
@@ -327,10 +327,45 @@ def create_env(study: Study, config: dict, spec: PolicySpec):
     )
 
 
-def load_policy(study: Study, config: dict, spec: PolicySpec, run_dir: Path | str):
-    """Load a completed, full-budget checkpoint after checking its training provenance.
+def check_training_record(study: Study, config: dict, spec: PolicySpec, record: dict, *, source: Path | str):
+    """Check that a checkpoint's training record matches a configured policy trained at the full budget.
 
     The deployment truth may differ; every setting used to train the policy must match.
+
+    Args:
+        study: Study
+            Study hooks.
+        config: dict
+            Study configuration.
+        spec: PolicySpec
+            Configured policy.
+        record: dict
+            The checkpoint's ``results.json``.
+        source: Path | str
+            Checkpoint or evaluation named in error messages.
+    """
+    if spec not in configured_policy_specs(study, config):
+        raise ValueError("policy specification disagrees with experiment configuration")
+    if not objectives_compatible(
+        record["config"]["experiment"]["objective"], config["experiment"]["objective"], spec.alpha
+    ):
+        raise ValueError(f"checkpoint objective mismatch: {source}")
+    expected = {**asdict(spec), "training_seed": config["experiment"]["seed"], "training_dgp": spec.train_model}
+    for name, value in expected.items():
+        recorded = record.get(name)
+        if name in ("train_model", "training_dgp") and isinstance(recorded, dict):
+            recorded = study.model_settings(recorded)
+        if recorded != value:
+            raise ValueError(f"checkpoint {name} mismatch: {source}")
+    for section in CONFIG_SECTIONS:
+        if record["config"][section] != config[section]:
+            raise ValueError(f"checkpoint {section} configuration mismatch: {source}")
+    if record.get("checkpoint_kind") != "final" or record.get("epoch") != config["training"]["num_learning_epochs"]:
+        raise ValueError(f"checkpoint is not a full-budget final policy: {source}")
+
+
+def load_policy(study: Study, config: dict, spec: PolicySpec, run_dir: Path | str):
+    """Load a completed, full-budget checkpoint after checking its training provenance.
 
     Args:
         study: Study
@@ -347,28 +382,11 @@ def load_policy(study: Study, config: dict, spec: PolicySpec, run_dir: Path | st
             Policy with the saved weights.
     """
     run_dir = Path(run_dir)
-    if spec not in configured_policy_specs(study, config):
-        raise ValueError("policy specification disagrees with experiment configuration")
     if not (run_dir / "_SUCCESS").is_file():
         raise ValueError(f"incomplete checkpoint: {run_dir}")
     verify_checksums(run_dir)
     metadata = json.loads((run_dir / "results.json").read_text())
-    if not objectives_compatible(
-        metadata["config"]["experiment"]["objective"], config["experiment"]["objective"], spec.alpha
-    ):
-        raise ValueError(f"checkpoint objective mismatch: {run_dir}")
-    expected = {**asdict(spec), "training_seed": config["experiment"]["seed"], "training_dgp": spec.train_model}
-    for name, value in expected.items():
-        recorded = metadata.get(name)
-        if name in ("train_model", "training_dgp") and isinstance(recorded, dict):
-            recorded = study.model_settings(recorded)
-        if recorded != value:
-            raise ValueError(f"checkpoint {name} mismatch: {run_dir}")
-    for section in CONFIG_SECTIONS:
-        if metadata["config"][section] != config[section]:
-            raise ValueError(f"checkpoint {section} configuration mismatch: {run_dir}")
-    if metadata.get("checkpoint_kind") != "final" or metadata.get("epoch") != config["training"]["num_learning_epochs"]:
-        raise ValueError(f"checkpoint is not a full-budget final policy: {run_dir}")
+    check_training_record(study, config, spec, metadata, source=run_dir)
     manifest = metadata.get("source_manifest")
     if not isinstance(manifest, dict) or manifest.get("path") != SOURCE_MANIFEST:
         raise ValueError(f"missing source manifest reference: {run_dir}")
