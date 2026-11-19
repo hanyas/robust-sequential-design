@@ -1,0 +1,1 @@
+"""Accepted mechanistic figure."""
