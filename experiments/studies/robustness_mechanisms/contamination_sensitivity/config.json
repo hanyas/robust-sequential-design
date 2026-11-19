@@ -25,5 +25,21 @@
       12.0
     ],
     "density_points": 801
+  },
+  "variance": {
+    "std_start": 1.0,
+    "std_stop": 5.0,
+    "points": 41,
+    "location": 6.0,
+    "density_stds": [
+      1.0,
+      2.0,
+      3.0
+    ],
+    "density_xlim": [
+      -4.0,
+      15.0
+    ],
+    "density_points": 801
   }
 }

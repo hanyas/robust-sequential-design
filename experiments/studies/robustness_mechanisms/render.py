@@ -43,6 +43,8 @@ def render_tikz(output, stem, source, panels):
             "\n"
             r"\let\oldxi\xi\renewcommand{\xi}{\raisebox{0.05ex}{\scalebox{0.9}{$\oldxi$}}}"
             "\n"
+            r"\newcommand{\timesit}[1]{\text{\fontfamily{ptm}\itshape #1}}"
+            "\n"
             r"\begin{document}\begin{tabular}{@{}c@{}}"
             "\n" + body + "\n" + r"\end{tabular}\end{document}" + "\n"
         )

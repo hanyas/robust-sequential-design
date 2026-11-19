@@ -7,7 +7,7 @@ Run commands from the repository root in the project's Python environment
 |---|---|
 | [`studies/location_bias`](studies/location_bias/README.md) | Source localization under sensor calibration bias (Table `tab:localization-spce-cvar`) |
 | [`studies/ces_contamination`](studies/ces_contamination/README.md) | Preference elicitation under extreme response style (Table `tab:ces-spce-cvar`) |
-| [`studies/robustness_mechanisms`](studies/robustness_mechanisms/README.md) | Contamination-sensitivity and design-selection figures |
+| [`studies/robustness_mechanisms`](studies/robustness_mechanisms/README.md) | Contamination-sensitivity, pointwise-gain and design-selection figures |
 
 ## Files
 

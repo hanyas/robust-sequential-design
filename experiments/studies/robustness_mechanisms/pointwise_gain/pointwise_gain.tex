@@ -1,0 +1,214 @@
+\begingroup
+\begin{tikzpicture}[baseline=0pt]
+
+\begin{axis}[
+  at={(0cm,2.22cm)},
+  anchor=south west,
+  scale only axis,
+  width=6.75cm,
+  height=2.0cm,
+  axis lines=box,
+  axis line style={black!70,line width=0.5pt},
+  tick align=inside,
+  xtick pos=both,
+  ytick pos=both,
+  tick style={black!70,line width=0.45pt},
+  major tick length=3pt,
+  minor tick length=1.4pt,
+  minor x tick num=4,
+  minor y tick num=4,
+  minor tick style={black!55,line width=0.35pt},
+  font=\small,
+  label style={font=\small},
+  ylabel style={yshift=-3pt},
+  xlabel style={yshift=3pt,text height=1.8ex,text depth=0.5ex},
+  tick label style={font=\small,text=black!75},
+  xmin=-0.05,
+  xmax=1.05,
+  ymin=-0.16,
+  ymax=2.4,
+  xtick={0,0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9,1},
+  xticklabels={},
+  ytick={0,0.5,1,1.5,2},
+  scaled ticks=false,
+  ylabel={$\Delta_\alpha^{\timesit{S}}(x,\xi)$},
+  xlabel={},
+  legend style={
+    at={(0.85,0.92)},
+    anchor=north east,
+    draw=black!75,
+    fill=white,
+    line width=0.45pt,
+    font=\scriptsize,
+    cells={anchor=west},
+    inner sep=1.5pt,
+    row sep=0pt,
+    nodes={inner xsep=1pt,inner ysep=0pt},
+    legend image post style={xscale=0.5625}
+  },
+  grid=major,
+  major grid style={black!13,line width=0.3pt}
+]
+
+\addplot[
+  black!25,
+  line width=0.4pt,
+  forget plot
+] coordinates {(-0.02,0) (1.02,0)};
+
+\addplot[
+  black!90,
+  line width=0.75pt,
+  dotted,
+  forget plot
+] coordinates {(0.9,-0.16) (0.9,2.4)};
+
+\addplot[
+  black!70,
+  line width=1.05pt,
+  solid,
+  no markers
+] table[
+  x=posterior,
+  y=sibson_alpha_0.2,
+  col sep=comma
+] {figures/pointwise_gain.csv};
+\addlegendentry{$\alpha=0.2$}
+
+\addplot[
+  black!53.5,
+  line width=1.05pt,
+  dash pattern={on 3pt off 1.5pt},
+  no markers
+] table[
+  x=posterior,
+  y=sibson_alpha_0.5,
+  col sep=comma
+] {figures/pointwise_gain.csv};
+\addlegendentry{$\alpha=0.5$}
+
+\addplot[
+  black!37,
+  line width=1.05pt,
+  dash pattern={on 4pt off 1.5pt on 0.7pt off 1.5pt},
+  no markers
+] table[
+  x=posterior,
+  y=sibson_alpha_0.8,
+  col sep=comma
+] {figures/pointwise_gain.csv};
+\addlegendentry{$\alpha=0.8$}
+
+\addplot[
+  only marks,
+  mark=o,
+  mark size=2pt,
+  mark options={
+    solid,
+    draw=black!70,
+    fill=white
+  },
+  forget plot
+] coordinates {(0.9,0)};
+
+\end{axis}
+
+
+\begin{axis}[
+  at={(0cm,0cm)},
+  anchor=south west,
+  scale only axis,
+  width=6.75cm,
+  height=2.0cm,
+  axis lines=box,
+  axis line style={black!70,line width=0.5pt},
+  tick align=inside,
+  xtick pos=both,
+  ytick pos=both,
+  tick style={black!70,line width=0.45pt},
+  major tick length=3pt,
+  minor tick length=1.4pt,
+  minor x tick num=4,
+  minor y tick num=4,
+  minor tick style={black!55,line width=0.35pt},
+  font=\small,
+  label style={font=\small},
+  ylabel style={yshift=-10pt},
+  xlabel style={yshift=3pt,text height=1.8ex,text depth=0.5ex},
+  tick label style={font=\small,text=black!75},
+  xmin=-0.05,
+  xmax=1.05,
+  ymin=-0.4,
+  ymax=0.65,
+  xtick={0,0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9,1},
+  xticklabels={$0$,$0.1$,,,,$0.5$,,,,$0.9$,$1$},
+  ytick={-0.3,0,0.3,0.6},
+  scaled ticks=false,
+  ylabel={$\Delta_\alpha^{\timesit{A}}(x,\xi)$},
+  xlabel={$p(\theta=1\mid x,\xi)$},
+  grid=major,
+  major grid style={black!13,line width=0.3pt}
+]
+
+\addplot[
+  black!25,
+  line width=0.4pt,
+  forget plot
+] coordinates {(-0.02,0) (1.02,0)};
+
+\addplot[
+  black!90,
+  line width=0.75pt,
+  dotted,
+  forget plot
+] coordinates {(0.9,-0.4) (0.9,0.65)};
+
+\addplot[
+  black!70,
+  line width=1.05pt,
+  solid,
+  no markers
+] table[
+  x=posterior,
+  y=arimoto_alpha_0.2,
+  col sep=comma
+] {figures/pointwise_gain.csv};
+
+\addplot[
+  black!53.5,
+  line width=1.05pt,
+  dash pattern={on 3pt off 1.5pt},
+  no markers
+] table[
+  x=posterior,
+  y=arimoto_alpha_0.5,
+  col sep=comma
+] {figures/pointwise_gain.csv};
+
+\addplot[
+  black!37,
+  line width=1.05pt,
+  dash pattern={on 4pt off 1.5pt on 0.7pt off 1.5pt},
+  no markers
+] table[
+  x=posterior,
+  y=arimoto_alpha_0.8,
+  col sep=comma
+] {figures/pointwise_gain.csv};
+
+\addplot[
+  only marks,
+  mark=o,
+  mark size=2pt,
+  mark options={
+    solid,
+    draw=black!70,
+    fill=white
+  },
+  forget plot
+] coordinates {(0.9,0)};
+
+\end{axis}
+
+\end{tikzpicture}
+\endgroup

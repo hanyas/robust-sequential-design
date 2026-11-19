@@ -1,4 +1,4 @@
-"""Render the contamination-sensitivity figure from its paper style and three CSV tables."""
+"""Render the contamination-sensitivity figure: the paper's location row and the variance row."""
 
 import argparse
 from pathlib import Path
@@ -18,11 +18,11 @@ def run(output, recompute=False):
     """
     if recompute or not all(
         (output / f"{name}_{kind}.csv").exists()
-        for name in ("location",)
+        for name in ("location", "variance")
         for kind in ("density", "value", "report")
     ):
         calculate(output)
-    render_tikz(output, "contamination_sensitivity", Path(__file__).parent, ["location_row"])
+    render_tikz(output, "contamination_sensitivity", Path(__file__).parent, ["location_row", "variance_row"])
 
 
 if __name__ == "__main__":
