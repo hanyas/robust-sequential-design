@@ -33,27 +33,6 @@ from robayesed.types import SMCBelief
 _NAN = jnp.array(jnp.nan)
 
 
-class ParametricDynamics(NamedTuple):
-    r"""Transition obtained by fixing $\theta$ in a :class:`Likelihood`."""
-
-    likelihood: Likelihood
-    theta: Array
-
-    @property
-    def obs_dim(self) -> int:
-        return self.likelihood.obs_dim
-
-    @property
-    def design_dim(self) -> int:
-        return self.likelihood.design_dim
-
-    def sample(self, rng_key: Array, observation: Array, design: Array) -> Array:
-        return self.likelihood.sample(rng_key, self.theta, observation, design)
-
-    def log_prob(self, next_observation: Array, observation: Array, design: Array) -> Array:
-        return self.likelihood.log_prob(next_observation, self.theta, observation, design)
-
-
 def _smc_flatten(x):
     return (x.prior, x.kernel), (
         x.likelihood,

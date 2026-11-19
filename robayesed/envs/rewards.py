@@ -17,44 +17,8 @@ from robayesed.types import BAMDPReward
 from robayesed.types import GaussianLikelihood
 from robayesed.types import KalmanBelief
 from robayesed.types import Likelihood
-from robayesed.types import MDPReward
 from robayesed.types import Prior
 from robayesed.types import SMCBelief
-
-
-def quadratic_reward(
-    goal: Array,
-    goal_cost: Array,
-    design_cost: Array,
-) -> MDPReward:
-    r"""Negative quadratic tracking cost with design regularisation.
-
-    Args:
-        goal: Array
-            Target state, shape (obs_dim,).
-        goal_cost: Array
-            Per-dimension weights on the squared state deviation.
-        design_cost: Array
-            Per-dimension weights on the squared design magnitude.
-
-    Returns:
-        MDPReward
-            ``reward_fn(observation, design) -> reward`` batched over the
-            leading axis.
-    """
-
-    @partial(jax.vmap, in_axes=(0, 0))
-    def _vmapped_fn(observation: Array, design: Array) -> Array:
-        q, dq = observation
-        x = jnp.array([q % (2.0 * jnp.pi), dq])
-        goal_penalty = jnp.sum(goal_cost * jnp.square(x - goal))
-        design_penalty = jnp.sum(design_cost * jnp.square(design))
-        return -0.5 * (goal_penalty + design_penalty)
-
-    def reward_fn(observation: Array, design: Array) -> Array:
-        return _vmapped_fn(observation, design)
-
-    return reward_fn
 
 
 def expected_info_gain_increment(

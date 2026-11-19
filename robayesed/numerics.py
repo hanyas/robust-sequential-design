@@ -1,4 +1,4 @@
-"""Exponential utility calculations shared by the MDP and BA-MDP learners."""
+"""Exponential utility calculations for the BA-MDP learners."""
 
 from __future__ import annotations
 

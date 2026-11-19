@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 from types import SimpleNamespace
 
 import jax
@@ -13,11 +12,8 @@ import pytest
 from robayesed.bamdp import _rsac_core as bamdp_core
 from robayesed.bamdp import _rsac_pooling
 from robayesed.bamdp import _rsac_recurrent
-from robayesed.mdp import _rsac_core as mdp_core
 
-mdp_backend = importlib.import_module("robayesed.mdp.actor_critic")
-
-CORES = (bamdp_core, mdp_core)
+CORES = (bamdp_core,)
 ETA = -2.03
 
 
@@ -95,7 +91,7 @@ def test_exponential_objectives_reduce_to_risk_neutral_losses(core) -> None:
     assert jnp.allclose(mean, jnp.mean(expected_values))
 
 
-@pytest.mark.parametrize("backend", [_rsac_pooling, _rsac_recurrent, mdp_backend])
+@pytest.mark.parametrize("backend", [_rsac_pooling, _rsac_recurrent])
 @pytest.mark.parametrize("risk_param", [0.0, -0.25])
 @pytest.mark.parametrize("discount", [0.0, 1.0])
 def test_terminal_targets_ignore_nonfinite_bootstrap_values(backend, risk_param, discount) -> None:

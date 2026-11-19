@@ -1,5 +1,4 @@
 from robayesed.envs.dynamics import KalmanBeliefDynamics
-from robayesed.envs.dynamics import ParametricDynamics
 from robayesed.envs.dynamics import SMCBeliefDynamics
 from robayesed.envs.factories import create_kalman_bamdp
 from robayesed.envs.factories import create_smc_bamdp
@@ -19,7 +18,6 @@ from robayesed.envs.models.htd import transform_htd_design
 from robayesed.envs.models.linear import LinearLikelihood
 from robayesed.envs.models.linear import create_linear_bamdp
 from robayesed.envs.models.linear import create_linear_kalman_bamdp
-from robayesed.envs.models.linear import create_linear_mdp
 from robayesed.envs.models.linear import create_linear_mixture_bamdp
 from robayesed.envs.models.linear import create_linear_ssm
 from robayesed.envs.models.location import LocationLikelihood
@@ -32,14 +30,11 @@ from robayesed.envs.rewards import expected_info_gain_increment
 from robayesed.envs.rewards import kalman_expected_info_gain_increment
 from robayesed.envs.rewards import kalman_expected_info_gain_reward
 from robayesed.envs.rewards import kalman_robust_info_gain_reward
-from robayesed.envs.rewards import quadratic_reward
 from robayesed.envs.rewards import robust_info_gain_reward
 from robayesed.envs.types import BAMDP
-from robayesed.envs.types import MDP
 from robayesed.envs.types import SSM
 from robayesed.envs.types import Normalizer
 from robayesed.types import BeliefDynamics
-from robayesed.types import Dynamics
 from robayesed.types import GaussianLikelihood
 from robayesed.types import Likelihood
 from robayesed.types import Prior
@@ -50,7 +45,6 @@ __all__ = [
     "CartpoleLikelihood",
     "ElasticityLikelihood",
     "ElasticityPrior",
-    "Dynamics",
     "GaussianLikelihood",
     "GaussianMixturePrior",
     "GaussianPrior",
@@ -61,9 +55,7 @@ __all__ = [
     "LinearLikelihood",
     "LocationLikelihood",
     "LogNormalPrior",
-    "MDP",
     "Normalizer",
-    "ParametricDynamics",
     "Prior",
     "SMCBeliefDynamics",
     "SSM",
@@ -79,7 +71,6 @@ __all__ = [
     "create_linear_bamdp",
     "create_linear_kalman_bamdp",
     "create_linear_mixture_bamdp",
-    "create_linear_mdp",
     "create_linear_ssm",
     "create_location_bamdp",
     "create_location_ssm",
@@ -87,7 +78,6 @@ __all__ = [
     "kalman_robust_info_gain_reward",
     "kalman_expected_info_gain_increment",
     "kalman_expected_info_gain_reward",
-    "quadratic_reward",
     "robust_info_gain_reward",
     "transform_htd_design",
 ]

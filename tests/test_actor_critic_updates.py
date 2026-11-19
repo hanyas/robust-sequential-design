@@ -1,7 +1,5 @@
 """Exercise real optimizer updates and check the critic used by the actor."""
 
-import importlib
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -27,7 +25,7 @@ from robayesed.policy import Tanh
 from robayesed.tokenizer import PairTokenizer
 from robayesed.types import Rollout
 
-BACKENDS = [_rsac_pooling, _rsac_recurrent, importlib.import_module("robayesed.mdp.actor_critic")]
+BACKENDS = [_rsac_pooling, _rsac_recurrent]
 
 
 def make_update_case(backend):
@@ -84,7 +82,7 @@ def make_update_case(backend):
     return policy_state, critic_state, entropy_state, batch
 
 
-@pytest.mark.parametrize("backend", BACKENDS, ids=["pooling", "recurrent", "mdp"])
+@pytest.mark.parametrize("backend", BACKENDS, ids=["pooling", "recurrent"])
 def test_actor_uses_updated_critic_encoder_and_heads(backend, monkeypatch):
     policy_state, critic_state, entropy_state, batch = make_update_case(backend)
     policy, critics = policy_state.module, critic_state.module

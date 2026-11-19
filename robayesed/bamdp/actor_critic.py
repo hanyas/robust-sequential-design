@@ -147,7 +147,7 @@ def actor_critic(
             takes effect when ``dynamics.kernel`` is a ``TrainableKernel``
             (a learned RWMH / IMH proposal); fixed kernels ignore it. The
             proposal is fitted each epoch to the rollout's (belief, history)
-            pairs, the RSAC analogue of the SMC score-climbing M-step.
+            pairs.
         proposal_batch_size: int | None
             Mini-batch size for the proposal M-step; defaults to
             ``shared_batch_size`` when ``None``.

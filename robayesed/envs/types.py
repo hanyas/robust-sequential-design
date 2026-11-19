@@ -15,9 +15,7 @@ from robayesed.objectives import Objective
 from robayesed.types import BAMDPReward
 from robayesed.types import BeliefDynamics
 from robayesed.types import BeliefT
-from robayesed.types import Dynamics
 from robayesed.types import Likelihood
-from robayesed.types import MDPReward
 from robayesed.types import Prior
 
 LikelihoodT = TypeVar("LikelihoodT", bound=Likelihood)
@@ -58,21 +56,6 @@ class SSM(NamedTuple, Generic[LikelihoodT, PriorT]):
     @property
     def param_dim(self) -> int:
         return self.likelihood.param_dim
-
-
-class MDP(NamedTuple):
-    """Markov decision process: sample-able dynamics + reward."""
-
-    dynamics: Dynamics
-    reward_fn: MDPReward
-
-    @property
-    def obs_dim(self) -> int:
-        return self.dynamics.obs_dim
-
-    @property
-    def design_dim(self) -> int:
-        return self.dynamics.design_dim
 
 
 class BAMDP(NamedTuple, Generic[BeliefT]):

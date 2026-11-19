@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import jax.numpy as jnp
-import optax
 from distrax import Bijector
 from flax import nnx
 from jax import Array
@@ -267,51 +266,3 @@ class UniformSetPolicy(nnx.Module):
         """
         design = self.head.sample(rng_key, sample_shape)
         return None, design, design
-
-
-@nnx.jit
-def train_gauss_set_policy(
-    policy: GaussSetPolicy,
-    optimizer: nnx.Optimizer,
-    designs: Array,
-    beliefs: SMCBelief,
-    observations: Array,
-    sign: float = 1.0,
-    *,
-    nominal_weights: Array | None = None,
-) -> tuple[Array, Array]:
-    """Maximise the log-probability of sampled designs via a single Adam step.
-
-    Args:
-        policy: GaussSetPolicy
-            Policy whose parameters will be updated.
-        optimizer: nnx.Optimizer
-            Optimiser wrapping ``policy``.
-        designs: Array
-            Flat batch of designs, shape (B, design_dim).
-        beliefs: SMCBelief
-            Flat batch of belief states (leading axis ``(B, ...)``).
-        observations: Array
-            Flat batch of observations $x_t$, shape (B, obs_dim).
-        sign: float
-            Sign multiplier on the loss: ``1.0`` maximises the mean design
-            log-probability, ``-1.0`` minimises it.
-        nominal_weights: Array | None
-            Normalised nominal posterior weights, shape (B, M). Required
-            when the tokenizer uses the nominal weight channel; otherwise
-            ignored.
-
-    Returns:
-        tuple[Array, Array]
-            Scalar M-step loss and the global L2 gradient norm before the
-            optimizer update.
-    """
-
-    def loss_fn(p: GaussSetPolicy) -> Array:
-        log_probs = p.log_prob(designs, beliefs, observations, nominal_weights=nominal_weights)
-        return -1.0 * sign * jnp.mean(log_probs)
-
-    loss, grads = nnx.value_and_grad(loss_fn)(policy)
-    grad_norm = optax.tree.norm(grads)
-    optimizer.update(policy, grads)
-    return loss, grad_norm

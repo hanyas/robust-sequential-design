@@ -132,42 +132,6 @@ def create_linear_ssm(
     )
 
 
-def create_linear_mdp(
-    theta: Array,
-    goal: Array = _DEFAULT_GOAL,
-    goal_cost: Array = _DEFAULT_GOAL_COST,
-    design_cost: Array = _DEFAULT_DESIGN_COST,
-):
-    """Linear MDP with fixed parameters and a quadratic tracking reward.
-
-    Args:
-        theta: Array
-            True system parameters bound into the dynamics.
-        goal: Array
-            Target state of the quadratic reward.
-        goal_cost: Array
-            Per-dimension weights on the squared state deviation.
-        design_cost: Array
-            Per-dimension weights on the squared design magnitude.
-
-    Returns:
-        MDP
-            Dynamics and reward bundled for training.
-    """
-    from robayesed.envs.dynamics import ParametricDynamics
-    from robayesed.envs.rewards import quadratic_reward
-    from robayesed.envs.types import MDP
-
-    likelihood = LinearLikelihood()
-    dynamics = ParametricDynamics(likelihood=likelihood, theta=theta)
-    reward_fn = quadratic_reward(goal=goal, goal_cost=goal_cost, design_cost=design_cost)
-
-    return MDP(
-        dynamics=dynamics,
-        reward_fn=reward_fn,
-    )
-
-
 def create_linear_bamdp(
     kernel: Kernel,
     num_particles: int = 128,

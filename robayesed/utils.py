@@ -20,23 +20,6 @@ from robayesed.client import select_option as select_option
 T = TypeVar("T")
 
 
-def custom_split(rng_key: Array, num: int) -> tuple[Array, Array]:
-    """Split a key into a new key and an array of num subkeys.
-
-    Args:
-        rng_key: Array
-            Key to split.
-        num: int
-            Number of subkeys to generate.
-
-    Returns:
-        tuple[Array, Array]
-            Updated key and array of subkeys.
-    """
-    keys = random.split(rng_key, num + 1)
-    return keys[0], keys[1:]
-
-
 def tree_take(tree: T, indices: Array) -> T:
     """Index into every leaf of a pytree along its leading axis.
 
@@ -75,24 +58,6 @@ def tree_buffer(initial: T, num_slots: int) -> T:
         lambda leaf: jnp.zeros((leaf.shape[0], num_slots, *leaf.shape[1:]), leaf.dtype).at[:, 0].set(leaf),
         initial,
     )
-
-
-def tree_write(buffers: T, time_index: Array | int, values: T) -> T:
-    """Write batch-leading entries into batch-major time buffers at one slot.
-
-    Args:
-        buffers: T
-            Pytree with leaves of shape ``(batch, num_slots, ...)``.
-        time_index: Array | int
-            Slot receiving the entries.
-        values: T
-            Pytree of ``(batch, ...)`` entries to write.
-
-    Returns:
-        T
-            Buffers with slot ``time_index`` replaced.
-    """
-    return jax.tree.map(lambda buf, val: buf.at[:, time_index].set(val), buffers, values)
 
 
 def prepend_tree(initial: T, history: T) -> T:

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import jax
 import jax.numpy as jnp
-import optax
 from distrax import Bijector
 from flax import nnx
 from jax import Array
@@ -339,43 +338,3 @@ class UniformRecurrentPolicy(nnx.Module):
         """
         next_design = self.head.sample(rng_key, observation.shape[:-1])
         return None, next_design, next_design
-
-
-@nnx.jit
-def train_gauss_recurrent_policy(
-    policy: GaussRecurrentPolicy,
-    optimizer: nnx.Optimizer,
-    observations: Array,
-    designs: Array,
-    sign: float = 1.0,
-) -> tuple[Array, Array]:
-    """Take a single Adam step on the pathwise log-probability.
-
-    Args:
-        policy: GaussRecurrentPolicy
-            Policy whose parameters will be updated.
-        optimizer: nnx.Optimizer
-            Optimiser wrapping ``policy``.
-        observations: Array
-            Trajectory observations, shape (T+1, N, obs_dim).
-        designs: Array
-            Trajectory designs, shape (T+1, N, design_dim).
-        sign: float
-            Multiplier on the loss. Defaults to ``+1`` (gradient descent on
-            ``+log_probs``); pass ``-1`` to flip the gradient direction
-            (e.g. when the risk parameter $\\eta_\\alpha$ is negative).
-
-    Returns:
-        tuple[Array, Array]
-            Scalar M-step loss and the global L2 gradient norm before the
-            optimizer update.
-    """
-
-    def loss_fn(p: GaussRecurrentPolicy) -> Array:
-        log_probs = p.pathwise_log_prob(observations, designs)
-        return -1.0 * sign * jnp.mean(log_probs)
-
-    loss, grads = nnx.value_and_grad(loss_fn)(policy)
-    grad_norm = optax.tree.norm(grads)
-    optimizer.update(policy, grads)
-    return loss, grad_norm

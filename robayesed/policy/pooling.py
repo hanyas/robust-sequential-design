@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import jax.numpy as jnp
-import optax
 from distrax import Bijector
 from flax import nnx
 from jax import Array
@@ -274,49 +273,3 @@ class UniformPoolingPolicy(nnx.Module):
         midpoint = 0.5 * (self.head.low + self.head.high)
         mean = jnp.broadcast_to(midpoint, observations.shape[:-2] + (self.dim,))
         return None, mean
-
-
-@nnx.jit
-def train_gauss_pooling_policy(
-    policy: GaussPoolingPolicy,
-    optimizer: nnx.Optimizer,
-    observations: Array,
-    designs: Array,
-    masks: Array,
-    targets: Array,
-    sign: float = 1.0,
-) -> tuple[Array, Array]:
-    """Take a single Adam step on a batch of decision triples.
-
-    Args:
-        policy: GaussPoolingPolicy
-            Policy whose parameters will be updated.
-        optimizer: nnx.Optimizer
-            Optimiser wrapping ``policy``.
-        observations: Array
-            Per-row observation cache, shape ``(B, T + 1, obs_dim)``.
-        designs: Array
-            Per-row design cache, shape ``(B, T, design_dim)``.
-        masks: Array
-            Per-row pair-validity mask, shape ``(B, T)``.
-        targets: Array
-            Designs to score, shape ``(B, design_dim)``.
-        sign: float
-            Multiplier on the loss. Defaults to ``+1`` (gradient descent on
-            ``+log_probs``); pass ``-1`` to flip the gradient direction
-            (e.g. when the risk parameter $\\eta_\\alpha$ is negative).
-
-    Returns:
-        tuple[Array, Array]
-            Scalar M-step loss and the global L2 gradient norm before the
-            optimizer update.
-    """
-
-    def loss_fn(p: GaussPoolingPolicy) -> Array:
-        log_probs = p.log_prob(targets, observations, designs, masks)
-        return -1.0 * sign * jnp.mean(log_probs)
-
-    loss, grads = nnx.value_and_grad(loss_fn)(policy)
-    grad_norm = optax.tree.norm(grads)
-    optimizer.update(policy, grads)
-    return loss, grad_norm

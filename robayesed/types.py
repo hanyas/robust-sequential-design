@@ -17,7 +17,6 @@ from jax import Array
 Parameters = dict[str, Any] | FrozenDict[str, Any]
 BeliefT = TypeVar("BeliefT")
 
-MDPReward: TypeAlias = Callable[[Array, Array], Array]
 BAMDPReward: TypeAlias = Callable[[float, Array, BeliefT, Array, Array], Array]
 
 
@@ -71,34 +70,6 @@ class GaussianLikelihood(Likelihood, Protocol):
         observation: Array,
         design: Array,
     ) -> tuple[Array, Array, Array]: ...
-
-
-@runtime_checkable
-class Dynamics(Protocol):
-    r"""Sample-able transition $p(x_{t+1} \mid x_t, \xi_t)$."""
-
-    @property
-    def likelihood(self) -> Likelihood: ...
-
-    @property
-    def obs_dim(self) -> int: ...
-
-    @property
-    def design_dim(self) -> int: ...
-
-    def sample(
-        self,
-        rng_key: Array,
-        observation: Array,
-        design: Array,
-    ) -> Array: ...
-
-    def log_prob(
-        self,
-        next_observation: Array,
-        observation: Array,
-        design: Array,
-    ) -> Array: ...
 
 
 @runtime_checkable
