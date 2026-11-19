@@ -86,6 +86,8 @@ class OptimizationSettings(TypedDict):
     num_shared_updates: int
     shared_batch_size: int
     policy_learning_rate: float
+    num_critic_warmup_epochs: NotRequired[int]
+    policy_update_interval: NotRequired[int]
     critic_learning_rate: float
     polyak_learning_rate: float
     max_gradient_norm: float
@@ -172,6 +174,8 @@ FIELD_SECTIONS = {
     "num_shared_updates": "optimization",
     "shared_batch_size": "optimization",
     "policy_learning_rate": "optimization",
+    "num_critic_warmup_epochs": "optimization",
+    "policy_update_interval": "optimization",
     "critic_learning_rate": "optimization",
     "polyak_learning_rate": "optimization",
     "max_gradient_norm": "optimization",
@@ -233,3 +237,12 @@ def resolved_config(config: RSACConfig) -> dict[str, Any]:
 def information_objective(config: dict[str, Any]) -> Objective:
     """Resolve the explicitly configured information objective."""
     return validate_objective(config.get("objective", "sibson"))
+
+
+def report_alphas(source: dict[str, Any]) -> tuple[float, ...]:
+    """Select report orders independently of the policy-training sweep."""
+    values = source.get("report", {}).get("alphas", source["training"]["sweep"]["alphas"][1:])
+    output = tuple(map(float, values))
+    if not output or len(set(output)) != len(output) or any(not 0 < a < 1 for a in output):
+        raise ValueError("report.alphas must contain unique values in (0, 1)")
+    return output

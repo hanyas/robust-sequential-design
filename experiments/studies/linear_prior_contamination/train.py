@@ -188,7 +188,7 @@ def train_policy(
     evaluation_key = random.PRNGKey(config.run["seed"] + 10000)
 
     def record_learning_progress(epoch: int) -> None:
-        if epoch % config.callback["eval_every"] != 0:
+        if epoch % config.callback["eval_every"] != 0 and epoch != config.optimization["num_learning_epochs"]:
             return
         history, _, log_evidence, _, _ = smc_for_bamdp(
             rng_key=evaluation_key,
@@ -230,6 +230,19 @@ def train_policy(
         if wandb_run is not None:
             wandb_run.log(metrics, step=epoch)
 
+    def record_training_metrics(epoch: int, values: dict) -> None:
+        metrics = {}
+        actor_updates = values.get("policy/updated")
+        for name, values_for_metric in values.items():
+            if (name.startswith("policy/") and name != "policy/updated") or name == "entropy/loss":
+                if actor_updates is None or not bool(jnp.any(actor_updates)):
+                    continue
+                values_for_metric = values_for_metric[actor_updates]
+            metrics[name] = float(jnp.mean(values_for_metric.astype(jnp.float32)))
+        record_event(run_dir, "training", epoch, metrics)
+        if wandb_run is not None:
+            wandb_run.log(metrics, step=epoch, commit=False)
+
     started = time.perf_counter()
     actor_critic(
         rng_key=random.PRNGKey(config.run["seed"]),
@@ -251,12 +264,15 @@ def train_policy(
         shared_batch_size=config.optimization["shared_batch_size"],
         num_design_samples=config.replay["num_design_samples"],
         policy_learning_rate=config.optimization["policy_learning_rate"],
+        num_critic_warmup_epochs=config.optimization.get("num_critic_warmup_epochs", 0),
+        policy_update_interval=config.optimization.get("policy_update_interval", 1),
         critic_learning_rate=config.optimization["critic_learning_rate"],
         polyak_learning_rate=config.optimization["polyak_learning_rate"],
         entropy_learning_rate=config.entropy["entropy_learning_rate"] or None,
         entropy_decay_rate=config.entropy["entropy_decay_rate"],
         max_gradient_norm=config.optimization["max_gradient_norm"],
         evaluation_callback=record_learning_progress,
+        metrics_callback=record_training_metrics,
     )
     training_seconds = time.perf_counter() - started
     result = {"config": logged_config, "training_seconds": training_seconds, "learning_curve": learning_curve}

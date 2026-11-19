@@ -1,9 +1,18 @@
 # Linear prior contamination
 
+Current saved campaigns are organized under
+[`experiments/artifacts/linear_prior_contamination`](../../artifacts/linear_prior_contamination/README.md):
+`shared/policies/` holds nominal-trained policies, while `mean_shift/` and
+`wide_prior/` each hold their own oracles and 50-step evaluations. The artifact
+index records coverage, seed exclusions and the preserved wide-prior setting
+with a 9.45% oracle–nominal gap relative to nominal.
+
 The nominal and robust policies use the nominal Gaussian prior. Oracle policies
 train on the contaminated Gaussian-mixture prior. All roles use IBIS with the
-same particle count and rejuvenation settings. Deployment trajectories and sPCE
-contrasts use the true mixture prior.
+same particle count and rejuvenation settings. Deployment trajectories use the
+true mixture prior. The current reporting metric is deterministic 50-step sPCE
+with K=262,144, 4,096 trajectories and ten shared evaluation seeds. The brief
+closed-form information-gain evaluation is a superseded diagnostic.
 Each robust policy's expected log score is evaluated on trajectories generated
 under that true DGP using the policy's designs. The normalized reporting density
 uses the nominal prior and likelihood, with the alpha and objective recorded in
@@ -34,11 +43,44 @@ For mixture weight `s`, `[truth]` defines
 this mixture at alpha 1. At `s=0`, the nominal policy is reused as the oracle.
 
 `[experiment].alphas` controls the trained nominal/robust policies and the
-checkpoints selected for evaluation. Each robust policy is scored only with
+checkpoints selected for evaluation. Each robust policy's reporting density uses
 its trained alpha and objective; there is no independent reporting-alpha sweep.
+This reporting score is separate from the common true-DGP Shannon EIG score.
 Planning, training, and evaluation all default to `config.toml`. Historical
 checkpoint metadata keeps its established format. Archived nominal/robust
 policies used Kalman inference; the shared IBIS setup applies to new training.
+
+The default recipe trains each policy from scratch with 256 IBIS particles and
+a constant actor learning rate of `1e-4`. Actor and entropy updates run on every
+critic update. Optional `[training].num_critic_warmup_epochs` (default `0`) delays
+actor and entropy updates; `policy_update_interval` (default `1`) sets the number
+of critic updates per actor and entropy update.
+
+The entropy multiplier starts at `0.2` and is learned with Adam at `1e-4`.
+With the default update timing, its target starts at `-1` and decreases by
+`0.0007` each epoch throughout training, reaching approximately `-2.75` after
+2500 epochs. There is no final learning-rate reduction or entropy-target hold.
+
+Monitoring evaluates the stochastic policy every 50 epochs and at the final
+epoch, using 256 trajectories, the training prior, and the current alpha and
+objective. Its random key is fixed at `seed + 10000` for the run. Monitoring has
+no entropy bonus or slew penalty; the slew penalty applies only during training.
+Only the final actor is saved as `policy.pkl`. Evaluation scores are recorded in
+`results.json` and `events.jsonl` and do not select or replace the saved actor.
+
+The wide-prior oracle collection now contains 25 training seeds at each weight
+0.15, 0.25 and 0.35. The existing coverage campaign also requests 25 seeds for
+nominal, Sibson 0.9 and Sibson 0.8 as their training expansion finishes. Other
+families retain their ten trained seeds. Evaluation reuses existing cells and
+requires every configured policy before evaluating a case; missing seeds are
+not silently omitted. The original ten evaluation seeds remain unchanged.
+
+```bash
+python experiments/artifacts/linear_prior_contamination/wide_prior/evaluate.py --list
+```
+
+The following manual workflow uses the contrastive evaluator and its
+reporting-distribution scores:
 
 ```bash
 python -m experiments.plan --study linear_prior_contamination --campaign paper-v2 \

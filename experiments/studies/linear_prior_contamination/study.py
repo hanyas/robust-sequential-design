@@ -22,6 +22,7 @@ from experiments.shared.config import read_toml
 from experiments.shared.config import rsac_config
 from experiments.shared.networks import build_policy as pooling_policy
 from experiments.shared.networks import policy_settings
+from robayesed.bamdp.schedules import validate_update_schedule
 from robayesed.envs import BAMDP
 from robayesed.envs import GaussianMixturePrior
 from robayesed.envs import create_linear_bamdp
@@ -109,6 +110,8 @@ def load_config(path: Path) -> RSACConfig:
     )
     config.run["objective"] = information_objective(source["experiment"])
     config.run["inference_method"] = inference["method"]
+    config.optimization.setdefault("num_critic_warmup_epochs", 0)
+    config.optimization.setdefault("policy_update_interval", 1)
     return config
 
 
@@ -119,7 +122,7 @@ def create_env(
     contamination_weight: float | None = None,
     contamination_mean: tuple[float, float, float] | None = None,
     contamination_std: PriorStd | None = None,
-    num_belief_particles: int = 128,
+    num_belief_particles: int = 256,
     belief_ess_threshold: float = 0.75,
     num_kernel_moves: int = 3,
     rwmh_scale: float = 1.25,
@@ -189,6 +192,12 @@ def read_config(path: Path) -> dict[str, Any]:
     config = read_toml(path)
     if config["inference"]["method"] != "ibis":
         raise ValueError("linear prior-contamination training requires inference.method='ibis'")
+    training = config["training"]
+    validate_update_schedule(
+        training["num_learning_epochs"],
+        training.get("num_critic_warmup_epochs", 0),
+        training.get("policy_update_interval", 1),
+    )
     configured_alphas(config)
     mixture_dgp_specs(config)
     return config

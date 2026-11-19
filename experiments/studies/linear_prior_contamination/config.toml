@@ -1,6 +1,6 @@
 [experiment]
 objective = "sibson"
-seeds = [23, 29, 31, 37, 41]
+seeds = [23, 29, 31, 37, 41, 43, 47, 53, 59, 61]
 num_time_steps = 50
 alphas = [1.0, 0.9, 0.8, 0.7, 0.6, 0.5]
 output_root = "experiments/artifacts/linear_prior_contamination/manual/checkpoints"
@@ -11,7 +11,7 @@ prior_std = [0.31622776601683794, 0.31622776601683794, 0.31622776601683794]
 
 [truth]
 mixture_weights = [0.0, 0.05, 0.1, 0.15, 0.2, 0.25]
-contamination_mean = [14.7, -1.0, 6.5]
+contamination_mean = [9.0, -2.0, 7.5]
 contamination_std = [0.31622776601683794, 0.31622776601683794, 0.31622776601683794]
 
 [training]
@@ -22,6 +22,8 @@ num_learning_epochs = 2500
 num_shared_updates = 32
 shared_batch_size = 2048
 policy_learning_rate = 0.0001
+num_critic_warmup_epochs = 0
+policy_update_interval = 1
 critic_learning_rate = 0.0003
 polyak_learning_rate = 0.005
 max_gradient_norm = 10.0
@@ -31,7 +33,7 @@ num_design_samples = 64
 
 [inference]
 method = "ibis"
-num_particles = 128
+num_particles = 256
 ess_threshold = 0.75
 num_mcmc_moves = 3
 rwmh_scale = 1.25
