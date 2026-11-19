@@ -24,7 +24,24 @@ Train a robust design policy (alpha = 0.6) on the two-source location-finding pr
 
 ```bash
 python examples/rsac/bamdp_location_pooling.py \
-    --alpha 0.6 --num-time-steps 10 --proposal-type custom-rwmh --num-learning-epochs 1000
+    --seed 42 \
+    --alpha 0.6 \
+    --num-time-steps 10 \
+    --exponent 2.0 \
+    --noise-scale 0.5 \
+    --num-belief-particles 1024 \
+    --proposal-type custom-rwmh \
+    --custom-rwmh-scale 0.35 \
+    --num-mcmc-moves 3 \
+    --ess-threshold 0.75 \
+    --num-sim-envs 128 \
+    --num-learning-epochs 1000 \
+    --discount 0.9 \
+    --policy-learning-rate 1e-4 \
+    --critic-learning-rate 3e-4 \
+    --entropy-init-mult 1.0 \
+    --eval-every 1 \
+    --runs-dir runs
 ```
 
 Training metrics and the final policy are written to a timestamped folder under
