@@ -14,11 +14,9 @@ from robayesed.envs.models.htd import HTDPrior
 from robayesed.envs.models.htd import create_htd_bamdp
 from robayesed.envs.models.htd import create_htd_exponent_bamdp
 from robayesed.envs.models.htd import create_htd_ssm
-from robayesed.envs.models.htd import transform_htd_design
 from robayesed.envs.models.linear import LinearLikelihood
 from robayesed.envs.models.linear import create_linear_bamdp
 from robayesed.envs.models.linear import create_linear_kalman_bamdp
-from robayesed.envs.models.linear import create_linear_mixture_bamdp
 from robayesed.envs.models.linear import create_linear_ssm
 from robayesed.envs.models.location import LocationLikelihood
 from robayesed.envs.models.location import create_location_bamdp
@@ -70,7 +68,6 @@ __all__ = [
     "create_htd_ssm",
     "create_linear_bamdp",
     "create_linear_kalman_bamdp",
-    "create_linear_mixture_bamdp",
     "create_linear_ssm",
     "create_location_bamdp",
     "create_location_ssm",
@@ -79,5 +76,4 @@ __all__ = [
     "kalman_expected_info_gain_increment",
     "kalman_expected_info_gain_reward",
     "robust_info_gain_reward",
-    "transform_htd_design",
 ]

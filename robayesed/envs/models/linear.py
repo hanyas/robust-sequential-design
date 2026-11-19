@@ -197,37 +197,3 @@ def create_linear_kalman_bamdp(
     return create_kalman_bamdp(
         create_linear_ssm(prior_std=prior_std, prior_mean=prior_mean),
     )
-
-
-def create_linear_mixture_bamdp(
-    *,
-    kernel: Kernel,
-    contamination_weight: float,
-    num_particles: int = 128,
-    ess_threshold: float = 0.75,
-    resample_fn: Callable[[Array, Array], Array] = systematic_resampling,
-    prior_std: PriorStdLike = _DEFAULT_PRIOR_STD,
-    prior_mean: Array | None = None,
-    contamination_std: PriorStdLike = _DEFAULT_PRIOR_STD,
-    contamination_mean: Array,
-):
-    """Linear BA-MDP using IBIS for a two-component Gaussian-mixture prior."""
-
-    from robayesed.envs.factories import create_smc_bamdp
-
-    ssm = create_linear_ssm(prior_std=prior_std, prior_mean=prior_mean)
-    nominal = ssm.prior
-    contaminant = _create_prior(contamination_std, contamination_mean)
-    weights = jnp.asarray([1.0 - contamination_weight, contamination_weight])
-    prior = GaussianMixturePrior(
-        log_weights=jnp.log(weights),
-        means=jnp.stack([nominal.mean, contaminant.mean]),
-        covs=jnp.stack([nominal.cov, contaminant.cov]),
-    )
-    return create_smc_bamdp(
-        ssm._replace(prior=prior),
-        kernel=kernel,
-        ess_threshold=ess_threshold,
-        resample_fn=resample_fn,
-        num_particles=num_particles,
-    )

@@ -57,25 +57,3 @@ def systematic_resampling(rng_key: Array, weights: Array) -> Array:
     grid = (jnp.arange(num_particles, dtype=weights.dtype) + u) / num_particles
     indices = jnp.searchsorted(cumsum, grid, side="right")
     return jnp.clip(indices, 0, num_particles - 1).astype(jnp.int32)
-
-
-def multinomial_resampling(rng_key: Array, weights: Array) -> Array:
-    """Multinomial resampling: i.i.d. categorical draws from the weights.
-
-    Args:
-        rng_key: Array
-            Random key.
-        weights: Array
-            Normalised weights, shape (M,).
-
-    Returns:
-        Array
-            Ancestor indices, shape (M,).
-    """
-    num_particles = weights.shape[0]
-    return random.choice(
-        key=rng_key,
-        a=jnp.arange(num_particles, dtype=jnp.int32),
-        shape=(num_particles,),
-        p=weights,
-    )

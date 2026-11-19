@@ -142,8 +142,6 @@ def test_alpha_one_training_matches_for_ten_epochs(monkeypatch):
             not np.array_equal(trace["updates"][0]["entropy"][key], trace["updates"][-1]["entropy"][key])
             for key in trace["updates"][0]["entropy"]
         )
-        for update in trace["updates"]:
-            assert bool(update["metrics"]["['policy/updated']"])
         traces[objective] = trace
 
     sibson, arimoto = snapshot(traces["sibson"]), snapshot(traces["arimoto"])

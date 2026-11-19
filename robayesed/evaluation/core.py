@@ -415,32 +415,6 @@ def estimate_log_report_gains_from_trajectories(
     return jnp.concatenate(batches, axis=1)
 
 
-def estimate_spce(
-    rng_key: Array,
-    prior: Prior,
-    likelihood: Likelihood,
-    policy: PoolingPolicy,
-    *,
-    num_trajectories: int,
-    num_parameter_samples: int,
-    num_time_steps: int,
-    stochastic: bool = True,
-) -> Array:
-    """Return the mean sequential prior-contrastive estimate for a policy."""
-    return jnp.mean(
-        estimate_pointwise_spce(
-            rng_key=rng_key,
-            prior=prior,
-            likelihood=likelihood,
-            policy=policy,
-            num_trajectories=num_trajectories,
-            num_parameter_samples=num_parameter_samples,
-            num_time_steps=num_time_steps,
-            stochastic=stochastic,
-        )
-    )
-
-
 def log_report_gain(candidate_log_scores: Array, baseline_log_scores: Array) -> Array:
     """Return matched candidate-minus-baseline posterior log scores."""
     candidate_log_scores = jnp.asarray(candidate_log_scores)

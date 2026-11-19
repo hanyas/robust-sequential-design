@@ -35,8 +35,6 @@ def actor_critic(
     shared_batch_size: int,
     num_design_samples: int,
     policy_learning_rate: float = 3e-4,
-    num_critic_warmup_epochs: int = 0,
-    policy_update_interval: int = 1,
     critic_learning_rate: float = 3e-4,
     polyak_learning_rate: float = 0.005,
     entropy_learning_rate: float | None = 3e-4,
@@ -98,12 +96,6 @@ def actor_critic(
             (M).
         policy_learning_rate: float
             Adam learning rate for the policy.
-        num_critic_warmup_epochs: int
-            Initial learning epochs that collect policy rollouts and fit only
-            the critics and targets. Actor and entropy optimizers remain fixed.
-        policy_update_interval: int
-            Critic updates per actor and entropy update, after critic warm-up.
-            The counter continues across epoch boundaries.
         critic_learning_rate: float
             Adam learning rate for the critic ensemble.
         polyak_learning_rate: float
@@ -114,7 +106,7 @@ def actor_critic(
             ``entropy_init_mult`` unless ``entropy_schedule`` is provided.
         entropy_decay_rate: float
             Per-epoch decrement applied to ``entropy_target``. Only takes
-            effect when ``entropy_learning_rate`` is set, after critic warm-up.
+            effect when ``entropy_learning_rate`` is set.
         entropy_schedule: EntropySchedule | None
             Optional callable from zero-based learning epoch to a finite,
             positive scalar multiplier. Evaluated before each epoch's updates;
@@ -143,10 +135,8 @@ def actor_critic(
             metric is an array with one entry per shared update. Receives
             an empty dict when there are no updates. ``entropy/value`` is
             the applied multiplier; ``policy/action_entropy`` is the sampled
-            conditional action entropy on replay histories. Actor and entropy
-            loss metrics are zero on critic-only steps; use ``policy/updated``
-            to select actual actor updates when summarizing them. The existing
-            ``evaluation_callback(epoch)`` interface and timing are unchanged.
+            conditional action entropy on replay histories; ``entropy/target``
+            is the current (decaying) target entropy.
 
     Returns:
         GaussPoolingPolicy
@@ -178,8 +168,6 @@ def actor_critic(
         shared_batch_size=shared_batch_size,
         num_design_samples=num_design_samples,
         policy_learning_rate=policy_learning_rate,
-        num_critic_warmup_epochs=num_critic_warmup_epochs,
-        policy_update_interval=policy_update_interval,
         critic_learning_rate=critic_learning_rate,
         polyak_learning_rate=polyak_learning_rate,
         entropy_learning_rate=entropy_learning_rate,

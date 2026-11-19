@@ -278,23 +278,6 @@ class HistoryInfo(NamedTuple):
     resampled: Array
 
 
-class BeliefMoments(NamedTuple):
-    """Weighted posterior statistics computed from SMC particles.
-
-    Attributes:
-        mean: Array
-            Weighted posterior mean.
-        var: Array
-            Weighted posterior variance.
-        quantiles: Array
-            Weighted posterior quantiles.
-    """
-
-    mean: Array
-    var: Array
-    quantiles: Array
-
-
 class BeliefInfo(NamedTuple):
     """Per-step diagnostics produced during an SMC belief update.
 

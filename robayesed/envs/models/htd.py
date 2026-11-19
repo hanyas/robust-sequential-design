@@ -78,20 +78,6 @@ class HTDPrior(NamedTuple):
         return jnp.where((k > 0.0) & (eta >= 0.0), logp_k + logp_eta, -jnp.inf)
 
 
-def transform_htd_design(design: Array, *, log_k_mean: float = HTDPrior().log_k_mean) -> Array:
-    """Map normalized ``(..., 2)`` designs to ``(delay, immediate reward)``.
-
-    Apply the DAD exp/sigmoid mapping to ``z = _DESIGN_SCALE * design``.
-    The policy enforces ``[-1, 1]^2``; this helper does not clip. The
-    likelihood computes discounted values directly in log space instead
-    of materializing physical delays.
-    """
-    raw_design = _DESIGN_SCALE * design
-    delay = jnp.exp(raw_design[..., 0] - log_k_mean)
-    reward = DELAYED_REWARD * jax.nn.sigmoid(raw_design[..., 1])
-    return jnp.stack([delay, reward], axis=-1)
-
-
 class HTDLikelihood(NamedTuple):
     r"""Hard binary choices: ``y=1`` immediate, ``y=0`` delayed.
 

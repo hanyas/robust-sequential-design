@@ -25,7 +25,6 @@ from robayesed.numerics import broadcast_mask as broadcast_mask
 from robayesed.numerics import exp_transform as exp_transform
 from robayesed.numerics import exponential_mean as exponential_mean
 from robayesed.numerics import exponential_mse as exponential_mse
-from robayesed.numerics import masked_max as masked_max
 from robayesed.numerics import masked_mean as masked_mean
 from robayesed.numerics import soft_value as soft_value
 from robayesed.policy import Policy

@@ -12,7 +12,6 @@ from robayesed.envs.models.cartpole import create_cartpole_bamdp
 from robayesed.envs.models.cartpole import create_cartpole_ssm
 from robayesed.envs.models.linear import LinearLikelihood
 from robayesed.envs.models.linear import create_linear_bamdp
-from robayesed.envs.models.linear import create_linear_mixture_bamdp
 from robayesed.envs.models.linear import create_linear_ssm
 from robayesed.envs.models.location import LocationLikelihood
 from robayesed.envs.models.location import create_location_bamdp
@@ -32,10 +31,8 @@ from robayesed.inference.imh import create_log_independent_kernel
 from robayesed.inference.kalman import initialize_kalman_belief
 from robayesed.inference.kalman import update_kalman_belief
 from robayesed.inference.rwmh import create_learned_random_walk_kernel
-from robayesed.inference.tilting import alpha_expectation
 from robayesed.inference.tilting import log_alpha_target
 from robayesed.inference.tilting import log_path_likelihood
-from robayesed.inference.tilting import nominal_expectation
 from robayesed.inference.tilting import nominal_log_weights_from_alpha
 from robayesed.inference.types import Kernel
 from robayesed.inference.types import TrainableKernel
@@ -57,7 +54,6 @@ from robayesed.tokenizer import PairTokenizer
 from robayesed.tokenizer import TransitionTokenizer
 from robayesed.types import BeliefDynamics
 from robayesed.types import BeliefInfo
-from robayesed.types import BeliefMoments
 from robayesed.types import Cache
 from robayesed.types import GaussianLikelihood
 from robayesed.types import History
@@ -75,7 +71,6 @@ __all__ = [
     "BAMDP",
     "BeliefDynamics",
     "BeliefInfo",
-    "BeliefMoments",
     "Cache",
     "CartpoleLikelihood",
     "ReplayBuffer",
@@ -115,7 +110,6 @@ __all__ = [
     "ParameterProposal",
     "Tokenizer",
     "TransitionTokenizer",
-    "alpha_expectation",
     "create_smc_bamdp",
     "create_kalman_bamdp",
     "create_cartpole_bamdp",
@@ -126,7 +120,6 @@ __all__ = [
     "create_log_independent_kernel",
     "create_pooling_critic_ensemble",
     "create_linear_bamdp",
-    "create_linear_mixture_bamdp",
     "create_linear_ssm",
     "create_location_bamdp",
     "create_location_ssm",
@@ -134,7 +127,6 @@ __all__ = [
     "initialize_smc_belief",
     "log_alpha_target",
     "log_path_likelihood",
-    "nominal_expectation",
     "nominal_log_weights_from_alpha",
     "prepend_tree",
     "pretrain_parameter_proposal",

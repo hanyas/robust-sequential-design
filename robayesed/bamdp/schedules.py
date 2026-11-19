@@ -1,4 +1,4 @@
-"""Update timing and entropy schedules for SAC."""
+"""Training-epoch schedules for the SAC entropy multiplier."""
 
 from __future__ import annotations
 
@@ -9,29 +9,6 @@ import jax.numpy as jnp
 from jax import Array
 
 EntropySchedule = Callable[[int], float | Array]
-
-
-def validate_update_schedule(
-    num_learning_epochs: int,
-    num_critic_warmup_epochs: int,
-    policy_update_interval: int,
-) -> None:
-    """Validate update timing before allocating learner state.
-
-    Args:
-        num_learning_epochs: int
-            Total learning epochs, including critic warm-up.
-        num_critic_warmup_epochs: int
-            Initial epochs without actor or entropy updates.
-        policy_update_interval: int
-            Positive number of critic updates per actor update.
-    """
-    if type(num_learning_epochs) is not int or num_learning_epochs < 0:
-        raise ValueError("num_learning_epochs must be a nonnegative integer")
-    if type(num_critic_warmup_epochs) is not int or not 0 <= num_critic_warmup_epochs <= num_learning_epochs:
-        raise ValueError("num_critic_warmup_epochs must be an integer between zero and num_learning_epochs")
-    if type(policy_update_interval) is not int or policy_update_interval < 1:
-        raise ValueError("policy_update_interval must be a positive integer")
 
 
 def exponential_entropy_schedule(

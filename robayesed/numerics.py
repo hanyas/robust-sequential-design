@@ -84,28 +84,6 @@ def masked_mean(values: Array, mask: Array | None) -> Array:
     return jnp.sum(mask_values(values, mask)) / jnp.maximum(jnp.sum(mask_b), 1.0)
 
 
-def masked_max(values: Array, mask: Array | None) -> Array:
-    """Maximum over all valid entries.
-
-    Args:
-        values: Array
-            Values to reduce, of arbitrary shape.
-        mask: Array | None
-            Binary validity mask, broadcast over extra leading axes of
-            ``values``. None includes every entry.
-
-    Returns:
-        Array
-            Scalar maximum, or zero if the mask has no valid entries.
-    """
-    mask_b = broadcast_mask(mask, values.shape)
-    if mask_b is None:
-        return jnp.max(values)
-    valid = mask_b.astype(bool)
-    maximum = jnp.max(jnp.where(valid, values, -jnp.inf))
-    return jnp.where(jnp.any(valid), maximum, 0.0)
-
-
 def exponential_mse(
     predictions: Array,
     targets: Array,
