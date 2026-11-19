@@ -134,21 +134,13 @@ def trajectory_diagnostics(model: SSM, trajectory) -> tuple[dict, dict]:
             Summary statistics, and per-trajectory arrays including ``true_standardized_residuals``.
     """
     likelihood = model.likelihood
-    locations = likelihood._bijector().forward(trajectory.designs)
+    locations = likelihood.physical_design(trajectory.designs)
     sources = trajectory.parameters.reshape(-1, likelihood.num_sources, likelihood.design_dim)
     nearest = jnp.min(jnp.linalg.norm(locations[:, :, None] - sources[:, None], axis=-1), axis=-1)
-
-    def distribution_moments(theta, observations, designs):
-        def at_step(observation, design):
-            distribution = likelihood._dist(theta, observation, design)
-            return distribution.mean(), distribution.stddev()
-
-        return jax.vmap(at_step)(observations, designs)
-
-    means, scales = jax.vmap(distribution_moments)(
-        trajectory.parameters, trajectory.observations[:, :-1], trajectory.designs
+    means = jax.vmap(lambda theta, designs: jax.vmap(lambda design: likelihood.mean(theta, design))(designs))(
+        trajectory.parameters, trajectory.designs
     )
-    residuals = (trajectory.observations[:, 1:, 0] - means) / scales
+    residuals = (trajectory.observations[:, 1:, 0] - means) / likelihood.noise_scale
     locations, nearest, residuals = map(np.asarray, (locations, nearest, residuals))
     summary = {
         "nearest_source_distance_mean_by_stage": nearest.mean(axis=0).tolist(),

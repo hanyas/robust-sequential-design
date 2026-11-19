@@ -52,7 +52,8 @@ def test_mala_preserves_a_tempered_gaussian_posterior_and_cached_densities():
         particles, jnp.full(n, -jnp.log(n)), jnp.full(n, 1 / n), jnp.arange(n), log_prior, log_likelihood(particles)
     )
     moved, acceptance = create_mala_kernel(step_size=0.9, num_moves=3).apply(
-        jax.random.PRNGKey(42), alpha, prior, likelihood, belief, observations, designs, 1
+        jax.random.PRNGKey(42), alpha, prior, likelihood, belief, observations, designs, 1,
+        objective="sibson",
     )
     assert 0.4 < float(acceptance) < 1.0
     np.testing.assert_allclose(moved.particles.mean(), mean, atol=0.035)

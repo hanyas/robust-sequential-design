@@ -37,7 +37,6 @@ def test_outer_smc_uses_rsac_entropy_inside_utility(alpha, objective):
         jax.random.PRNGKey(9),
         policy,
         env.dynamics,
-        env.reward_fn,
         alpha=alpha,
         slew_rate=slew,
         entropy_mult=beta,
@@ -78,7 +77,7 @@ def test_arimoto_rollout_initialization_and_updates_reach_rsac(inference):
     policy = UniformPoolingPolicy(jnp.array([-1.0]), jnp.array([1.0]))
     alpha = 0.6
     rollout = _rsac_pooling.collect_rollout(
-        jax.random.PRNGKey(6), policy, env.dynamics, env.reward_fn, alpha=alpha, num_time_steps=2, num_sim_envs=3
+        jax.random.PRNGKey(6), policy, env.dynamics, alpha=alpha, num_time_steps=2, num_sim_envs=3
     )
     assert jnp.all(jnp.isfinite(rollout.rewards))
     if inference == "kalman":

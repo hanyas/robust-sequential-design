@@ -23,16 +23,6 @@ _CHOICE_NOISE_OFFSET = 1e-3
 _DESIGN_SCALE = 6.0
 
 
-def _resolve_lapse_prob(epsilon: float | None, lapse_prob: float | None) -> float:
-    """Merge the ``epsilon`` alias into ``lapse_prob``, defaulting to 0.01 and checking it lies in [0, 0.5]."""
-    if epsilon is not None and lapse_prob is not None and epsilon != lapse_prob:
-        raise ValueError("epsilon and lapse_prob must agree when both are supplied")
-    value = lapse_prob if lapse_prob is not None else (0.01 if epsilon is None else epsilon)
-    if not math.isfinite(value) or not 0.0 <= value <= 0.5:
-        raise ValueError("lapse_prob must be finite and lie in [0, 0.5]")
-    return float(value)
-
-
 class HTDPrior(NamedTuple):
     """Independent prior over positive ``theta = (k, eta)``.
 
@@ -94,20 +84,16 @@ class HTDLikelihood(NamedTuple):
 
     Designs in ``[-1, 1]^2`` are scaled by 6 into a log delay, shifted by ``log_k_mean``, and an immediate-reward logit.
     ``inner_exponent`` and ``outer_exponent`` are fixed discount-curve powers; unit powers give hyperbolic discounting.
+    ``lapse_prob`` is the fixed probability of a random choice on either side.
     """
 
     obs_dim: int = 1
     param_dim: int = 2
     design_dim: int = 2
-    epsilon: float = 0.01
+    lapse_prob: float = 0.01
     log_k_mean: float = HTDPrior().log_k_mean
     inner_exponent: float = 1.0
     outer_exponent: float = 1.0
-
-    @property
-    def lapse_prob(self) -> float:
-        """Fixed symmetric lapse probability, stored in the ``epsilon`` field."""
-        return self.epsilon
 
     def make_prob(self, theta: Array, design: Array) -> Array:
         """Immediate-choice probability, broadcasting over leading axes.
@@ -196,8 +182,7 @@ class HTDLikelihood(NamedTuple):
 def create_htd_ssm(
     *,
     prior: HTDPrior | None = None,
-    epsilon: float | None = None,
-    lapse_prob: float | None = None,
+    lapse_prob: float = 0.01,
     log_k_mean: float | None = None,
     inner_exponent: float = 1.0,
     outer_exponent: float = 1.0,
@@ -209,10 +194,8 @@ def create_htd_ssm(
     Args:
         prior: HTDPrior | None
             Parameter prior; ``None`` uses ``HTDPrior()``.
-        epsilon: float | None
-            Alias of ``lapse_prob``; both must agree when given.
-        lapse_prob: float | None
-            Fixed symmetric lapse probability in [0, 0.5], defaulting to 0.01.
+        lapse_prob: float
+            Fixed symmetric lapse probability in [0, 0.5].
         log_k_mean: float | None
             Delay-centring offset; ``None`` uses the prior's ``log_k_mean``.
         inner_exponent: float
@@ -227,7 +210,8 @@ def create_htd_ssm(
     from robayesed.envs.types import SSM
     from robayesed.envs.types import Normalizer
 
-    lapse_prob = _resolve_lapse_prob(epsilon, lapse_prob)
+    if not math.isfinite(lapse_prob) or not 0.0 <= lapse_prob <= 0.5:
+        raise ValueError("lapse_prob must be finite and lie in [0, 0.5]")
     for name, value in (("inner_exponent", inner_exponent), ("outer_exponent", outer_exponent)):
         if not math.isfinite(value) or value <= 0.0:
             raise ValueError(f"{name} must be finite and positive")
@@ -237,7 +221,7 @@ def create_htd_ssm(
         log_k_mean = prior.log_k_mean
     return SSM(
         likelihood=HTDLikelihood(
-            epsilon=lapse_prob,
+            lapse_prob=float(lapse_prob),
             log_k_mean=log_k_mean,
             inner_exponent=inner_exponent,
             outer_exponent=outer_exponent,
@@ -254,60 +238,12 @@ def create_htd_bamdp(
     resample_fn: Callable = systematic_resampling,
     *,
     prior: HTDPrior | None = None,
-    epsilon: float | None = None,
-    lapse_prob: float | None = None,
-    log_k_mean: float | None = None,
-):
-    """Standard HTD BA-MDP with unit discount-curve powers, SMC beliefs, and robust info-gain reward.
-
-    Args:
-        kernel: Kernel
-            Rejuvenation move kernel for the inner SMC belief.
-        num_particles: int
-            Inner belief particles ``M``.
-        ess_threshold: float
-            ESS fraction triggering the inner resample-move step.
-        resample_fn: Callable
-            Resampling function for the belief particles.
-        prior: HTDPrior | None
-            Parameter prior; ``None`` uses ``HTDPrior()``.
-        epsilon: float | None
-            Alias of ``lapse_prob``; both must agree when given.
-        lapse_prob: float | None
-            Fixed symmetric lapse probability in [0, 0.5], defaulting to 0.01.
-        log_k_mean: float | None
-            Delay-centring offset; ``None`` uses the prior's ``log_k_mean``.
-
-    Returns:
-        BAMDP
-            Belief dynamics, robust info-gain reward, and observation normalizer.
-    """
-    return create_htd_exponent_bamdp(
-        kernel=kernel,
-        num_particles=num_particles,
-        ess_threshold=ess_threshold,
-        resample_fn=resample_fn,
-        prior=prior,
-        epsilon=epsilon,
-        lapse_prob=lapse_prob,
-        log_k_mean=log_k_mean,
-    )
-
-
-def create_htd_exponent_bamdp(
-    kernel: Kernel,
-    num_particles: int = 128,
-    ess_threshold: float = 0.75,
-    resample_fn: Callable = systematic_resampling,
-    *,
-    prior: HTDPrior | None = None,
-    epsilon: float | None = None,
-    lapse_prob: float | None = None,
+    lapse_prob: float = 0.01,
     log_k_mean: float | None = None,
     inner_exponent: float = 1.0,
     outer_exponent: float = 1.0,
 ):
-    """HTD BA-MDP with configurable inner and outer discount curve powers.
+    """HTD BA-MDP with SMC beliefs and robust info-gain reward; unit discount-curve powers give the standard model.
 
     Args:
         kernel: Kernel
@@ -320,10 +256,8 @@ def create_htd_exponent_bamdp(
             Resampling function for the belief particles.
         prior: HTDPrior | None
             Parameter prior; ``None`` uses ``HTDPrior()``.
-        epsilon: float | None
-            Alias of ``lapse_prob``; both must agree when given.
-        lapse_prob: float | None
-            Fixed symmetric lapse probability in [0, 0.5], defaulting to 0.01.
+        lapse_prob: float
+            Fixed symmetric lapse probability in [0, 0.5].
         log_k_mean: float | None
             Delay-centring offset; ``None`` uses the prior's ``log_k_mean``.
         inner_exponent: float
@@ -339,7 +273,6 @@ def create_htd_exponent_bamdp(
 
     ssm = create_htd_ssm(
         prior=prior,
-        epsilon=epsilon,
         lapse_prob=lapse_prob,
         log_k_mean=log_k_mean,
         inner_exponent=inner_exponent,

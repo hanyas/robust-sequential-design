@@ -235,6 +235,7 @@ def test_learned_kernel_maintains_detilting_bookkeeping() -> None:
         observations=all_observations,
         designs=designs,
         time_index=time_index,
+        objective="sibson",
     )
 
     assert acceptance > 0.0

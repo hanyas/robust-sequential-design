@@ -31,7 +31,7 @@ class Kernel(Protocol):
         designs: Array,
         time_index: int,
         *,
-        objective: Objective = "sibson",
+        objective: Objective,
     ) -> tuple[SMCBelief, Array]:
         """Move the particles under the alpha-tilted target and return the mean acceptance rate."""
         ...

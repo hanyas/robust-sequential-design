@@ -15,7 +15,6 @@ from robayesed.inference.weights import effective_sample_size
 from robayesed.inference.weights import normalize_log_weights
 from robayesed.inference.weights import systematic_resampling
 from robayesed.policy.pooling import GaussPoolingPolicy
-from robayesed.types import BAMDPReward
 from robayesed.types import BeliefDynamics
 from robayesed.types import BeliefInfo
 from robayesed.types import BeliefT
@@ -23,7 +22,6 @@ from robayesed.types import Cache
 from robayesed.types import History
 from robayesed.types import HistoryInfo
 from robayesed.types import Particles
-from robayesed.types import SMCBelief
 from robayesed.utils import append_tree
 from robayesed.utils import prepend_tree
 from robayesed.utils import tree_take
@@ -85,7 +83,6 @@ def smc_step(
     alpha: float,
     policy: GaussPoolingPolicy,
     dynamics: BeliefDynamics[BeliefT],
-    reward_fn: BAMDPReward[BeliefT],
     slew_rate: float,
     entropy_mult: float,
     ess_threshold: float,
@@ -110,9 +107,8 @@ def smc_step(
             Pooled-history design policy.
         dynamics: BeliefDynamics
             Belief-conditioned transition; ``dynamics.sample`` advances the
-            state and ``dynamics.update_belief`` performs the IBIS step.
-        reward_fn: BAMDPReward
-            Per-step reward ``reward_fn(alpha, next_obs, belief, obs, design)``.
+            state, ``dynamics.reward`` scores it and ``dynamics.update_belief``
+            performs the IBIS step.
         slew_rate: float
             Penalty on design changes inside the risk-sensitive utility.
         entropy_mult: float
@@ -173,7 +169,7 @@ def smc_step(
         design=designs,
     )
 
-    rewards = reward_fn(alpha, next_observations, belief, particles.observations, designs)
+    rewards = dynamics.reward(alpha, next_observations, belief, particles.observations, designs)
     log_w_inc = risk_param * (
         rewards - slew_rate * jnp.sum(jnp.square(designs - particles.designs), axis=-1) - entropy_mult * log_probs
     )
@@ -216,7 +212,6 @@ def smc_step(
     static_argnames=(
         "num_time_steps",
         "num_particles",
-        "reward_fn",
         "resample_fn",
         "stochastic",
     ),
@@ -225,7 +220,6 @@ def smc_for_bamdp(
     rng_key: Array,
     policy: GaussPoolingPolicy,
     dynamics: BeliefDynamics[BeliefT],
-    reward_fn: BAMDPReward[BeliefT],
     *,
     alpha: float,
     slew_rate: float = 0.0,
@@ -246,8 +240,6 @@ def smc_for_bamdp(
         dynamics: BeliefDynamics
             Belief-conditioned transition object (``sample`` /
             ``init_belief`` / ``update_belief``).
-        reward_fn: BAMDPReward
-            Per-step reward ``reward_fn(alpha, next_obs, belief, obs, design)``.
         alpha: float
             Robustness parameter in (0, 1).
         slew_rate: float
@@ -319,7 +311,6 @@ def smc_for_bamdp(
             alpha=alpha,
             policy=policy,
             dynamics=dynamics,
-            reward_fn=reward_fn,
             slew_rate=slew_rate,
             entropy_mult=entropy_mult,
             ess_threshold=ess_threshold,

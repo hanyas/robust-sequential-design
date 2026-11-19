@@ -19,7 +19,6 @@ from robayesed.inference.weights import systematic_resampling
 _DESIGN_SHIFT = 0.0
 _DESIGN_SCALE = 4.0
 _OBSERVATION_LOW = -3.0
-# _OBSERVATION_LOW = -10.0
 _OBSERVATION_HIGH = 10.0
 
 
@@ -43,9 +42,37 @@ class LocationLikelihood(NamedTuple):
         """Affine map from normalised designs to the measurement location."""
         return Block(ScalarAffine(shift=_DESIGN_SHIFT, scale=_DESIGN_SCALE), ndims=1)
 
+    def physical_design(self, design: Array) -> Array:
+        """Measurement location of a normalised design.
+
+        Args:
+            design: Array
+                Normalised designs, shape (..., design_dim).
+
+        Returns:
+            Array
+                Measurement locations, shape (..., design_dim).
+        """
+        return self._bijector().forward(design)
+
+    def mean(self, theta: Array, design: Array) -> Array:
+        """Noise-free mean of the observation, the log of the total intensity.
+
+        Args:
+            theta: Array
+                Flattened source coordinates, shape (param_dim,).
+            design: Array
+                Normalised design, shape (design_dim,).
+
+        Returns:
+            Array
+                Mean log intensity, a scalar.
+        """
+        return jnp.log(self._intensity(theta, design))
+
     def _intensity(self, theta: Array, design: Array) -> Array:
         """Total signal intensity at the measurement location."""
-        u = self._bijector().forward(design)
+        u = self.physical_design(design)
         sources = theta.reshape(self.num_sources, self.design_dim)
         sq_dist = jnp.sum((sources - u) ** 2, axis=-1)
         distance_power = sq_dist ** (self.exponent / 2.0)
@@ -53,8 +80,7 @@ class LocationLikelihood(NamedTuple):
 
     def _dist(self, theta: Array, obs: Array, design: Array) -> distrax.Normal:
         """Gaussian distribution of the log-intensity observation."""
-        log_mu = jnp.log(self._intensity(theta, design))
-        return distrax.Normal(loc=log_mu, scale=self.noise_scale)
+        return distrax.Normal(loc=self.mean(theta, design), scale=self.noise_scale)
 
     def init(self, rng_key: Array) -> Array:
         """Return the initial observation.

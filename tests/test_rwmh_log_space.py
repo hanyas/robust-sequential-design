@@ -49,6 +49,7 @@ def test_log_random_walk_kernel_targets_log_normal_prior() -> None:
         observations=jnp.zeros((2, likelihood.obs_dim)),
         designs=jnp.zeros((1, likelihood.design_dim)),
         time_index=0,
+        objective="sibson",
     )
     assert acceptance > 0.15
 

@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 from typing import Any
-from typing import Callable
 from typing import NamedTuple
 from typing import Protocol
-from typing import TypeAlias
 from typing import TypeVar
 from typing import Union
 from typing import runtime_checkable
@@ -16,9 +14,6 @@ from jax import Array
 
 Parameters = dict[str, Any] | FrozenDict[str, Any]
 BeliefT = TypeVar("BeliefT")
-
-BAMDPReward: TypeAlias = Callable[[float, Array, BeliefT, Array, Array], Array]
-
 
 @runtime_checkable
 class Prior(Protocol):
@@ -139,6 +134,17 @@ class BeliefDynamics(Protocol[BeliefT]):
         design: Array,
     ) -> Array:
         """Log density of the next observation under the belief's posterior predictive."""
+        ...
+
+    def reward(
+        self,
+        alpha: float,
+        next_observation: Array,
+        belief: BeliefT,
+        observation: Array,
+        design: Array,
+    ) -> Array:
+        """Robust one-step information gain of the transition under the dynamics' objective."""
         ...
 
     def init_belief(
