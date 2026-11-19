@@ -468,3 +468,6 @@ uv.lock
 
 # Experiment outputs and immutable historical campaigns
 /experiments/artifacts/
+
+# Example training runs
+/runs/
