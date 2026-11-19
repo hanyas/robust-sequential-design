@@ -84,15 +84,14 @@ def create_model(settings: dict) -> SSM:
         mean=jnp.asarray(settings["prior_mean"]),
         cov=jnp.diag(jnp.asarray(settings["prior_std"]) ** 2),
     )
-    model = create_location_ssm(noise_scale=settings["noise_scale"], exponent=settings["exponent"], prior=prior)
-    return model._replace(
-        likelihood=create_location_likelihood(
-            smoothing=settings["smoothing"],
-            noise_scale=settings["noise_scale"],
-            exponent=settings["exponent"],
-            observation_bias=settings.get("observation_bias", 0.0),
-        )
+    ssm = create_location_ssm(noise_scale=settings["noise_scale"], exponent=settings["exponent"], prior=prior)
+    likelihood = create_location_likelihood(
+        smoothing=settings["smoothing"],
+        noise_scale=settings["noise_scale"],
+        exponent=settings["exponent"],
+        observation_bias=settings.get("observation_bias", 0.0),
     )
+    return ssm._replace(likelihood=ssm.likelihood._replace(model=likelihood))
 
 
 def make_proposal(scale: float):
@@ -135,12 +134,12 @@ def trajectory_diagnostics(model: SSM, trajectory) -> tuple[dict, dict]:
     """
     likelihood = model.likelihood
     locations = likelihood.physical_design(trajectory.designs)
-    sources = trajectory.parameters.reshape(-1, likelihood.num_sources, likelihood.design_dim)
+    sources = trajectory.parameters.reshape(-1, likelihood.model.num_sources, likelihood.design_dim)
     nearest = jnp.min(jnp.linalg.norm(locations[:, :, None] - sources[:, None], axis=-1), axis=-1)
-    means = jax.vmap(lambda theta, designs: jax.vmap(lambda design: likelihood.mean(theta, design))(designs))(
-        trajectory.parameters, trajectory.designs
+    means = jax.vmap(lambda theta, sites: jax.vmap(lambda site: likelihood.model.mean(theta, site))(sites))(
+        trajectory.parameters, locations
     )
-    residuals = (trajectory.observations[:, 1:, 0] - means) / likelihood.noise_scale
+    residuals = (trajectory.observations[:, 1:, 0] - means) / likelihood.model.noise_scale
     locations, nearest, residuals = map(np.asarray, (locations, nearest, residuals))
     summary = {
         "nearest_source_distance_mean_by_stage": nearest.mean(axis=0).tolist(),

@@ -1,5 +1,8 @@
 """Public API of the environment package."""
 
+from robayesed.envs.designs import AffineDesignMap
+from robayesed.envs.designs import DesignMapped
+from robayesed.envs.designs import map_designs
 from robayesed.envs.dynamics import KalmanBeliefDynamics
 from robayesed.envs.dynamics import SMCBeliefDynamics
 from robayesed.envs.factories import create_kalman_bamdp
@@ -11,6 +14,7 @@ from robayesed.envs.models.elasticity import ElasticityLikelihood
 from robayesed.envs.models.elasticity import ElasticityPrior
 from robayesed.envs.models.elasticity import create_elasticity_bamdp
 from robayesed.envs.models.elasticity import create_elasticity_ssm
+from robayesed.envs.models.htd import HTDDesignMap
 from robayesed.envs.models.htd import HTDLikelihood
 from robayesed.envs.models.htd import HTDPrior
 from robayesed.envs.models.htd import create_htd_bamdp
@@ -36,14 +40,17 @@ from robayesed.types import Likelihood
 from robayesed.types import Prior
 
 __all__ = [
+    "AffineDesignMap",
     "BAMDP",
     "BeliefDynamics",
     "CartpoleLikelihood",
+    "DesignMapped",
     "ElasticityLikelihood",
     "ElasticityPrior",
     "GaussianLikelihood",
     "GaussianMixturePrior",
     "GaussianPrior",
+    "HTDDesignMap",
     "HTDLikelihood",
     "HTDPrior",
     "KalmanBeliefDynamics",
@@ -70,4 +77,5 @@ __all__ = [
     "create_location_ssm",
     "expected_info_gain_increment",
     "kalman_expected_info_gain_increment",
+    "map_designs",
 ]

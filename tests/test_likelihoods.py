@@ -11,9 +11,13 @@ from jax.scipy.stats import norm
 
 from experiments.studies.ces_contamination.likelihoods import CESLikelihood
 from experiments.studies.location_bias.likelihoods import create_location_likelihood
+from robayesed.envs import AffineDesignMap
+from robayesed.envs import DesignMapped
 from robayesed.envs import ElasticityLikelihood
+from robayesed.envs import GaussianLikelihood
 from robayesed.envs import create_cartpole_ssm
 from robayesed.envs import create_htd_ssm
+from robayesed.envs import create_kalman_bamdp
 from robayesed.envs import create_linear_ssm
 from robayesed.envs import create_location_ssm
 
@@ -165,3 +169,32 @@ def test_choice_and_location_gradients_stay_finite_at_their_edges():
     # A sensor placed exactly on a source: the distance smoothing keeps the gradient finite.
     on_source = theta[:2] / 4.0
     assert finite_gradient(location, [1.0], theta, jnp.zeros(1), on_source)
+
+
+def test_design_maps_reach_their_bounds_and_wrap_the_model():
+    bounds = AffineDesignMap(0.01, 100.0).forward(jnp.asarray([-1.0, 0.0, 1.0]))
+    np.testing.assert_allclose(bounds, [0.01, 50.005, 100.0], rtol=0, atol=1e-5)
+    ssm = create_location_ssm(design_bounds=(-2.0, 2.0))
+    theta, obs, design, y = prior_draw(ssm), jnp.zeros(1), jnp.asarray([0.5, -1.0]), jnp.asarray([0.3])
+    location = ssm.likelihood.physical_design(design)
+    np.testing.assert_allclose(location, [1.0, -2.0])
+    np.testing.assert_array_equal(
+        ssm.likelihood.log_prob(y, theta, obs, design), ssm.likelihood.model.log_prob(y, theta, obs, location)
+    )
+    assert isinstance(ssm.likelihood, DesignMapped) and not isinstance(ssm.likelihood, GaussianLikelihood)
+    with pytest.raises(TypeError):
+        create_kalman_bamdp(ssm)
+    linear = create_linear_ssm(design_bounds=(-3.0, 3.0)).likelihood
+    assert isinstance(linear, GaussianLikelihood)
+    observation = jnp.asarray([0.1, 0.2])
+    for mapped, physical in zip(linear.statistics(observation, jnp.asarray([0.5])), linear.model.statistics(observation, jnp.asarray([1.5]))):
+        np.testing.assert_array_equal(mapped, physical)
+
+
+def test_htd_designs_map_to_positive_delays_and_smaller_immediate_rewards():
+    ssm = create_htd_ssm()
+    grid = jnp.linspace(-1.0, 1.0, 5)
+    designs = jnp.stack(jnp.meshgrid(grid, grid), axis=-1).reshape(-1, 2)
+    delays, rewards = ssm.likelihood.physical_design(designs).T
+    assert jnp.all(delays > 0) and jnp.all((rewards > 0) & (rewards < 100))
+    np.testing.assert_allclose(jnp.log(delays), 6 * designs[:, 0] - ssm.prior.log_k_mean, rtol=0, atol=1e-5)
