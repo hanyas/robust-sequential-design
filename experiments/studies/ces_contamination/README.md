@@ -44,7 +44,6 @@ The completed paper campaigns are merged into one gitignored campaign,
 `experiments/artifacts/ces_contamination/campaigns/binary/`, in the layout of
 `experiments.campaign`. It holds every completed checkpoint and one evaluation
 bundle per objective, training seed and bank with every evaluated policy
-(alpha 0.9 to 0.2, nominal and oracle). The original campaigns' configurations, sources,
-reports and failed trainings are kept under `provenance/`, and `merge.json`
-records how they were merged. Alpha 0.1, which did not complete for every seed,
-is dropped.
+(alpha 0.9 to 0.2, nominal and oracle). Its `provenance.json` holds the original
+campaigns' records (configurations, frozen sources, manifests, reports and logs) and
+the record of the merge.

@@ -103,8 +103,9 @@ from the given tables.
 `experiments/artifacts/` is excluded from Git. Each study's paper campaigns are merged
 into one campaign in the layout above, `location_bias/campaigns/bias_neg2` and
 `ces_contamination/campaigns/binary`: every policy from alpha 0.9 to 0.2 for ten
-training seeds, evaluated on ten banks, with the original campaigns' configurations,
-sources and reports under `provenance/`. Their clean-control evaluations were removed;
+training seeds, evaluated on ten banks. Each merged campaign's `provenance.json` holds
+the original campaigns' records (configurations, frozen sources, manifests, reports and
+logs) and the record of the merge. The original clean-control evaluations were removed;
 `--control` recreates them from the checkpoints. Runs record their resolved configuration,
 source and dependency versions, seed conventions, output checksums and a `_SUCCESS`
 marker; incomplete attempts have no marker. Each evaluation stores `metrics.npz` with
