@@ -135,7 +135,7 @@ def trajectory_diagnostics(model: SSM, trajectory) -> tuple[dict, dict]:
             Summary statistics, and per-trajectory arrays.
     """
     likelihood = model.likelihood
-    physical = likelihood._base()._bijector().forward(trajectory.designs)
+    physical = likelihood.physical_design(trajectory.designs)
     ratings = np.asarray(trajectory.observations[:, 1:, 0])
     distances = np.asarray(jnp.linalg.norm(physical[..., :3] - physical[..., 3:], axis=-1))
     censored = (ratings <= likelihood.epsilon) | (ratings >= 1 - likelihood.epsilon)

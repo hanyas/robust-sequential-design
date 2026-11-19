@@ -55,46 +55,41 @@ class BiasedLocationLikelihood:
         return self.likelihood.num_sources
 
     @property
-    def base(self):
-        """Background intensity of the wrapped likelihood."""
-        return self.likelihood.base
-
-    @property
-    def amplitude(self):
-        """Source amplitude of the wrapped likelihood."""
-        return self.likelihood.amplitude
-
-    @property
-    def smoothing(self):
-        """Distance smoothing constant of the wrapped likelihood."""
-        return self.likelihood.smoothing
-
-    @property
     def noise_scale(self):
         """Observation noise scale of the wrapped likelihood."""
         return self.likelihood.noise_scale
 
-    @property
-    def exponent(self):
-        """Distance exponent of the wrapped likelihood."""
-        return self.likelihood.exponent
+    def physical_design(self, design: Array) -> Array:
+        """Measurement location of a normalised design.
 
-    def _bijector(self):
-        """Design bijector of the wrapped likelihood."""
-        return self.likelihood._bijector()
+        Args:
+            design: Array
+                Normalised designs, shape (..., design_dim).
 
-    def _intensity(self, theta: Array, design: Array) -> Array:
-        """Noise-free intensity of the wrapped likelihood."""
-        return self.likelihood._intensity(theta, design)
+        Returns:
+            Array
+                Measurement locations, shape (..., design_dim).
+        """
+        return self.likelihood.physical_design(design)
+
+    def mean(self, theta: Array, design: Array) -> Array:
+        """Noise-free observation mean, the assumed mean log intensity plus the bias.
+
+        Args:
+            theta: Array
+                Flattened source coordinates, shape (param_dim,).
+            design: Array
+                Normalised design, shape (design_dim,).
+
+        Returns:
+            Array
+                Biased mean log intensity, a scalar.
+        """
+        return self.likelihood.mean(theta, design) + self.observation_bias
 
     def _dist(self, theta: Array, obs: Array, design: Array):
-        """Observation distribution, with its mean shifted by a nonzero bias."""
-        if self.observation_bias == 0:
-            return self.likelihood._dist(theta, obs, design)
-        return distrax.Normal(
-            loc=jnp.log(self._intensity(theta, design)) + self.observation_bias,
-            scale=self.noise_scale,
-        )
+        """Observation distribution, centred at the biased mean."""
+        return distrax.Normal(loc=self.mean(theta, design), scale=self.noise_scale)
 
     def init(self, rng_key: Array) -> Array:
         """Initial observation of the wrapped likelihood.

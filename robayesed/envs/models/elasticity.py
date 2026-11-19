@@ -150,26 +150,50 @@ class ElasticityLikelihood(NamedTuple):
     clamp_val: float = 1e-6
 
     @property
-    def _logit_lower(self) -> float:
+    def logit_lower(self) -> float:
         """Logit of the lower censoring bound ``epsilon``."""
         return math.log(self.epsilon) - math.log1p(-self.epsilon)
 
     @property
-    def _logit_upper(self) -> float:
+    def logit_upper(self) -> float:
         """Logit of the upper censoring bound ``1 - epsilon``."""
-        return -self._logit_lower
+        return -self.logit_lower
 
     def _bijector(self):
         """Affine map from normalised designs to basket quantities in ``[0.01, 100]``."""
         return Block(ScalarAffine(shift=_DESIGN_SHIFT, scale=_DESIGN_SCALE), ndims=1)
 
-    def _eta_params(self, theta: Array, design: Array) -> tuple[Array, Array]:
-        """Mean and standard deviation of the latent logit rating."""
+    def physical_design(self, design: Array) -> Array:
+        """Basket quantities of a normalised design.
+
+        Args:
+            design: Array
+                Normalised designs, shape (..., design_dim).
+
+        Returns:
+            Array
+                Quantities of the two three-good baskets, shape (..., design_dim).
+        """
+        return self._bijector().forward(design)
+
+    def logit_params(self, theta: Array, design: Array) -> tuple[Array, Array]:
+        """Mean and standard deviation of the latent logit rating.
+
+        Args:
+            theta: Array
+                Parameters ``(rho, alpha_1, alpha_2, alpha_3, u)``, shape (param_dim,).
+            design: Array
+                Normalised design, shape (design_dim,).
+
+        Returns:
+            tuple[Array, Array]
+                Mean and standard deviation of the logit rating, scalars.
+        """
         rho = theta[0]
         alpha = theta[1:4]
         u = theta[4]
 
-        baskets = self._bijector().forward(design)
+        baskets = self.physical_design(design)
         x, x_prime = baskets[0:3], baskets[3:6]
 
         def utility(basket: Array) -> Array:
@@ -183,7 +207,7 @@ class ElasticityLikelihood(NamedTuple):
 
     def _log_prob(self, y: Array, theta: Array, design: Array) -> Array:
         """Censored logistic-normal log density of a scalar rating."""
-        mu, sigma = self._eta_params(theta, design)
+        mu, sigma = self.logit_params(theta, design)
 
         # Continuous branch: y = sigmoid(eta), so p(y) = N(logit(y); mu, sigma^2) / (y (1 - y)).
         # Clamp y before the logs; boundary ratings take the censoring branches below, but
@@ -197,9 +221,9 @@ class ElasticityLikelihood(NamedTuple):
         # A small sigma (small u) sends the standardised bounds to -inf, so floor them.
         z_min = -1e3
         # Lower mass P(sigmoid(eta) <= eps) = Phi((logit(eps) - mu) / sigma).
-        log_lower = log_ndtr(jnp.maximum((self._logit_lower - mu) / sigma, z_min))
+        log_lower = log_ndtr(jnp.maximum((self.logit_lower - mu) / sigma, z_min))
         # Upper mass P(sigmoid(eta) >= 1 - eps) = Phi((mu - logit(1 - eps)) / sigma).
-        log_upper = log_ndtr(jnp.maximum((mu - self._logit_upper) / sigma, z_min))
+        log_upper = log_ndtr(jnp.maximum((mu - self.logit_upper) / sigma, z_min))
 
         lower = y <= self.epsilon
         upper = y >= 1.0 - self.epsilon
@@ -236,7 +260,7 @@ class ElasticityLikelihood(NamedTuple):
             Array
                 Next observation, shape (..., obs_dim), clipped to ``[epsilon, 1 - epsilon]``.
         """
-        mu, sigma = self._eta_params(theta, design)
+        mu, sigma = self.logit_params(theta, design)
         eta = mu + sigma * jax.random.normal(rng_key)
         y = jax.nn.sigmoid(eta)
         return jnp.atleast_1d(jnp.clip(y, self.epsilon, 1.0 - self.epsilon))

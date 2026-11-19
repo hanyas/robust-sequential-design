@@ -40,9 +40,33 @@ class CESLikelihood(NamedTuple):
         """Base elasticity likelihood with the same ``tau`` and ``epsilon``."""
         return ElasticityLikelihood(tau=self.tau, epsilon=self.epsilon)
 
-    def _eta_params(self, theta, design):
-        """Logit-scale rating mean and standard deviation from the base model."""
-        return self._base()._eta_params(theta, design)
+    def physical_design(self, design):
+        """Basket quantities of a normalised design.
+
+        Args:
+            design
+                Normalised designs, shape (..., design_dim).
+
+        Returns:
+            Array
+                Quantities of the two three-good baskets.
+        """
+        return self._base().physical_design(design)
+
+    def logit_params(self, theta, design):
+        """Logit-scale rating mean and standard deviation from the base model.
+
+        Args:
+            theta
+                CES parameters.
+            design
+                Pair of baskets.
+
+        Returns:
+            tuple[Array, Array]
+                Mean and standard deviation of the logit rating.
+        """
+        return self._base().logit_params(theta, design)
 
     def _rounded_rating(self, y):
         """Representative value of the rounded rating level containing ``y``."""
@@ -87,7 +111,7 @@ class CESLikelihood(NamedTuple):
         if self.rating_num_levels:
             return self._rounded_log_prob(y, mu, sigma)
         # Preserve the base model's finite-tail convention for comparison.
-        bound = self._base()._logit_lower
+        bound = self._base().logit_lower
         y_safe = jnp.clip(y, self.epsilon, 1 - self.epsilon)
         log_y, log1m_y = jnp.log(y_safe), jnp.log1p(-y_safe)
         continuous = distrax.Normal(mu, sigma).log_prob(log_y - log1m_y) - log_y - log1m_y
@@ -128,7 +152,7 @@ class CESLikelihood(NamedTuple):
         """
         # The three-way split keeps the observation noise of the saved campaigns.
         noise_key, _, _ = jax.random.split(rng_key, 3)
-        mu, sigma = self._eta_params(theta, design)
+        mu, sigma = self.logit_params(theta, design)
         eta = mu + sigma * jax.random.normal(noise_key)
         y = jnp.clip(jax.nn.sigmoid(eta), self.epsilon, 1 - self.epsilon)
         if self.rating_num_levels:
@@ -153,5 +177,5 @@ class CESLikelihood(NamedTuple):
             Array
                 Log density, or log probability for rounded ratings.
         """
-        mu, sigma = self._eta_params(theta, design)
+        mu, sigma = self.logit_params(theta, design)
         return self._rating_log_prob(next_obs[0], mu, sigma)
