@@ -37,3 +37,6 @@ or with the actor-critic on the location-finding BA-MDP:
 ```bash
 python examples/rsac/location/bamdp_location_pooling.py
 ```
+
+See [`experiments/README.md`](experiments/README.md) for experiment
+configuration, cluster submission, monitoring, and result retrieval.

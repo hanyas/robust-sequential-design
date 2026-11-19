@@ -21,6 +21,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+experiments = [
+  "scipy>=1.11",
+]
 test = [
   "pytest>=8.0",
 ]
