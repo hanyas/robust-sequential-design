@@ -120,6 +120,14 @@ def robust_policy_id(alpha: float) -> str:
     return "robust_" + str(alpha).replace(".", "p")
 
 
+def checkpoint_name(spec: PolicySpec, objective: str) -> str:
+    """Checkpoint directory of a policy: ``nominal``, ``oracle`` or ``<objective>_alpha_<alpha>``.
+
+    The alpha = 1 policies are shared by both objectives.
+    """
+    return spec.policy_id if spec.alpha == 1.0 else spec.policy_id.replace("robust_", f"{objective}_alpha_")
+
+
 def configured_policy_specs(study: Study, config: dict) -> tuple[PolicySpec, ...]:
     """Enumerate the nominal, robust and oracle policies of a configuration.
 

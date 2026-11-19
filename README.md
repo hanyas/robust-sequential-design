@@ -58,6 +58,7 @@ The diagnostic figures and the paper tables are regenerated with
 python -m experiments.studies.robustness_mechanisms.contamination_sensitivity.plot --recompute
 python -m experiments.studies.robustness_mechanisms.pointwise_gain.plot --recompute
 python -m experiments.studies.robustness_mechanisms.design_selection.plot --recompute
+python -m experiments.paper.reports
 python -m experiments.paper.regret_tables
 ```
 

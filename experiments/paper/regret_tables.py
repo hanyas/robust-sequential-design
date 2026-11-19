@@ -1,4 +1,4 @@
-"""Build the paper's oracle-regret tables from the completed campaign reports."""
+"""Build the paper's oracle-regret tables from the recomputed paper reports."""
 
 from __future__ import annotations
 
@@ -9,74 +9,79 @@ from pathlib import Path
 
 import numpy as np
 
-from experiments.paper.sources import BANKS
-from experiments.paper.sources import LOCATION_REPLICATION
-from experiments.paper.sources import OBJECTIVES
-from experiments.paper.sources import SEEDS
-from experiments.paper.sources import cvar_report
-from experiments.paper.sources import report_summaries
+from experiments.paper.reports import BANKS
+from experiments.paper.reports import OBJECTIVES
+from experiments.paper.reports import REPORTS
+from experiments.paper.reports import SEEDS
 from experiments.shared.artifacts import ARTIFACT_ROOT
 from experiments.shared.artifacts import file_hash
 from experiments.shared.artifacts import verify_checksums
 from experiments.shared.artifacts import write_json
 from experiments.shared.statistics import crossed_bootstrap_means
+from experiments.shared.study import robust_policy_id
 
 DRAWS, BOOTSTRAP_SEED = 8192, 90871
+# The tables show these robust policies of the reported 0.9 to 0.2 grid.
 ALPHAS = (0.8, 0.6, 0.4, 0.2)
 BENCHMARKS = {"location": "location_bias", "ces": "ces_contamination"}
 
 
 def policy_id(alpha: float) -> str:
-    """Policy identifier of an alpha.
+    """Policy identifier of an alpha; 1 denotes the nominal policy."""
+    return "nominal" if alpha == 1.0 else robust_policy_id(alpha)
+
+
+def read_report(root: Path, name: str, provenance: list[dict]) -> Path:
+    """Check one completed report under the reports root and record its files.
 
     Args:
-        alpha: float
-            Robustness parameter; 1 denotes the nominal policy.
+        root: Path
+            Reports root from ``experiments.paper.reports``.
+        name: str
+            Report directory relative to ``root``, e.g. ``location_bias_sibson/mean``.
+        provenance: list[dict]
+            Source records, extended in place with the report's summary and bootstrap files.
 
     Returns:
-        str
-            ``nominal``, or ``robust_`` followed by alpha with ``p`` as the decimal point.
+        Path
+            The report directory.
     """
-    return "nominal" if alpha == 1.0 else "robust_" + f"{alpha:g}".replace(".", "p")
+    directory = root / name
+    if not (directory / "_SUCCESS").is_file():
+        raise ValueError(f"incomplete report: {directory}")
+    verify_checksums(directory)
+    for path in (directory / "summary.json", directory / "bootstrap.npz"):
+        if path.is_file():
+            provenance.append(dict(path=str(path.relative_to(root)), sha256=file_hash(path)))
+    return directory
 
 
-def collect_spce_cells() -> tuple[dict, list[dict]]:
-    """Collect checksum-verified sPCE cell means from the report summaries.
+def collect_spce_cells(root: Path, provenance: list[dict]) -> dict:
+    """Collect the sPCE cell means of the mean reports.
+
+    Args:
+        root: Path
+            Reports root.
+        provenance: list[dict]
+            Source records, extended in place.
 
     Returns:
-        tuple[dict, list[dict]]
-            Cell means keyed by (benchmark, objective, policy, training seed, bank), and the path and
-            hash of each source.
+        dict
+            Cell means keyed by (benchmark, objective, policy, training seed, bank).
     """
-    values, provenance = {}, []
-
-    def add(benchmark, objective, cells):
-        for cell in cells:
-            if benchmark == "location" and cell.get("bias") != -2:
-                continue
-            if benchmark == "ces" and cell.get("condition") != "binary":
-                continue
-            key = benchmark, objective, cell["policy_id"], cell["training_seed"], cell["evaluation_seed"]
-            if key in values:
-                np.testing.assert_allclose(values[key], cell["spce_mean"], rtol=0, atol=1e-12)
-            values[key] = cell["spce_mean"]
-
-    for path, benchmark, objective in report_summaries():
-        verify_checksums(path.parent)
-        if not (path.parent / "_SUCCESS").is_file():
-            raise ValueError(f"incomplete report: {path.parent}")
-        summary = json.loads(path.read_text())
-        if summary["evaluation_seeds"] != BANKS:
-            raise ValueError(f"unexpected evaluation banks: {path}")
-        if summary["configuration"]["num_trajectories"] != 4096 or summary["configuration"]["num_spce_samples"] != 262144:
-            raise ValueError(f"unexpected evaluation size: {path}")
-        provenance.append(dict(path=str(path.relative_to(ARTIFACT_ROOT)), sha256=file_hash(path)))
-        add(benchmark, objective, summary["cells"])
-    replication = json.loads(LOCATION_REPLICATION.read_text())
-    provenance.append(dict(path=str(LOCATION_REPLICATION.relative_to(ARTIFACT_ROOT)), sha256=file_hash(LOCATION_REPLICATION)))
-    for objective in OBJECTIVES:
-        add("location", objective, [c for c in replication["cells"] if c["objective"] == objective])
-    return values, provenance
+    values = {}
+    for benchmark, study in BENCHMARKS.items():
+        for objective in OBJECTIVES:
+            directory = read_report(root, f"{study}_{objective}/mean", provenance)
+            summary = json.loads((directory / "summary.json").read_text())
+            if summary["training_seeds"] != SEEDS or summary["evaluation_seeds"] != BANKS:
+                raise ValueError(f"unexpected training seeds or banks: {directory}")
+            if summary["configuration"]["num_trajectories"] != 4096 or summary["configuration"]["num_spce_samples"] != 262144:
+                raise ValueError(f"unexpected evaluation size: {directory}")
+            for cell in summary["cells"]:
+                key = benchmark, objective, cell["policy_id"], cell["training_seed"], cell["evaluation_seed"]
+                values[key] = cell["spce_mean"]
+    return values
 
 
 def interval(draws: np.ndarray) -> list[float]:
@@ -96,6 +101,8 @@ def interval(draws: np.ndarray) -> list[float]:
 def spce_regret(values: dict) -> dict:
     """Mean-sPCE regret (oracle minus policy) and its crossed-bootstrap interval.
 
+    The nominal and oracle policies are shared by both objectives; their cells agree up to float64 rounding.
+
     Args:
         values: dict
             Cell means from ``collect_spce_cells``.
@@ -112,7 +119,7 @@ def spce_regret(values: dict) -> dict:
     for benchmark in ("location", "ces"):
         for policy in ("nominal", "oracle"):
             np.testing.assert_allclose(
-                matrix(benchmark, "sibson", policy), matrix(benchmark, "arimoto", policy), rtol=0, atol=1e-12
+                matrix(benchmark, "sibson", policy), matrix(benchmark, "arimoto", policy), rtol=0, atol=1e-10
             )
         for objective in OBJECTIVES:
             oracle = matrix(benchmark, objective, "oracle")
@@ -123,12 +130,14 @@ def spce_regret(values: dict) -> dict:
     return result
 
 
-def cvar_regret(provenance: list[dict]) -> dict:
+def cvar_regret(root: Path, provenance: list[dict]) -> dict:
     """CVaR-10% regret (oracle minus policy) and its interval from the saved paired draws.
 
     Args:
+        root: Path
+            Reports root.
         provenance: list[dict]
-            Source records, extended in place with the CVaR report files.
+            Source records, extended in place.
 
     Returns:
         dict
@@ -138,12 +147,7 @@ def cvar_regret(provenance: list[dict]) -> dict:
     for benchmark, study in BENCHMARKS.items():
         baselines = None
         for objective in OBJECTIVES:
-            source = cvar_report(study, objective)
-            checksums = json.loads((source / "checksums.json").read_text())
-            for name in ("summary.json", "bootstrap.npz"):
-                if file_hash(source / name) != checksums[name]:
-                    raise ValueError(f"checksum mismatch: {source / name}")
-                provenance.append(dict(path=str((source / name).relative_to(ARTIFACT_ROOT)), sha256=checksums[name]))
+            source = read_report(root, f"{study}_{objective}/cvar", provenance)
             summary = json.loads((source / "summary.json").read_text())
             if summary["plan"]["bootstrap_seed"] != BOOTSTRAP_SEED:
                 raise ValueError(f"unexpected bootstrap seed: {source}")
@@ -162,7 +166,7 @@ def cvar_regret(provenance: list[dict]) -> dict:
             nominal, oracle = policies.index("nominal"), policies.index("oracle")
             if baselines is None:
                 baselines = draws[[nominal, oracle]]
-            np.testing.assert_allclose(draws[[nominal, oracle]], baselines, rtol=0, atol=1e-12)
+            np.testing.assert_allclose(draws[[nominal, oracle]], baselines, rtol=0, atol=1e-10)
             for alpha in (1.0, *ALPHAS):
                 index = policies.index(policy_id(alpha))
                 regret = float(estimates[oracle] - estimates[index])
@@ -327,11 +331,13 @@ def compare(generated: str, published: str) -> list[str]:
 def main(argv: list[str] | None = None) -> dict:
     """Write the LaTeX tables and their statistics, optionally comparing them with existing tables."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--reports", type=Path, default=REPORTS, help="output of experiments.paper.reports")
     parser.add_argument("--output-dir", type=Path, default=ARTIFACT_ROOT / "paper" / "tables")
     parser.add_argument("--paper-tables", type=Path, help="directory with localization.tex and ces.tex to compare")
     args = parser.parse_args(argv)
-    values, provenance = collect_spce_cells()
-    spce, cvar = spce_regret(values), cvar_regret(provenance)
+    provenance = []
+    spce = spce_regret(collect_spce_cells(args.reports, provenance))
+    cvar = cvar_regret(args.reports, provenance)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     differences = {}
     for benchmark, name in FILES.items():
@@ -352,6 +358,7 @@ def main(argv: list[str] | None = None) -> dict:
             for metric, table in (("spce", spce), ("cvar_10", cvar))
             for (b, o, a), (v, ci) in sorted(table.items())
         ],
+        reports=str(args.reports),
         sources=provenance,
     )
     write_json(args.output_dir / "table_statistics.json", statistics)

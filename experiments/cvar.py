@@ -115,12 +115,9 @@ def _write_results(output, study, plan, rows, draws):
 
 def analyze(
     study: Study,
-    directories,
+    matched: report.MatchedScores,
     output: Path | str,
     *,
-    training_seeds: list[int],
-    evaluation_seeds: list[int],
-    policy_ids: list[str] | None = None,
     mean_reference: Path | str | None = None,
     draws: int = 8192,
     bootstrap_seed: int = 90871,
@@ -130,16 +127,10 @@ def analyze(
     Args:
         study: Study
             Study hooks.
-        directories
-            Completed evaluation directories of one deployment condition and objective.
+        matched: MatchedScores
+            Output of ``report.matched_scores`` for one objective.
         output: Path | str
             New analysis directory.
-        training_seeds: list[int]
-            Training seeds that must all be present.
-        evaluation_seeds: list[int]
-            Evaluation banks that must all be present.
-        policy_ids: list[str] | None
-            Policies to analyze, including ``nominal``; all by default.
         mean_reference: Path | str | None
             Optional table statistics whose mean sPCE the saved scores must reproduce.
         draws: int
@@ -154,12 +145,10 @@ def analyze(
     output = Path(output)
     if output.exists():
         raise FileExistsError(output)
-    directories = list(directories)
-    print(f"Validating {len(directories)} saved evaluation bundles", flush=True)
-    matched = report.matched_scores(
-        study, directories, expected_seeds=training_seeds, expected_banks=evaluation_seeds, policy_ids=policy_ids
-    )
     configuration, ids = matched.configuration, matched.policy_ids
+    training_seeds, evaluation_seeds = matched.training_seeds, matched.evaluation_seeds
+    if min(len(training_seeds), len(evaluation_seeds)) < 2:
+        raise ValueError("the crossed tail bootstrap needs at least two training seeds and two banks")
     objective = configuration["objective"]
     # Axes: policies, training seeds, banks, trajectories; contiguous so that means sum in a fixed order.
     scores = np.ascontiguousarray(np.moveaxis(matched.scores, 2, 0))
@@ -288,24 +277,20 @@ def main(argv: list[str] | None = None) -> list[dict]:
     parser.add_argument("--evaluation-dir", type=Path, nargs="+", required=True)
     parser.add_argument("--expected-seeds", type=int, nargs="+", required=True)
     parser.add_argument("--expected-banks", type=int, nargs="+", required=True)
-    parser.add_argument("--policy-id", action="append", help="policy to analyze, including nominal; all by default")
-    parser.add_argument("--mean-reference", type=Path, help="table statistics whose mean sPCE must be reproduced")
     parser.add_argument("--bootstrap-draws", type=int, default=8192)
     parser.add_argument("--bootstrap-seed", type=int, default=90871)
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args(argv)
-    return analyze(
-        load_study(args.study),
+    if args.output_dir.exists():
+        raise FileExistsError(f"analysis output already exists: {args.output_dir}")
+    study = load_study(args.study)
+    matched = report.matched_scores(
+        study,
         args.evaluation_dir,
-        args.output_dir,
-        training_seeds=args.expected_seeds,
-        evaluation_seeds=args.expected_banks,
-        policy_ids=args.policy_id,
-        mean_reference=args.mean_reference,
-        draws=args.bootstrap_draws,
-        bootstrap_seed=args.bootstrap_seed,
+        expected_seeds=args.expected_seeds,
+        expected_banks=args.expected_banks,
     )
-
+    return analyze(study, matched, args.output_dir, draws=args.bootstrap_draws, bootstrap_seed=args.bootstrap_seed)
 
 if __name__ == "__main__":
     main()

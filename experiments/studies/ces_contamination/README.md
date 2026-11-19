@@ -20,7 +20,8 @@ evaluated under the binary truth with deterministic designs.
 
 - `config.toml`: the paper recipe (5,000 epochs, ten training seeds, horizon 10,
   discount 1.0, learned entropy multiplier with a decaying target entropy, 512 IBIS
-  particles, alpha in {0.8, 0.6, 0.4, 0.2} for both objectives) and its campaign of
+  particles, alpha 0.9 to 0.2 for both objectives; the paper tables show 0.8, 0.6,
+  0.4 and 0.2) and its campaign of
   ten evaluation banks, 4,096 trajectories per bank and K = 262,144 contrastive samples.
 - `likelihoods.py`: continuous and rounded CES rating likelihoods.
 - `study.py`: model construction, the deployment condition (`binary`) and basket
@@ -37,10 +38,13 @@ or run `train`, `evaluate` and `report` locally, as described in
 [`experiments/README.md`](../../README.md#campaigns). Objective monitoring
 (`eval/J_alpha`) runs every 250 epochs and at the end; deployment runs in float64.
 
-## Paper campaigns
+## Paper campaign
 
-The completed campaigns behind the paper are kept (gitignored) under
-`experiments/artifacts/ces_contamination/campaigns/`, each with its frozen
-configurations, sources, checkpoints and evaluations: `binary_sibson_20261004`,
-`binary_sibson_replication_20261004`, `binary_full_spectrum_20261004`, and the
-CVaR analyses `{sibson,arimoto}_spce_cvar_20261005`.
+The completed paper campaigns are merged into one gitignored campaign,
+`experiments/artifacts/ces_contamination/campaigns/binary/`, in the layout of
+`experiments.campaign`. It holds every completed checkpoint and one evaluation
+bundle per objective, training seed and bank with every evaluated policy
+(alpha 0.9 to 0.2, nominal and oracle). The original campaigns' configurations, sources,
+reports and failed trainings are kept under `provenance/`, and `merge.json`
+records how they were merged. Alpha 0.1, which did not complete for every seed,
+is dropped.

@@ -20,6 +20,7 @@ from experiments.shared.artifacts import write_run_manifest
 from experiments.shared.provenance import capture_source_manifest
 from experiments.shared.study import STUDIES
 from experiments.shared.study import Study
+from experiments.shared.study import checkpoint_name
 from experiments.shared.study import configured_policy_specs
 from experiments.shared.study import load_policy
 from experiments.shared.study import load_study
@@ -101,21 +102,21 @@ def evaluate_policy(
 def evaluate(
     study: Study,
     config: dict,
-    checkpoints: dict[str, Path],
+    checkpoint_dir: Path | str,
     output_dir: Path | str,
     *,
     evaluation_seed: int,
     split: str,
 ) -> Path:
-    """Evaluate saved policies of one training seed on one evaluation bank.
+    """Evaluate every configured policy of one training seed on one evaluation bank.
 
     Args:
         study: Study
             Study hooks.
         config: dict
             Study configuration whose ``experiment.seed`` is the training seed of the checkpoints.
-        checkpoints: dict[str, Path]
-            Checkpoint directory per policy identifier, in evaluation order; must include ``nominal``.
+        checkpoint_dir: Path | str
+            Directory with the seed's checkpoints, named by ``checkpoint_name``.
         output_dir: Path | str
             New evaluation directory.
         evaluation_seed: int
@@ -150,11 +151,9 @@ def evaluate(
         if type(settings[name]) is not int or settings[name] < minimum:
             raise ValueError(f"evaluation.{name} must be an integer >= {minimum}")
     study.deployment_condition(config["model"], config["truth"])
-    available = {spec.policy_id: spec for spec in configured_policy_specs(study, config)}
-    if "nominal" not in checkpoints or set(checkpoints).difference(available):
-        raise ValueError(f"checkpoints must include nominal and only configured policies: {list(available)}")
-    specs = [available[policy_id] for policy_id in checkpoints]
-    run_dirs = {policy_id: Path(path) for policy_id, path in checkpoints.items()}
+    specs = configured_policy_specs(study, config)
+    objective = config["experiment"]["objective"]
+    run_dirs = {spec.policy_id: Path(checkpoint_dir) / checkpoint_name(spec, objective) for spec in specs}
     policies = [load_policy(study, config, spec, run_dirs[spec.policy_id]) for spec in specs]
     true_model = study.create_model(config["truth"])
     rollout_key, contrast_key, _ = scenario_keys(evaluation_seed, 0, count=3)
@@ -187,7 +186,7 @@ def evaluate(
     output_dir.mkdir(parents=True, exist_ok=False)
     write_run_manifest(
         output_dir,
-        {"study": config, "evaluation_seed": evaluation_seed, "split": split, "policy_ids": list(checkpoints)},
+        {"study": config, "evaluation_seed": evaluation_seed, "split": split, "policy_ids": list(run_dirs)},
         seed_convention=SEED_CONVENTION,
         provenance=capture_source_manifest(),
     )
@@ -230,7 +229,7 @@ def evaluate(
     extra = {name: np.stack([arrays[name] for arrays in extra_arrays]) for name in extra_arrays[0]}
     np.savez_compressed(
         output_dir / "metrics.npz",
-        policy_id=np.asarray(list(checkpoints)),
+        policy_id=np.asarray(list(run_dirs)),
         alpha=np.asarray([spec.alpha for spec in specs]),
         spce_utilities=np.stack(scores),
         true_parameters=trajectories[0].parameters,
@@ -246,34 +245,14 @@ def evaluate(
     return output_dir
 
 
-def parse_checkpoints(entries: list[str]) -> dict[str, Path]:
-    """Parse ``POLICY_ID=PATH`` arguments, keeping their order.
-
-    Args:
-        entries: list[str]
-            Command-line ``--checkpoint`` values.
-
-    Returns:
-        dict[str, Path]
-            Checkpoint directory per policy identifier.
-    """
-    checkpoints = {}
-    for entry in entries:
-        policy_id, separator, path = entry.partition("=")
-        if not separator or not policy_id or not path or policy_id in checkpoints:
-            raise ValueError(f"--checkpoint must be a unique POLICY_ID=PATH, got {entry!r}")
-        checkpoints[policy_id] = Path(path)
-    return checkpoints
-
-
 def main(argv: list[str] | None = None) -> Path:
-    """Evaluate the saved policies of one training seed on one evaluation bank."""
+    """Evaluate every configured policy of one training seed on one evaluation bank."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--study", choices=STUDIES, required=True)
     parser.add_argument("--config", type=Path, help="study configuration; the study's config.toml by default")
     parser.add_argument("--seed", type=int, required=True, help="training seed of the checkpoints")
     parser.add_argument("--objective", choices=("sibson", "arimoto"), help="objective overriding experiment.objective")
-    parser.add_argument("--checkpoint", action="append", required=True, metavar="POLICY_ID=PATH")
+    parser.add_argument("--checkpoint-dir", type=Path, required=True, help="the training seed's checkpoints")
     parser.add_argument("--evaluation-seed", type=int, required=True)
     parser.add_argument("--split", choices=("exploratory", "fresh"), required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
@@ -283,7 +262,7 @@ def main(argv: list[str] | None = None) -> Path:
     return evaluate(
         study,
         config,
-        parse_checkpoints(args.checkpoint),
+        args.checkpoint_dir,
         args.output_dir,
         evaluation_seed=args.evaluation_seed,
         split=args.split,

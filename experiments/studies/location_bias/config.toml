@@ -3,8 +3,9 @@
 objective = "sibson"
 seed = 101
 seeds = [101, 103, 107, 109, 113, 127, 131, 137, 139, 149]
-# Paper grid; nominal and oracle (alpha = 1) are shared by both objectives.
-robust_alphas = [0.8, 0.6, 0.4, 0.2]
+# Alpha grid; nominal and oracle (alpha = 1) are shared by both objectives. The paper tables
+# show alpha 0.8, 0.6, 0.4 and 0.2.
+robust_alphas = [0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2]
 
 [model]
 smoothing = 0.0001

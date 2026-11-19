@@ -27,7 +27,7 @@ from experiments.shared.study import load_study
 from experiments.shared.study import study_name
 
 EPS = float(np.finfo(np.float64).eps)
-SAVED_ARRAYS = ("spce_utilities", "true_parameters", "contrast_parameters", "observations", "designs")
+SAVED_ARRAYS = ("spce_utilities", "true_parameters", "contrast_parameters")
 RESIDUALS = "true_standardized_residuals"
 RESIDUAL_ATOL = 1e-12
 # The first CES campaigns recorded the JAX option names.
@@ -46,16 +46,6 @@ def _array_hash(value):
     return value.dtype.str, value.shape, hashlib.sha256(value.tobytes()).hexdigest()
 
 
-def _same_saved_scores(first, second, *, parameter_roundoff=0.0):
-    """Check that duplicate score vectors differ at most by float64 rounding.
-
-    The absolute tolerance widens to 1e-10 only after a recorded bank-parameter roundoff, which CES's
-    narrow rating likelihood amplifies to about 1e-11 nats.
-    """
-    atol = 1e-10 if parameter_roundoff > 0 else 8 * EPS
-    return np.shape(first) == np.shape(second) and np.allclose(first, second, rtol=8 * EPS, atol=atol)
-
-
 def _signature(study, config, meta):
     """Training recipe, evaluation sizes and numerics that every aggregated evaluation must share."""
     numerics = {NUMERICS.get(name, name): value for name, value in meta["numerics"].items()}
@@ -72,26 +62,27 @@ def _signature(study, config, meta):
     }
 
 
-def _load_arrays(directory, meta, signature, *, horizon):
-    """Load the saved scores, bank and trajectories of one evaluation and check their shapes."""
+def _load_arrays(directory, meta, signature):
+    """Load the saved scores and bank of one evaluation and check their shapes."""
     with np.load(directory / "metrics.npz", allow_pickle=False) as data:
         _require(json.loads(str(data["metadata_json"].item())) == meta, "NPZ metadata differs")
         ids = data["policy_id"].tolist()
         arrays = {name: data[name] for name in (*SAVED_ARRAYS, RESIDUALS) if name in data.files}
-    _require(ids == [p["policy_id"] for p in meta["policies"]] and len(set(ids)) == len(ids), "policy identities differ")
-    _require("nominal" in ids, "missing nominal policy")
+    _require(
+        ids == [p["policy_id"] for p in meta["policies"]] and len(set(ids)) == len(ids), "policy identities differ"
+    )
+    _require({"nominal", "oracle"} <= set(ids), "evaluations must include the nominal and oracle policies")
     _require(
         all(value.dtype == np.float64 and np.isfinite(value).all() for value in arrays.values()),
         "saved values must be finite float64",
     )
     p, n, k = len(ids), signature["num_trajectories"], signature["num_spce_samples"]
     d = arrays["true_parameters"].shape[-1]
+    horizon = signature["training"]["num_time_steps"]
     shapes = {
         "spce_utilities": (p, n),
         "true_parameters": (n, d),
         "contrast_parameters": (k - 1, d),
-        "observations": (p, n, horizon + 1, arrays["observations"].shape[-1]),
-        "designs": (p, n, horizon, arrays["designs"].shape[-1]),
         RESIDUALS: (p, n, horizon),
     }
     _require(all(arrays[name].shape == shapes[name] for name in arrays), "invalid saved array shapes")
@@ -122,18 +113,18 @@ def _bank_roundoff(reference, bank):
 
 
 def collect_evaluations(study: Study, directories) -> tuple[dict, dict, list[dict]]:
-    """Validate completed evaluations and merge them into cells of matched policy scores.
+    """Validate completed evaluations, one per training seed and bank, and pair them by bank.
 
     Args:
         study: Study
             Study hooks.
         directories
-            Completed evaluation directories; the first cohort of a duplicated policy is retained.
+            Completed evaluation directories.
 
     Returns:
         tuple[dict, dict, list[dict]]
-            Policy scores keyed by (condition, training seed, bank), the shared evaluation signature, and
-            one record per input directory.
+            Alpha and scores of each policy keyed by (condition, training seed, bank), the shared evaluation
+            signature, and one record per input directory.
     """
     cells, inputs, banks, weights = {}, [], {}, {}
     reference = None
@@ -159,7 +150,9 @@ def collect_evaluations(study: Study, directories) -> tuple[dict, dict, list[dic
         _require(reference is None or signature == reference, "evaluation/training configurations differ")
         reference = signature
         seed, bank = config["experiment"]["seed"], meta["evaluation_seed"]
-        arrays = _load_arrays(directory, meta, signature, horizon=config["training"]["num_time_steps"])
+        key = (condition, seed, bank)
+        _require(key not in cells, f"two evaluations of training seed {seed} on bank {bank}: {directory}")
+        arrays = _load_arrays(directory, meta, signature)
         residuals = arrays.get(RESIDUALS)
         if residuals is not None:
             _require(
@@ -179,8 +172,7 @@ def collect_evaluations(study: Study, directories) -> tuple[dict, dict, list[dic
         roundoff = _bank_roundoff(banks[bank], record) if bank in banks else 0.0
         banks.setdefault(bank, record)
         configured = {spec.policy_id: spec for spec in configured_policy_specs(study, config)}
-        cell = cells.setdefault((condition, seed, bank), {})
-        duplicates = []
+        cell = cells[key] = {}
         for i, recorded in enumerate(meta["policies"]):
             spec = configured.get(recorded["policy_id"])
             _require(
@@ -195,33 +187,7 @@ def collect_evaluations(study: Study, directories) -> tuple[dict, dict, list[dic
                 weights.setdefault((condition, seed, spec.policy_id), checksum) == checksum,
                 f"policy weights differ across banks: {directory}, {spec.policy_id}",
             )
-            item = {
-                "alpha": spec.alpha,
-                "scores": arrays["spce_utilities"][i],
-                "checkpoint": checksum,
-                "paths": tuple(_array_hash(arrays[name][i]) for name in ("observations", "designs")),
-                "parameter_roundoff": roundoff,
-            }
-            first = cell.setdefault(spec.policy_id, item)
-            if first is item:
-                continue
-            tolerance = max(first["parameter_roundoff"], roundoff)
-            _require(
-                all(first[name] == item[name] for name in ("alpha", "checkpoint", "paths"))
-                and _same_saved_scores(first["scores"], item["scores"], parameter_roundoff=tolerance),
-                f"conflicting duplicate cohort: {directory}, {spec.policy_id}",
-            )
-            if not np.array_equal(first["scores"], item["scores"]):
-                duplicates.append(
-                    {
-                        "policy_id": spec.policy_id,
-                        "max_absolute_difference": float(np.max(np.abs(first["scores"] - item["scores"]))),
-                        "rtol": 8 * EPS,
-                        "atol": 1e-10 if tolerance > 0 else 8 * EPS,
-                        "parameter_roundoff_max_absolute": tolerance,
-                        "retained": "first verified cohort",
-                    }
-                )
+            cell[spec.policy_id] = {"alpha": spec.alpha, "scores": arrays["spce_utilities"][i]}
         inputs.append(
             {
                 "path": str(directory.resolve()),
@@ -231,7 +197,6 @@ def collect_evaluations(study: Study, directories) -> tuple[dict, dict, list[dic
                 "metadata_sha256": file_hash(directory / "metadata.json"),
                 "metrics_sha256": file_hash(directory / "metrics.npz"),
                 "bank_parameter_roundoff_max_absolute": roundoff,
-                "duplicate_score_roundoff": duplicates,
             }
         )
     _require(bool(cells), "no complete evaluations")
@@ -260,6 +225,10 @@ class MatchedScores(NamedTuple):
     Attributes:
         condition: float | str
             Deployment condition.
+        training_seeds: list[int]
+            Training seeds, in score order.
+        evaluation_seeds: list[int]
+            Evaluation banks, in score order.
         policy_ids: list[str]
             Nominal first, robust policies by decreasing alpha, then the oracle.
         alphas: list[float]
@@ -273,6 +242,8 @@ class MatchedScores(NamedTuple):
     """
 
     condition: float | str
+    training_seeds: list[int]
+    evaluation_seeds: list[int]
     policy_ids: list[str]
     alphas: list[float]
     scores: np.ndarray
@@ -280,40 +251,25 @@ class MatchedScores(NamedTuple):
     inputs: list[dict]
 
 
-def matched_scores(
-    study: Study,
-    directories,
-    *,
-    expected_seeds: list[int],
-    expected_banks: list[int],
-    policy_ids: list[str] | None = None,
-    require_oracle: bool = False,
-) -> MatchedScores:
+def matched_scores(study: Study, directories, *, expected_seeds: list[int], expected_banks: list[int]) -> MatchedScores:
     """Collect the evaluations of one deployment condition into matched scores on a complete grid.
 
     Args:
         study: Study
             Study hooks.
         directories
-            Completed evaluation directories of one deployment condition.
+            Completed evaluation directories of one deployment condition, one per training seed and bank.
         expected_seeds: list[int]
             Training seeds that must all be present.
         expected_banks: list[int]
             Evaluation banks that must all be present.
-        policy_ids: list[str] | None
-            Policies to keep, including ``nominal``; all by default.
-        require_oracle: bool
-            Require an oracle policy.
 
     Returns:
         MatchedScores
-            Scores and provenance of the selected policies.
+            Scores and provenance of every evaluated policy.
     """
     for label, values in (("training seeds", expected_seeds), ("evaluation banks", expected_banks)):
         _require(values and len(set(values)) == len(values), f"{label} must be nonempty and unique")
-    if policy_ids is not None:
-        _require(policy_ids and len(set(policy_ids)) == len(policy_ids), "policy_ids must be nonempty and unique")
-        _require("nominal" in policy_ids, "policy selection requires nominal")
     cells, configuration, inputs = collect_evaluations(study, directories)
     conditions = {key[0] for key in cells}
     _require(len(conditions) == 1, f"a report covers one deployment condition, got {sorted(conditions)}")
@@ -323,47 +279,24 @@ def matched_scores(
         set(cells) == expected,
         f"incomplete or extra seed/bank grid: missing={expected - set(cells)}, extra={set(cells) - expected}",
     )
-    if policy_ids is not None:
-        for key, cell in cells.items():
-            missing = set(policy_ids) - set(cell)
-            _require(not missing, f"requested policies missing in cell {key}: {sorted(missing)}")
-            cells[key] = {name: item for name, item in cell.items() if name in policy_ids}
     first = cells[condition, expected_seeds[0], expected_banks[0]]
     ids = sorted(first, key=lambda name: (name != "nominal", name == "oracle", -first[name]["alpha"], name))
-    _require(not require_oracle or "oracle" in ids, "missing oracle policy")
     _require(all(set(cell) == set(ids) for cell in cells.values()), "policy sets differ across seeds/banks")
     scores = np.asarray(
         [[[cells[condition, s, b][name]["scores"] for name in ids] for b in expected_banks] for s in expected_seeds]
     )
-    return MatchedScores(condition, ids, [first[name]["alpha"] for name in ids], scores, configuration, inputs)
+    alphas = [first[name]["alpha"] for name in ids]
+    return MatchedScores(condition, expected_seeds, expected_banks, ids, alphas, scores, configuration, inputs)
 
 
-def aggregate(
-    study: Study,
-    directories,
-    *,
-    expected_seeds: list[int],
-    expected_banks: list[int],
-    policy_ids: list[str] | None = None,
-    require_oracle: bool = False,
-    draws: int = 8192,
-    bootstrap_seed: int = 90871,
-) -> dict:
+def aggregate(study: Study, matched: MatchedScores, *, draws: int = 8192, bootstrap_seed: int = 90871) -> dict:
     """Summarize sPCE, gain over nominal and regret to the oracle on a complete training-seed by bank grid.
 
     Args:
         study: Study
             Study hooks.
-        directories
-            Completed evaluation directories of one deployment condition.
-        expected_seeds: list[int]
-            Training seeds that must all be present.
-        expected_banks: list[int]
-            Evaluation banks that must all be present.
-        policy_ids: list[str] | None
-            Policies to report, including ``nominal``; all by default.
-        require_oracle: bool
-            Require an oracle policy.
+        matched: MatchedScores
+            Output of ``matched_scores``.
         draws: int
             Number of bootstrap replicates.
         bootstrap_seed: int
@@ -374,23 +307,17 @@ def aggregate(
             Per-policy rows with 95% intervals, per-cell means, the shared configuration and the inputs.
     """
     _require(type(draws) is int and draws > 0, "bootstrap draws must be positive")
-    matched = matched_scores(
-        study,
-        directories,
-        expected_seeds=expected_seeds,
-        expected_banks=expected_banks,
-        policy_ids=policy_ids,
-        require_oracle=require_oracle,
-    )
     ids, cube, condition = matched.policy_ids, matched.scores, matched.condition
+    seeds, banks = matched.training_seeds, matched.evaluation_seeds
     baseline = cube[:, :, ids.index("nominal")]
-    oracle = cube[:, :, ids.index("oracle")] if "oracle" in ids else None
+    oracle = cube[:, :, ids.index("oracle")]
     rows, cell_rows = [], []
     for i, (name, alpha) in enumerate(zip(ids, matched.alphas, strict=True)):
         scores = cube[:, :, i]
         gain = scores - baseline
         mean_ci, scope = _interval(scores, draws=draws, seed=bootstrap_seed)
         gain_ci, _ = _interval(gain, draws=draws, seed=bootstrap_seed)
+        regret_ci, _ = _interval(oracle - scores, draws=draws, seed=bootstrap_seed)
         row = {
             study.CONDITION_KEY: condition,
             "policy_id": name,
@@ -403,15 +330,12 @@ def aggregate(
             "per_seed_gains": gain.mean(axis=(1, 2)).tolist(),
             "positive_seed_count": int(np.sum(gain.mean(axis=(1, 2)) > 0)),
             "interval_scope": scope,
-            "regret_nats": None,
-            "regret_interval_95": None,
+            "regret_nats": float((oracle - scores).mean()),
+            "regret_interval_95": regret_ci,
         }
-        if oracle is not None:
-            row["regret_nats"] = float((oracle - scores).mean())
-            row["regret_interval_95"], _ = _interval(oracle - scores, draws=draws, seed=bootstrap_seed)
         rows.append(row)
-        for si, seed in enumerate(expected_seeds):
-            for bi, bank in enumerate(expected_banks):
+        for si, seed in enumerate(seeds):
+            for bi, bank in enumerate(banks):
                 cell_rows.append(
                     {
                         study.CONDITION_KEY: condition,
@@ -425,8 +349,8 @@ def aggregate(
     return {
         "study": study_name(study),
         study.CONDITION_KEY: condition,
-        "training_seeds": expected_seeds,
-        "evaluation_seeds": expected_banks,
+        "training_seeds": seeds,
+        "evaluation_seeds": banks,
         "configuration": matched.configuration,
         "rows": rows,
         "cells": cell_rows,
@@ -481,8 +405,9 @@ def write_report(study: Study, result: dict, output: Path | str) -> Path:
         "|---|---:|---:|---:|",
     ]
     for row in result["rows"]:
-        regret = "—" if row["regret_nats"] is None else f"{row['regret_nats']:.4f}"
-        lines.append(f"| {row['policy_id']} | {row['spce_mean']:.4f} | {row['gain_nats']:+.4f} | {regret} |")
+        lines.append(
+            f"| {row['policy_id']} | {row['spce_mean']:.4f} | {row['gain_nats']:+.4f} | {row['regret_nats']:.4f} |"
+        )
     lines += [
         "",
         "All values are in nats. See summary.csv for intervals and summary.json for individual training-seed results.",
@@ -499,8 +424,6 @@ def main(argv: list[str] | None = None) -> dict:
     parser.add_argument("--evaluation-dir", type=Path, nargs="+", required=True)
     parser.add_argument("--expected-seeds", type=int, nargs="+", required=True)
     parser.add_argument("--expected-banks", type=int, nargs="+", required=True)
-    parser.add_argument("--policy-id", action="append", help="policy to report, including nominal; all by default")
-    parser.add_argument("--require-oracle", action="store_true")
     parser.add_argument("--bootstrap-draws", type=int, default=8192)
     parser.add_argument("--bootstrap-seed", type=int, default=90871)
     parser.add_argument("--output-dir", type=Path, required=True)
@@ -508,16 +431,13 @@ def main(argv: list[str] | None = None) -> dict:
     if args.output_dir.exists():
         raise FileExistsError(f"report output already exists: {args.output_dir}")
     study = load_study(args.study)
-    result = aggregate(
+    matched = matched_scores(
         study,
         args.evaluation_dir,
         expected_seeds=args.expected_seeds,
         expected_banks=args.expected_banks,
-        policy_ids=args.policy_id,
-        require_oracle=args.require_oracle,
-        draws=args.bootstrap_draws,
-        bootstrap_seed=args.bootstrap_seed,
     )
+    result = aggregate(study, matched, draws=args.bootstrap_draws, bootstrap_seed=args.bootstrap_seed)
     write_report(study, result, args.output_dir)
     print(json.dumps({"output_dir": str(args.output_dir), "rows": len(result["rows"])}))
     return result

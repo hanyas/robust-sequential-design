@@ -15,15 +15,16 @@ from pathlib import Path
 
 from experiments.cvar import analyze
 from experiments.report import aggregate
+from experiments.report import matched_scores
 from experiments.report import write_report
 from experiments.shared.artifacts import REPOSITORY_ROOT
 from experiments.shared.artifacts import file_hash
 from experiments.shared.artifacts import verify_checksums
 from experiments.shared.artifacts import write_json
 from experiments.shared.study import STUDIES
-from experiments.shared.study import PolicySpec
 from experiments.shared.study import Study
 from experiments.shared.study import check_training_record
+from experiments.shared.study import checkpoint_name
 from experiments.shared.study import configured_policy_specs
 from experiments.shared.study import load_study
 from experiments.shared.study import read_config
@@ -67,13 +68,13 @@ def _require(condition, message):
 
 
 def _seeds(values, name):
-    """Check a nonempty list of unique unsigned 32-bit seeds."""
+    """Check a list of at least two unique unsigned 32-bit seeds, as the crossed bootstrap requires."""
     _require(
         isinstance(values, list)
-        and values
+        and len(values) >= 2
         and len(set(values)) == len(values)
         and all(type(v) is int and 0 <= v < 2**32 for v in values),
-        f"{name} must be a nonempty list of unique unsigned 32-bit integers",
+        f"{name} must list at least two unique unsigned 32-bit integers",
     )
     return values
 
@@ -137,11 +138,6 @@ def slurm_settings(path: Path | str) -> dict:
         "concurrent trainings must share at most one GPU's memory",
     )
     return slurm
-
-
-def checkpoint_name(spec: PolicySpec, objective: str) -> str:
-    """Checkpoint directory of a policy; the alpha = 1 policies are shared by both objectives."""
-    return spec.policy_id if spec.alpha == 1.0 else spec.policy_id.replace("robust_", f"{objective}_alpha_")
 
 
 def training_tasks(study: Study, config_path: Path, settings: dict, seeds: list[int]) -> list[dict]:
@@ -409,7 +405,7 @@ def evaluate(study: Study, root: Path, campaign: dict, *, seed_index: int | None
             "--config", str(root / "config.toml"),
             "--seed", str(task["seed"]),
             "--objective", task["objective"],
-            *(f"--checkpoint={policy_id}={path}" for policy_id, path in task["checkpoints"].items()),
+            "--checkpoint-dir", str(root / "checkpoints" / str(task["seed"])),
             "--evaluation-seed", str(task["bank"]),
             "--split", campaign["split"],
             "--output-dir", str(output),
@@ -435,15 +431,15 @@ def report(study: Study, root: Path, campaign: dict) -> None:
     seeds, banks = campaign["training_seeds"], campaign["evaluation_seeds"]
     options = {"draws": campaign["bootstrap_draws"], "bootstrap_seed": campaign["bootstrap_seed"]}
     for objective in campaign["objectives"]:
-        directories = [root / "evaluations" / objective / f"seed_{s}" / f"bank_{b}" for s in seeds for b in banks]
         output = root / "reports" / objective
+        if _complete(output / "mean") and _complete(output / "cvar"):
+            continue
+        directories = [root / "evaluations" / objective / f"seed_{s}" / f"bank_{b}" for s in seeds for b in banks]
+        matched = matched_scores(study, directories, expected_seeds=seeds, expected_banks=banks)
         if not _complete(output / "mean"):
-            result = aggregate(
-                study, directories, expected_seeds=seeds, expected_banks=banks, require_oracle=True, **options
-            )
-            write_report(study, result, output / "mean")
+            write_report(study, aggregate(study, matched, **options), output / "mean")
         if not _complete(output / "cvar"):
-            analyze(study, directories, output / "cvar", training_seeds=seeds, evaluation_seeds=banks, **options)
+            analyze(study, matched, output / "cvar", **options)
 
 
 def submit(root: Path, campaign: dict, *, dry_run: bool = False) -> dict:

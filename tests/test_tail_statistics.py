@@ -68,23 +68,12 @@ def test_invalid_bank_weights_are_rejected(counts):
         pooled_lower_tail_mean(np.ones((2,4)), [.1], bank_counts=counts)
 
 
+@pytest.mark.parametrize("study", ["location_bias", "ces_contamination"])
 @pytest.mark.parametrize("objective", ["sibson", "arimoto"])
-def test_location_tail_inputs_use_the_selected_objective(objective):
+def test_paper_reports_read_one_merged_campaign_per_study(study, objective):
     from experiments.cvar import label
-    from experiments.paper.sources import cvar_inputs
-    paths=list(cvar_inputs("location_bias",objective))
-    assert len(paths)==300 and len(set(paths))==300
-    assert all(f"/evaluations/main/{objective}/" in str(p) for p in paths)
+    from experiments.paper.reports import CAMPAIGNS, evaluation_inputs
+    paths=evaluation_inputs(study,objective)
+    assert len(paths)==len(set(paths))==100
+    assert all(p.parts[-6:-3]==("campaigns",CAMPAIGNS[study],"evaluations") and p.parts[-3]==objective for p in paths)
     assert label("robust_0p4",objective)==f"{objective.capitalize()}, alpha=0.4"
-
-
-@pytest.mark.parametrize("objective,count", [("sibson",200),("arimoto",100)])
-def test_ces_tail_inputs_select_binary_cohorts_and_complete_alpha_sources(objective,count):
-    from experiments.paper.sources import cvar_inputs
-    paths=list(cvar_inputs("ces_contamination",objective))
-    assert len(paths)==len(set(paths))==count
-    assert all(f"/evaluations/{objective}/binary/" in str(p) for p in paths)
-    assert len([p for p in paths if 'binary_full_spectrum_20261004' in p.parts])==100
-    if objective=="sibson":
-        assert len([p for p in paths if 'binary_sibson_20261004' in p.parts])==50
-        assert len([p for p in paths if 'binary_sibson_replication_20261004' in p.parts])==50

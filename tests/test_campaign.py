@@ -35,6 +35,7 @@ def test_both_configs_share_the_campaign_shape():
         lambda c: c.update(objectives=["shannon"]),
         lambda c: c.update(objectives=["sibson", "sibson"]),
         lambda c: c.update(evaluation_seeds=[1, 1]),
+        lambda c: c.update(evaluation_seeds=[1]),
         lambda c: c.update(split="historical"),
         lambda c: c.update(bootstrap_draws=0),
         lambda c: c.update(conditions=["binary"]),
@@ -57,12 +58,12 @@ def test_concurrent_trainings_must_fit_one_gpu(tmp_path):
 def test_prepare_trains_shared_baselines_once_and_packs_workers(prepared):
     _, root, record = prepared
     trainings = record["trainings"]
-    assert len(trainings) == 10 * (2 + 4 + 4)
+    assert len(trainings) == 10 * (2 + 8 + 8)
     first = [(t["objective"], t["policy_id"], t["output_dir"]) for t in trainings if t["seed"] == 101]
     assert first[:3] == [
         ("sibson", "nominal", "checkpoints/101/nominal"),
+        ("sibson", "robust_0p9", "checkpoints/101/sibson_alpha_0p9"),
         ("sibson", "robust_0p8", "checkpoints/101/sibson_alpha_0p8"),
-        ("sibson", "robust_0p6", "checkpoints/101/sibson_alpha_0p6"),
     ]
     assert ("sibson", "oracle", "checkpoints/101/oracle") in first
     assert all(t["policy_id"].startswith("robust_") for t in trainings if t["objective"] == "arimoto")
@@ -94,12 +95,10 @@ def test_evaluations_order_policies_and_share_baselines(prepared):
     assert task["config"]["experiment"]["objective"] == "arimoto" and task["config"]["experiment"]["seed"] == 103
     assert {k: str(v.relative_to(root)) for k, v in task["checkpoints"].items()} == {
         "nominal": "checkpoints/103/nominal",
-        "robust_0p8": "checkpoints/103/arimoto_alpha_0p8",
-        "robust_0p6": "checkpoints/103/arimoto_alpha_0p6",
-        "robust_0p4": "checkpoints/103/arimoto_alpha_0p4",
-        "robust_0p2": "checkpoints/103/arimoto_alpha_0p2",
+        **{f"robust_0p{i}": f"checkpoints/103/arimoto_alpha_0p{i}" for i in range(9, 1, -1)},
         "oracle": "checkpoints/103/oracle",
     }
+    assert list(task["checkpoints"])[1:3] == ["robust_0p9", "robust_0p8"]
 
 
 def test_changed_or_moved_campaigns_are_rejected(prepared, tmp_path):
@@ -176,32 +175,35 @@ def test_options_apply_to_their_actions(argv, tmp_path):
 def test_completed_evaluations_are_verified_and_skipped(tmp_path, monkeypatch):
     study = load_study("location_bias")
     text = study.DEFAULT_CONFIG.read_text()
-    text = text.replace("seeds = [101, 103, 107, 109, 113, 127, 131, 137, 139, 149]", "seeds = [101]")
+    text = text.replace("seeds = [101, 103, 107, 109, 113, 127, 131, 137, 139, 149]", "seeds = [101, 103]")
     text = text.replace('objectives = ["sibson", "arimoto"]', 'objectives = ["sibson"]')
-    text = text.replace("evaluation_seeds = [10007, 10009, 10037, 10039, 10061, 10067, 10069, 10079, 10091, 10093]", "evaluation_seeds = [11]")
+    text = text.replace("evaluation_seeds = [10007, 10009, 10037, 10039, 10061, 10067, 10069, 10079, 10091, 10093]", "evaluation_seeds = [11, 12]")
     (tmp_path / "config.toml").write_text(text)
     root = tmp_path / "campaign"
     campaign.prepare(study, root, tmp_path / "config.toml", campaign.DEFAULT_SLURM)
     record = campaign.load_campaign(root)
-    (task,) = campaign.evaluation_tasks(study, root, record, [101])
-    for policy_id, path in task["checkpoints"].items():
+    tasks = list(campaign.evaluation_tasks(study, root, record, [101]))
+    for policy_id, path in tasks[0]["checkpoints"].items():
         path.mkdir(parents=True)
         (path / "policy.pkl").write_bytes(policy_id.encode())
-    output = task["output_dir"]
-    output.mkdir(parents=True)
-    meta = {
-        "config": task["config"],
-        "evaluation_seed": 11,
-        "split": record["split"],
-        "policies": [{"policy_id": policy_id} for policy_id in task["checkpoints"]],
-        "checkpoints": {p: {"policy_sha256": campaign.file_hash(path / "policy.pkl")} for p, path in task["checkpoints"].items()},
-    }
-    write_json(output / "metadata.json", meta)
-    mark_complete(output, required=("metadata.json",))
+    records = {}
+    for task in tasks:
+        records[task["bank"]] = meta = {
+            "config": task["config"],
+            "evaluation_seed": task["bank"],
+            "split": record["split"],
+            "policies": [{"policy_id": policy_id} for policy_id in task["checkpoints"]],
+            "checkpoints": {
+                p: {"policy_sha256": campaign.file_hash(path / "policy.pkl")} for p, path in task["checkpoints"].items()
+            },
+        }
+        task["output_dir"].mkdir(parents=True)
+        write_json(task["output_dir"] / "metadata.json", meta)
+        mark_complete(task["output_dir"], required=("metadata.json",))
     monkeypatch.setattr(campaign, "_run", lambda *args: pytest.fail("a completed evaluation was rerun"))
-    campaign.evaluate(study, root, record)
-    meta["policies"].reverse()
-    write_json(output / "metadata.json", meta)
-    mark_complete(output, required=("metadata.json",))
+    campaign.evaluate(study, root, record, seed_index=0)
+    records[12]["policies"].reverse()
+    write_json(tasks[1]["output_dir"] / "metadata.json", records[12])
+    mark_complete(tasks[1]["output_dir"], required=("metadata.json",))
     with pytest.raises(ValueError, match="differs from the campaign"):
-        campaign.evaluate(study, root, record)
+        campaign.evaluate(study, root, record, seed_index=0)

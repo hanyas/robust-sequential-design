@@ -7,11 +7,11 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from experiments import evaluate
 from experiments import train
 from experiments.shared.artifacts import write_json
 from experiments.shared.study import STUDIES
 from experiments.shared.study import Study
+from experiments.shared.study import checkpoint_name
 from experiments.shared.study import configured_policy_specs
 from experiments.shared.study import entropy_settings
 from experiments.shared.study import load_policy
@@ -47,10 +47,12 @@ def test_training_uses_the_paper_recipe(study):
     assert kwargs["entropy_learning_rate"] == 1e-4
     assert kwargs["entropy_decay_rate"] == 0.0007
     assert kwargs["discount"] == (0.99 if study.BENCHMARK == "location" else 1.0)
-    assert [spec.policy_id for spec in configured_policy_specs(study, config)] == [
-        "nominal", "robust_0p8", "robust_0p6", "robust_0p4", "robust_0p2", "oracle",
-    ]
+    specs = configured_policy_specs(study, config)
+    assert [spec.policy_id for spec in specs] == ["nominal", *(f"robust_0p{i}" for i in range(9, 1, -1)), "oracle"]
     assert robust_policy_id(0.6) == "robust_0p6"
+    assert [checkpoint_name(spec, "arimoto") for spec in (specs[0], specs[2], specs[-1])] == [
+        "nominal", "arimoto_alpha_0p8", "oracle",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -165,15 +167,6 @@ def test_loader_canonicalizes_recorded_legacy_settings(study, tmp_path):
         load_policy(study, config, spec, tmp_path / "run")
 
 
-def test_checkpoint_arguments_keep_their_order():
-    checkpoints = evaluate.parse_checkpoints(["nominal=a", "oracle=b", "robust_0p6=c"])
-    assert list(checkpoints) == ["nominal", "oracle", "robust_0p6"]
-    with pytest.raises(ValueError, match="unique"):
-        evaluate.parse_checkpoints(["nominal=a", "nominal=b"])
-    with pytest.raises(ValueError):
-        evaluate.parse_checkpoints(["nominal"])
-
-
 def test_training_cli_requires_a_configured_policy(tmp_path):
     with pytest.raises(SystemExit):
-        train.main(["--study", "location_bias", "--policy-id", "robust_0p9", "--output-dir", str(tmp_path / "out")])
+        train.main(["--study", "location_bias", "--policy-id", "robust_0p05", "--output-dir", str(tmp_path / "out")])

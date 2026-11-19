@@ -21,7 +21,7 @@ Run commands from the repository root in the project's Python environment
 | `slurm.toml` | Cluster settings of campaigns |
 | `shared/` | Study hooks and configuration, networks, provenance, artifact handling and statistics |
 | `studies/<study>/` | `config.toml`, likelihoods and the study hooks in `study.py` |
-| `paper/` | Frozen paper campaigns, the CVaR reproduction and the result tables |
+| `paper/` | The paper's reports (`reports.py`) and regret tables (`regret_tables.py`) |
 
 Every stage takes `--study location_bias` or `--study ces_contamination` and reads
 the study's `config.toml` unless `--config` is given.
@@ -57,34 +57,45 @@ CAMPAIGN_DIR/
 ## Single stages
 
 ```bash
-python -m experiments.train --study location_bias --seed 101 --policy-id robust_0p6 --output-dir RUN_DIR
+python -m experiments.train --study location_bias --seed 101 --policy-id robust_0p6 \
+    --output-dir CHECKPOINT_DIR/sibson_alpha_0p6
 python -m experiments.evaluate --study location_bias --seed 101 \
-    --checkpoint nominal=NOMINAL_DIR --checkpoint robust_0p6=RUN_DIR \
+    --checkpoint-dir CHECKPOINT_DIR \
     --evaluation-seed 10007 --split exploratory --output-dir EVALUATION_DIR
 python -m experiments.report --study location_bias --evaluation-dir EVALUATION_DIR \
     --expected-seeds 101 --expected-banks 10007 --output-dir REPORT_DIR
 ```
 
-`experiments.cvar` takes the same inputs as `experiments.report`. Evaluations of
-one bank share the generating parameters, observation noise and contrasts across
-policies; the reports pair them and refuse mismatched recipes or banks.
+`experiments.evaluate` deploys every configured policy (nominal, alpha 0.9 to 0.2 and
+the oracle) from `CHECKPOINT_DIR/{nominal,oracle,<objective>_alpha_<alpha>}`.
+`experiments.cvar` takes the same inputs as `experiments.report`, one evaluation per
+training seed and bank. Evaluations of one bank share the generating parameters,
+observation noise and contrasts across policies; the reports pair them and refuse
+mismatched recipes or banks.
 
 ## Paper results
 
 ```bash
-python -m experiments.paper.cvar --output-dir OUT_DIR
+python -m experiments.paper.reports
 python -m experiments.paper.regret_tables --paper-tables PATH_TO_PAPER/tables
 ```
 
-The first recomputes the four lower-tail analyses from the frozen evaluations;
-the second writes `localization.tex`, `ces.tex` and `table_statistics.json` to
-`experiments/artifacts/paper/tables/` and lists any displayed number that differs
-from the given tables. `paper/sources.py` names the frozen campaigns they read.
+The first writes the mean and lower-tail reports of every policy (nominal, alpha 0.9
+to 0.2 and the oracle) for each study and objective to
+`experiments/artifacts/paper/reports/`, checking the mean sPCE against the statistics
+of the submitted tables (`experiments/artifacts/paper/submitted_table_statistics.json`).
+The second turns alpha 0.8, 0.6, 0.4 and 0.2 of these reports into the oracle-regret
+tables `localization.tex` and `ces.tex`, with `table_statistics.json`, in
+`experiments/artifacts/paper/tables/`, and lists any displayed number that differs
+from the given tables.
 
 ## Artifacts
 
-The paper campaigns are kept under `experiments/artifacts/<study>/campaigns/`,
-which is excluded from Git. Runs record their resolved configuration, source and
-dependency versions, seed conventions, output checksums and a `_SUCCESS` marker;
-incomplete attempts have no marker. Each evaluation stores `metrics.npz` with
+`experiments/artifacts/` is excluded from Git. Each study's paper campaigns are merged
+into one campaign in the layout above, `location_bias/campaigns/bias_neg2` and
+`ces_contamination/campaigns/binary`: every policy from alpha 0.9 to 0.2 for ten
+training seeds, evaluated on ten banks, with the original campaigns' configurations,
+sources and reports under `provenance/`. Runs record their resolved configuration,
+source and dependency versions, seed conventions, output checksums and a `_SUCCESS`
+marker; incomplete attempts have no marker. Each evaluation stores `metrics.npz` with
 pointwise scores, so reports can be regenerated without repeating evaluation.
