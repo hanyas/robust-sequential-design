@@ -19,7 +19,6 @@ from robayesed.inference.weights import systematic_resampling
 _DESIGN_SHIFT = 0.0
 _DESIGN_SCALE = 4.0
 _OBSERVATION_LOW = -3.0
-# _OBSERVATION_LOW = -10.0
 _OBSERVATION_HIGH = 10.0
 
 
