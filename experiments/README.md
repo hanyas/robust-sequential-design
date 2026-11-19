@@ -73,7 +73,7 @@ policies; the reports pair them and refuse mismatched recipes or banks.
 
 ```bash
 python -m experiments.paper.cvar --output-dir OUT_DIR
-python -m experiments.paper.tables --paper-tables PATH_TO_PAPER/tables
+python -m experiments.paper.regret_tables --paper-tables PATH_TO_PAPER/tables
 ```
 
 The first recomputes the four lower-tail analyses from the frozen evaluations;
